@@ -174,7 +174,14 @@ test("el reparto personalizado valida cada céntimo y descarta importes anterior
   await expect(ana).toHaveAttribute("readonly", "");
   await type.selectOption("custom");
   await expect(ana).toBeEditable();
-  await ana.fill("4.00");
+  const box = await ana.boundingBox();
+  expect(box!.width).toBeGreaterThanOrEqual(112);
+  expect(box!.height).toBeGreaterThanOrEqual(44);
+  await ana.click();
+  await expect(ana).toBeFocused();
+  await ana.fill("");
+  await ana.pressSequentially("4.00");
+  await expect(ana).toHaveValue("4.00");
   await bruno.fill("6.00");
   await expect(review).toBeDisabled();
   await bruno.fill("6.02");

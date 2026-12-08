@@ -217,6 +217,53 @@ export default function ExpenseWorkspace({
   } catch (error) {
     splitError = error instanceof Error ? error.message : "Revisa el reparto.";
   }
+  const splitAmounts = new Map(
+    splits.map((part) => [
+      part.participantId,
+      decimal(part.amountMinor.toString()),
+    ]),
+  );
+  function changeSplitMode(mode: string) {
+    const nextCustom = mode === "custom";
+    if (nextCustom) {
+      let initial: Split[] = [];
+      try {
+        initial = equalSplit(parseMoney(amount), selected);
+      } catch {}
+      setParts(
+        Object.fromEntries(
+          initial.map((part) => [
+            part.participantId,
+            decimal(part.amountMinor.toString()),
+          ]),
+        ),
+      );
+    } else {
+      setParts({});
+    }
+    setCustom(nextCustom);
+  }
+  function splitStatus() {
+    try {
+      const total = parseMoney(amount);
+      if (!selected.length) return "Selecciona al menos una persona.";
+      const assigned = selected.reduce(
+        (sum, id) => sum + parseMoney(parts[id] ?? ""),
+        0n,
+      );
+      const difference = total - assigned;
+      if (!difference)
+        return `Reparto completo: ${formatMoney(total, currency)}`;
+      return (
+        (difference > 0n
+          ? "Falta repartir: "
+          : "El reparto excede el gasto en: ") +
+        formatMoney(difference < 0n ? -difference : difference, currency)
+      );
+    } catch {
+      return "Introduce importes válidos para repartir el total exacto.";
+    }
+  }
   function resetForm() {
     setEditing(null);
     setDescription("");
@@ -639,7 +686,7 @@ export default function ExpenseWorkspace({
                   <option value="PEN">PEN · Soles</option>
                   <option value="USD">USD · Dólares</option>
                 </select>
-                <label htmlFor="expense-payer">Pagador</label>
+                <label htmlFor="expense-payer">Pagado por</label>
                 <select
                   id="expense-payer"
                   value={payer}
@@ -652,11 +699,42 @@ export default function ExpenseWorkspace({
                     </option>
                   ))}
                 </select>
-                <fieldset>
-                  <legend>Beneficiarios</legend>
-                  {context.participants.map((p) => (
-                    <div className="person" key={p.id}>
-                      <label>
+                <label htmlFor="expense-split-mode">Tipo de reparto</label>
+                <select
+                  id="expense-split-mode"
+                  value={custom ? "custom" : "equal"}
+                  onChange={(e) => changeSplitMode(e.target.value)}
+                >
+                  <option value="equal">Equitativo</option>
+                  <option value="custom">Personalizado</option>
+                </select>
+                {!custom ? (
+                  <details className="entry-people-picker">
+                    <summary>
+                      Repartir entre ·{" "}
+                      {selected.length === context.participants.length
+                        ? "Todos"
+                        : `${selected.length} personas`}
+                    </summary>
+                    <label className="person">
+                      <span>Seleccionar todos</span>
+                      <input
+                        type="checkbox"
+                        checked={
+                          selected.length === context.participants.length
+                        }
+                        onChange={(e) =>
+                          setSelected(
+                            e.target.checked
+                              ? context.participants.map((p) => p.id)
+                              : [],
+                          )
+                        }
+                      />
+                    </label>
+                    {context.participants.map((p) => (
+                      <label className="person" key={p.id}>
+                        <span>{p.displayName}</span>
                         <input
                           type="checkbox"
                           checked={selected.includes(p.id)}
@@ -667,15 +745,49 @@ export default function ExpenseWorkspace({
                                 : current.filter((id) => id !== p.id),
                             )
                           }
-                        />{" "}
-                        {p.displayName}
+                        />
                       </label>
-                      {custom && selected.includes(p.id) ? (
+                    ))}
+                  </details>
+                ) : null}
+                <fieldset className="entry-shares">
+                  <legend>
+                    {custom ? "Repartir entre" : "Importes por persona"}
+                  </legend>
+                  {context.participants
+                    .filter((p) => custom || selected.includes(p.id))
+                    .map((p) => (
+                      <div className="person entry-person-share" key={p.id}>
+                        {custom ? (
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={selected.includes(p.id)}
+                              onChange={(e) =>
+                                setSelected((current) =>
+                                  e.target.checked
+                                    ? [...current, p.id]
+                                    : current.filter((id) => id !== p.id),
+                                )
+                              }
+                            />
+                            {p.displayName}
+                          </label>
+                        ) : (
+                          <span>{p.displayName}</span>
+                        )}
                         <input
                           aria-label={`Parte de ${p.displayName}`}
                           className="custom-amount"
                           inputMode="decimal"
-                          value={parts[p.id] ?? ""}
+                          maxLength={15}
+                          readOnly={!custom}
+                          disabled={!selected.includes(p.id)}
+                          value={
+                            custom
+                              ? (parts[p.id] ?? "")
+                              : (splitAmounts.get(p.id) ?? "")
+                          }
                           onChange={(e) =>
                             setParts((current) => ({
                               ...current,
@@ -683,18 +795,15 @@ export default function ExpenseWorkspace({
                             }))
                           }
                         />
-                      ) : null}
-                    </div>
-                  ))}
+                      </div>
+                    ))}
                 </fieldset>
-                <label className="person">
-                  <span>Importes personalizados</span>
-                  <input
-                    type="checkbox"
-                    checked={custom}
-                    onChange={(e) => setCustom(e.target.checked)}
-                  />
-                </label>
+                {custom ? (
+                  <p role="status" className="entry-split-status">
+                    {splitStatus()}. El reparto debe sumar exactamente el
+                    importe del gasto.
+                  </p>
+                ) : null}
               </fieldset>
               <button
                 type="submit"

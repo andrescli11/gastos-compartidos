@@ -1096,6 +1096,7 @@ export default function ImportWorkspace() {
                                 className="custom-amount"
                                 aria-label={`Parte de ${person.displayName} gasto ${index + 1}`}
                                 inputMode="decimal"
+                                maxLength={15}
                                 readOnly={!row.custom}
                                 disabled={
                                   !row.beneficiaries.includes(person.id)

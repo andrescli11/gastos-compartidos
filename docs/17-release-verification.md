@@ -62,3 +62,11 @@ El selector público incluye los siete participantes y el administrador, con PIN
 - Se configuraron ocho verificadores, incluido uno administrativo, con ocho eventos de auditoría. Los códigos iniciales y `PIN_SECRET` permanecen fuera de Git. Catálogo verificado: sin SELECT directo de BFF/anon ni EXECUTE de anon sobre el verificador. No se escribieron gastos, repartos ni pagos para esta entrega.
 
 La evidencia de integración y publicación está en [PR 13](https://github.com/andrescli11/gastos-compartidos/pull/13). La recuperación conserva el esquema aditivo y el secreto del servidor, según el runbook.
+
+## Interacción de importes personalizados — 8 de diciembre de 2026
+
+La edición de gastos conservaba el formulario anterior y una regla `.person input` aplicaba el tamaño de los checkboxes a los importes: 20 × 20 px, sin espacio útil para escribir. La regla queda limitada a `input[type="checkbox"]`; alta y edición comparten campos monetarios de al menos 112 × 44 px, con etiquetas adaptables y sin compresión del importe.
+
+La edición usa «Tipo de reparto: Equitativo / Personalizado» y «Repartir entre». Equitativo muestra importes de solo lectura y selección desplegable con seleccionar/deseleccionar todos. Personalizado habilita los importes seleccionados, conserva su texto al quitar/reponer personas y muestra el faltante o exceso exacto. Cambiar a equitativo descarta importes anteriores; volver a personalizado parte del reparto equitativo vigente. Se conservan los importes originales al abrir una edición, los cálculos bigint, la validación de suma exacta y la confirmación antes de cualquier escritura. No cambia esquema, API, autorización ni datos de producción.
+
+Las pruebas de navegador de alta y edición cubren foco/escritura real, dimensiones, móvil/escritorio, coma decimal, diferencias de un céntimo, importes inválidos, participantes, cambios de modo y revisión/confirmación. La revisión independiente de producto, dinero y calidad no encontró bloqueos. Los resultados de ejecución y despliegue quedan enlazados en el PR de esta corrección.
