@@ -1,5 +1,15 @@
 # Verificación de liberación — 5 de noviembre de 2026
 
+## Exportación administrativa de PIN — 8 de diciembre de 2026
+
+El administrador puede descargar los códigos activos como XLSX desde Gestionar PIN. Las copias están cifradas con AES-256-GCM y ligadas al verificador actual; cada descarga vuelve a comprobar el KDF. El cambio de PIN actualiza la copia atómicamente y los cambios legacy la eliminan. El archivo y la clave del propietario no se publican en el repositorio.
+
+La revisión cruzada de SQL, API, criptografía, interfaz y provisioning no encontró bloqueos. La primera ejecución de Quality pasó las 136 pruebas de navegador; identificó una vulnerabilidad crítica transitiva de cross-spawn. El lockfile se actualizó sin forzar versiones principales ni cambiar dependencias directas; npm audit pasó con cero vulnerabilidades. La primera ejecución Database aprobó SQL, cuatro ingresos concurrentes y respaldo/restauración; se corrigió la clave ficticia de exportación del runner para completar el smoke real.
+
+Supabase CLI generó `20261208192908_pin_encrypted_exports.sql` en CI. La migración aditiva aplicada por Supabase tiene versión `20261208195444`; el archivo versionado correspondiente reproduce exactamente `db/pin-exports.sql`. No se restablecen PIN, enlaces, sesiones ni movimientos financieros para incorporar las copias del Excel aportado por el propietario. La validación en el servidor debe completar ocho comprobaciones antes de cargar ciphertext y retirar la configuración temporal.
+
+La validación final y la publicación quedan registradas en [PR 15](https://github.com/andrescli11/gastos-compartidos/pull/15).
+
 ## Resultado
 
 MVP operativo de gastos, importación determinística y pagos para el viaje fijo. Supabase real existente, siete participantes, fechas del 29/10/2026 al 02/11/2026. No se creó otro proyecto Supabase ni se insertaron movimientos financieros para comprobar producción.

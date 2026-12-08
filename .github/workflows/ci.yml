@@ -24,14 +24,6 @@ jobs:
           path: node_modules/prettier/
           retention-days: 1
           if-no-files-found: error
-      - name: Generate encrypted PIN export migration with Supabase CLI
-        if: hashFiles('supabase/migrations/*pin_encrypted_exports.sql') == ''
-        run: |
-          npx --yes supabase@3.0.0 migration --help > /dev/null
-          npx --yes supabase@3.0.0 migration new pin_encrypted_exports
-          for migration_source in supabase/migrations/*pin_encrypted_exports.sql; do
-            cp db/pin-exports.sql "$migration_source"
-          done
       - run: npm run format:check
         if: always() && steps.dependencies.outcome == 'success'
       - run: npm run lint
