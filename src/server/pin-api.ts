@@ -8,6 +8,12 @@ import {
 } from "./pin-crypto.ts";
 import { PinRepository, pinUserId } from "./pin-repository.ts";
 import {
+  decryptPinCopy,
+  encryptPinCopy,
+  validPinExportKey,
+} from "./pin-vault.ts";
+import { pinExportWorkbook } from "./pin-export-workbook.ts";
+import {
   csrfToken,
   expiredSessionCookie,
   hashToken,
@@ -22,15 +28,23 @@ import {
   jsonResponse,
   readJson,
   requireOrigin,
+  privateHeaders,
 } from "./http.ts";
 type Dependencies = {
   pins: Pick<
     PinRepository,
     "users" | "credential" | "exchange" | "managedUsers" | "manage"
-  >;
+  > &
+    Partial<
+      Pick<
+        PinRepository,
+        "exchangeWithCopy" | "manageWithCopy" | "exportCredentials"
+      >
+    >;
   access: Pick<AccessRepository, "context">;
   appUrl: string;
   secret: string;
+  vaultKey?: string;
 };
 const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
@@ -38,11 +52,12 @@ const object = (v: unknown): v is Record<string, unknown> =>
 export function createPinApi(deps: Dependencies) {
   return async function handle(
     request: Request,
-    action: "users" | "login" | "manage",
+    action: "users" | "login" | "manage" | "export",
   ) {
     try {
       const mutation =
         action === "login" ||
+        action === "export" ||
         (action === "manage" && request.method === "POST");
       if (request.method !== (mutation ? "POST" : "GET"))
         throw new HttpError(405, "Método no permitido.");
@@ -77,7 +92,19 @@ export function createPinApi(deps: Dependencies) {
           });
         const session = newToken();
         try {
-          await deps.pins.exchange(body.id, credential, session);
+          if (validPinExportKey(deps.vaultKey) && deps.pins.exchangeWithCopy) {
+            await deps.pins.exchangeWithCopy(
+              body.id,
+              credential,
+              session,
+              encryptPinCopy(
+                body.pin,
+                body.id,
+                credential.verifier,
+                deps.vaultKey,
+              ),
+            );
+          } else await deps.pins.exchange(body.id, credential, session);
         } catch (e) {
           if (e instanceof PersistenceError && e.code === "UNAUTHORIZED")
             return jsonResponse({ error: "Usuario o PIN no válido." }, 401, {
@@ -94,10 +121,60 @@ export function createPinApi(deps: Dependencies) {
       if (context.role !== "admin") throw new PersistenceError("FORBIDDEN");
       if (!mutation)
         return jsonResponse({
-          users: await deps.pins.managedUsers(session),
+          users: (await deps.pins.managedUsers(session)).map((u) => ({
+            ...u,
+            hasExportCopy: u.hasExportCopy ?? false,
+          })),
           csrfToken: csrfToken(session),
         });
       verifyCsrf(session, request.headers.get("x-csrf-token"));
+      if (action === "export") {
+        if (!validPinExportKey(deps.vaultKey) || !deps.pins.exportCredentials)
+          throw new HttpError(
+            409,
+            "No se puede exportar la lista completa de PIN vigentes. Revisa su configuración o vuelve a establecer los PIN pendientes.",
+          );
+        const credentials = await deps.pins.exportCredentials(session);
+        try {
+          if (credentials.length === 0 || credentials.length > 200)
+            throw new Error();
+          const exported: {
+            displayName: string;
+            role: "admin" | "participant";
+            pin: string;
+          }[] = [];
+          for (const c of credentials) {
+            if (!c.encryptedPin) throw new Error();
+            const pin = decryptPinCopy(
+              c.encryptedPin,
+              c.id,
+              c.verifier,
+              deps.vaultKey,
+            );
+            if (!(await verifyPin(pin, c.id, deps.secret, c.verifier)))
+              throw new Error();
+            exported.push({ displayName: c.displayName, role: c.role, pin });
+          }
+          const workbook = pinExportWorkbook(exported);
+          return new Response(new Uint8Array(workbook).buffer, {
+            status: 200,
+            headers: {
+              ...privateHeaders,
+              "Content-Type":
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              "Content-Disposition":
+                'attachment; filename="pines-vigentes.xlsx"',
+              "CDN-Cache-Control": "no-store",
+              "Vercel-CDN-Cache-Control": "no-store",
+            },
+          });
+        } catch {
+          throw new HttpError(
+            409,
+            "No se puede exportar la lista completa de PIN vigentes. Revisa su configuración o vuelve a establecer los PIN pendientes.",
+          );
+        }
+      }
       const body = await readJson(request, 512);
       const key = request.headers.get("idempotency-key");
       if (
@@ -124,12 +201,28 @@ export function createPinApi(deps: Dependencies) {
         );
       } else if (body.pin !== undefined)
         throw new PersistenceError("INVALID_INPUT");
-      const result = await deps.pins.manage(session, key, {
+      const command = {
         operation: body.operation as "set" | "disable",
         id: body.id,
         expectedVersion: Number(body.expectedVersion),
         verifier,
-      });
+      };
+      const result =
+        validPinExportKey(deps.vaultKey) && deps.pins.manageWithCopy
+          ? await deps.pins.manageWithCopy(
+              session,
+              key,
+              command,
+              body.operation === "set" && verifier
+                ? encryptPinCopy(
+                    body.pin as string,
+                    body.id,
+                    verifier,
+                    deps.vaultKey,
+                  )
+                : null,
+            )
+          : await deps.pins.manage(session, key, command);
       return jsonResponse(
         result,
         200,

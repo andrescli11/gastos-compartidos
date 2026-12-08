@@ -12,6 +12,7 @@ App privada para registrar, repartir y liquidar los gastos del único viaje a Cu
 - Evidencia, advertencias de fechas/duplicados, selección y confirmación versionada; reintentos sin duplicar filas.
 - [Plantilla Excel descargable](https://gastos-compartidos-preview.vercel.app/api/imports/template), con hoja Gastos vacía e instrucciones. CSV hasta 15 MB; Excel .xlsx hasta 4 MB.
 - Administración de enlaces: renovar y revocar con confirmación. Limpieza horaria de temporales y recuperación documentada.
+- Gestión administrativa de PIN con descarga de los códigos vigentes en Excel. El servidor conserva verificadores para autenticación y una copia cifrada independiente para la exportación autorizada.
 
 La extracción de imágenes con IA permanece deshabilitada según Gate E: requiere corpus, presupuesto y condiciones de privacidad aprobados. El resto del MVP funciona sin ella. Los originales Excel se procesan en memoria y se descartan; CSV se procesa en el navegador. No se envían archivos a un proveedor de IA.
 

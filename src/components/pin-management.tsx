@@ -10,6 +10,7 @@ type PinUser = {
   pinEnabled: boolean;
   hasPin: boolean;
   own: boolean;
+  hasExportCopy?: boolean;
 };
 type Snapshot = { users: PinUser[]; csrfToken: string };
 type Command =
@@ -48,6 +49,7 @@ export default function PinManagement() {
   // They are never placed in browser storage or a persistent pending journal.
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [ownAcknowledged, setOwnAcknowledged] = useState(false);
   const [error, setError] = useState("");
@@ -87,11 +89,65 @@ export default function PinManagement() {
     return () => window.removeEventListener("beforeunload", handler);
   }, [review, busy]);
   const target = snapshot?.users.find((user) => user.id === selected);
-  const locked = busy || !!review;
+  const locked = busy || exporting || !!review;
+  const activeUsers = snapshot?.users.filter((user) => user.pinEnabled) ?? [];
+  const missingCopies = activeUsers.filter((user) => !user.hasExportCopy);
+  const canExport = activeUsers.length > 0 && missingCopies.length === 0;
   function guardNavigation(event: { preventDefault(): void }) {
-    if (review || busy) {
+    if (review || busy || exporting) {
       event.preventDefault();
       setError("Termina la revisión o comprueba el resultado antes de salir.");
+    }
+  }
+  async function downloadPins() {
+    if (!snapshot || locked || !canExport) return;
+    setExporting(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch("/api/access/pin/export", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "X-CSRF-Token": snapshot.csrfToken },
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403)
+          setSnapshot(null);
+        throw new PinRequestError(response.status);
+      }
+      if (
+        !response.headers
+          .get("Content-Type")
+          ?.startsWith(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          )
+      )
+        throw new Error();
+      const file = await response.blob();
+      if (!file.size || file.size > 512 * 1024) throw new Error();
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "pines-vigentes.xlsx";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setMessage("Archivo de PIN descargado.");
+    } catch (cause) {
+      setError(
+        cause instanceof PinRequestError && cause.status === 401
+          ? "La sesión terminó. Vuelve a entrar con tu acceso administrativo."
+          : cause instanceof PinRequestError && cause.status === 403
+            ? "Solo el administrador puede descargar los PIN."
+            : cause instanceof PinRequestError && cause.status === 409
+              ? "No se pudo descargar la lista completa. Recarga la página y revisa los PIN pendientes de incorporar."
+              : "No se pudo descargar el archivo de PIN. Inténtalo de nuevo.",
+      );
+    } finally {
+      setExporting(false);
     }
   }
   function prepare(operation: Command["operation"], event?: FormEvent) {
@@ -224,8 +280,39 @@ export default function PinManagement() {
         <>
           <p>
             Establece un PIN de tres dígitos para cada participante o
-            administrador. Puedes cambiar un PIN, pero no consultar el anterior.
+            administrador. Descarga los códigos vigentes en Excel cuando los
+            necesites.
           </p>
+          <section className="notice" aria-labelledby="pin-export-title">
+            <h2 id="pin-export-title">Archivo de PIN</h2>
+            <p>
+              El archivo incluye los PIN activos de participantes y
+              administrador. Al cambiar un PIN, la próxima descarga incluirá el
+              nuevo código.
+            </p>
+            <button
+              type="button"
+              disabled={locked || !canExport}
+              onClick={() => void downloadPins()}
+            >
+              {exporting ? "Descargando…" : "Descargar PIN vigentes"}
+            </button>
+            {missingCopies.length ? (
+              <>
+                <p>
+                  Estos accesos se incorporarán cuando vuelvan a ingresar con su
+                  PIN o cuando actualices su código:
+                </p>
+                <ul>
+                  {missingCopies.map((user) => (
+                    <li key={user.id}>
+                      {user.displayName}: <span>Pendiente de incorporar</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </section>
           <p>
             Los enlaces privados actuales siguen disponibles durante la
             transición.
