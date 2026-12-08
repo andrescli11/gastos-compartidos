@@ -636,3 +636,161 @@ test("los totales del viaje quedan debajo de movimientos y no cambian al filtrar
   await expect(totals).toContainText("S/ 270.00");
   await expect(totals).toContainText("US$ 661.00");
 });
+
+test("editar permite escribir importes personalizados y exige un reparto exacto", async ({
+  page,
+}) => {
+  await mockSession(page);
+  let writes = 0;
+  await page.route("**/api/expenses", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: { expenses: [expense] } });
+    writes++;
+    expect(route.request().postDataJSON()).toMatchObject({
+      operation: "update",
+      expectedVersion: 1,
+      amountMinor: "1000",
+      splits: [
+        { participantId: a, amountMinor: "400" },
+        { participantId: b, amountMinor: "600" },
+      ],
+    });
+    return route.fulfill({ json: { expense: { ...expense, version: 2 } } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Editar", exact: true }).click();
+  const mode = page.getByLabel("Tipo de reparto", { exact: true });
+  const first = page.getByLabel("Parte de Fixture A", { exact: true });
+  const second = page.getByLabel("Parte de Fixture B", { exact: true });
+  const review = page.getByRole("button", { name: "Revisar antes de guardar" });
+  await expect(mode).toHaveValue("custom");
+  await expect(first).toBeEditable();
+  const box = await first.boundingBox();
+  expect(box!.width).toBeGreaterThanOrEqual(112);
+  expect(box!.height).toBeGreaterThanOrEqual(44);
+  // Type through the actual field; a collapsed content box must not pass.
+  await first.click();
+  await expect(first).toBeFocused();
+  await first.fill("");
+  await first.pressSequentially("4,00");
+  await expect(first).toHaveValue("4,00");
+  await second.fill("5.99");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Falta repartir: S/ 0.01" }),
+  ).toBeVisible();
+  await expect(review).toBeDisabled();
+  await second.fill("6.01");
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "El reparto excede el gasto en: S/ 0.01" }),
+  ).toBeVisible();
+  await expect(review).toBeDisabled();
+  for (const invalid of ["", "0", "-1", "6.001", "texto"]) {
+    await second.fill(invalid);
+    await expect(review).toBeDisabled();
+  }
+  await second.fill("6.00");
+  await expect(review).toBeEnabled();
+  await page.getByLabel("Fixture B", { exact: true }).uncheck();
+  await expect(second).toBeDisabled();
+  await expect(review).toBeDisabled();
+  await page.getByLabel("Fixture B", { exact: true }).check();
+  await expect(second).toBeEditable();
+  await expect(second).toHaveValue("6.00");
+  expect(writes).toBe(0);
+  await review.click();
+  await expect(first).toBeDisabled();
+  await page.getByRole("button", { name: "Volver", exact: true }).click();
+  await expect(first).toBeEditable();
+  await expect(first).toHaveValue("4,00");
+  await mode.selectOption("equal");
+  await expect(first).toHaveAttribute("readonly", "");
+  await expect(first).toHaveValue("5.00");
+  await expect(second).toHaveValue("5.00");
+  await page.getByText("Repartir entre · Todos", { exact: true }).click();
+  await page.getByLabel("Seleccionar todos", { exact: true }).uncheck();
+  await expect(first).toHaveCount(0);
+  await expect(review).toBeDisabled();
+  await page.getByLabel("Fixture A", { exact: true }).check();
+  await expect(first).toHaveValue("10.00");
+  await page.getByLabel("Seleccionar todos", { exact: true }).check();
+  await expect(first).toHaveValue("5.00");
+  await mode.selectOption("custom");
+  await expect(first).toHaveValue("5.00");
+  await expect(first).toBeEditable();
+  await first.fill("4.00");
+  await second.fill("6.00");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await review.click();
+  await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(
+    page.getByText("Gasto guardado.", { exact: true }),
+  ).toBeVisible();
+  expect(writes).toBe(1);
+});
+
+test("siete importes personalizados caben y se editan en una pantalla de 320 px", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await mockSession(page);
+  const participants = Array.from({ length: 7 }, (_, index) => ({
+    id:
+      index === 0
+        ? a
+        : `10000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+    displayName:
+      index === 0
+        ? "Participante de nombre compuesto"
+        : `Persona fixture ${index + 1}`,
+  }));
+  await page.route("**/api/session", (route) =>
+    route.fulfill({
+      json: { ...context, participants },
+    }),
+  );
+  await page.route("**/api/expenses", (route) =>
+    route.fulfill({
+      json: {
+        expenses: [
+          {
+            ...expense,
+            amountMinor: "700",
+            splits: participants.map((p) => ({
+              participantId: p.id,
+              amountMinor: "100",
+            })),
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Editar", exact: true }).click();
+  for (const person of participants) {
+    const input = page.getByLabel(`Parte de ${person.displayName}`, {
+      exact: true,
+    });
+    await expect(input).toBeEditable();
+    await input.fill("1,00");
+    const box = await input.boundingBox();
+    const label = await input.locator("..").locator("label").boundingBox();
+    expect(box!.width).toBeGreaterThanOrEqual(112);
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(label!.x + label!.width).toBeLessThanOrEqual(box!.x);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+  }
+  await expect(
+    page.getByRole("button", { name: "Revisar antes de guardar" }),
+  ).toBeEnabled();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});

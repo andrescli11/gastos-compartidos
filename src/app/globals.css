@@ -136,7 +136,7 @@ legend {
   border-bottom: 1px solid #e4e7df;
   font-weight: 400;
 }
-.person input {
+.person input[type="checkbox"] {
   width: 20px;
   height: 20px;
   accent-color: #345c46;
@@ -264,9 +264,6 @@ button:disabled {
 .expense-fields input[type="checkbox"] {
   width: 20px;
   height: 20px;
-}
-.custom-amount {
-  width: 100px;
 }
 .actions,
 .confirmation {
@@ -654,14 +651,20 @@ fieldset {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .entry-person-share input.custom-amount {
-  width: 120px;
+  width: 144px;
   max-width: 40%;
-  min-width: 80px;
+  min-width: 112px;
+  flex-shrink: 0;
   height: auto;
   min-height: 44px;
   text-align: right;
+}
+.entry-person-share input[type="checkbox"] {
+  flex-shrink: 0;
 }
 .entry-person-share input[readonly] {
   background: #f2f4ee;
