@@ -160,6 +160,12 @@ Los dumps creados durante un acceso de backup efímero incluyen sus políticas R
 
 ## Acceso por PIN
 
+La pantalla `/administrar/pines` permite **Descargar PIN vigentes**. El archivo se genera bajo demanda en el servidor y no se guarda en un bucket público. `PIN_EXPORT_KEY`, independiente de `PIN_SECRET`, cifra las copias persistentes mediante AES-256-GCM. Debe conservarse en la configuración protegida de production; no exponerla como variable pública ni colocarla en el archivo descargado. Los backups cifrados de la base incluyen estas copias, pero no la clave de Vercel.
+
+Cambiar un PIN actualiza su copia de forma atómica. Desactivarlo o cambiarlo con una versión antigua de la app elimina la copia anterior. Si falta alguna, el administrador ve **Pendiente de incorporar** y la app no descarga un Excel incompleto; un nuevo ingreso correcto o un cambio administrativo completa esa copia. Una clave perdida requiere incorporar de nuevo las copias, conservando los verificadores. No promover un deployment con una clave de exportación diferente sin recifrado/reincorporación.
+
+El script `check-pin-export-provisioning.mjs` se usa solo para una incorporación autorizada con `PIN_EXPORT_BOOTSTRAP` temporal: valida las ocho copias cifradas contra el KDF vigente antes de publicar y falla sin imprimir credenciales. Eliminar esa variable al terminar y redesplegar con el build normal; quitarla del proyecto no la quita del deployment ya creado. La carga inicial de ciphertext comprueba verificador/versiones y no cambia PIN, sesiones ni enlaces. No usar este mecanismo para aplicar silenciosamente códigos que solo se hayan editado en un Excel.
+
 `PIN_SECRET` es una variable sensible exclusiva de production en Vercel. Debe conservarse con la recuperación de la configuración del servidor; nunca se incluye en Git, logs ni el archivo de PIN iniciales. Restaurar verificadores sin su secreto correspondiente requiere restablecer los PIN desde un enlace administrativo vigente. La exportación financiera cifrada puede conservar los verificadores, no PIN legibles.
 
 Los accesos PIN usan tres dígitos sin límites de intentos ni bloqueo temporal, por decisión expresa del propietario (ADR026). Los ocho códigos iniciales se entregan fuera del repositorio; tras un cambio administrativo, ese archivo no refleja el PIN nuevo. Cambiar o desactivar el PIN propio cierra la sesión y exige volver a entrar. No renovar ni revocar el enlace administrativo de recuperación mientras se verifica el acceso inicial. Renovar enlaces privados requiere configurar el PIN del nuevo ID.

@@ -7,6 +7,7 @@
 - Capturas bancarias, boletas y datos extraídos.
 - Claves de Supabase, OpenAI, GitHub y Vercel.
 - Credenciales y configuración de base de datos.
+- PIN de acceso y archivos descargados por el administrador: los verificadores de autenticación se complementan con copias AES-256-GCM para la exportación autorizada (ADR028).
 
 ## 2. Amenazas prioritarias
 

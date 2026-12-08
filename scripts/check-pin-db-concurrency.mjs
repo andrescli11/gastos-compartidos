@@ -90,6 +90,33 @@ assert(
   ).ok,
 );
 assert(typeof loginResult.ok === "boolean");
+const copy =
+  "gcm1$" + "A".repeat(16) + "$" + "A".repeat(4) + "$" + "A".repeat(22);
+assert(
+  (
+    await run(
+      `begin;set local role cusco_bff;select app_api.manage_pin_with_copy('${adminSession}','${randomUUID()}','${target}',3,'set','${oldVerifier}','${copy}');commit;`,
+    )
+  ).ok,
+);
+const parallelLogins = await Promise.all(
+  Array.from({ length: 4 }, () =>
+    run(
+      `begin;set local lock_timeout='5s';set local role cusco_bff;select app_api.exchange_pin_with_copy('${target}',4,4,'${oldVerifier}','${randomBytes(32).toString("hex")}','${copy}');commit;`,
+    ),
+  ),
+);
+assert(
+  parallelLogins.every((result) => result.ok),
+  "concurrent copy capture logins must not deadlock while upgrading locks",
+);
+assert(
+  (
+    await run(
+      `begin;set local role cusco_bff;select app_api.manage_pin('${adminSession}','${randomUUID()}','${target}',4,'disable',null);commit;`,
+    )
+  ).ok,
+);
 console.log(
-  "OK: concurrent PIN reset invalidates both pre-existing sessions and in-flight old verifications; new credential logs in and disable revokes it.",
+  "OK: concurrent PIN reset invalidates old sessions/verifications; concurrent encrypted-copy logins complete without deadlocks; disable revokes access.",
 );

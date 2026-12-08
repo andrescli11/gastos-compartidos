@@ -29,7 +29,9 @@ function crc32(bytes: Uint8Array) {
   return (value ^ 0xffffffff) >>> 0;
 }
 /** Stored ZIP keeps the small template auditable and requires no third-party package. */
-function archive(entries: readonly (readonly [string, string])[]): Buffer {
+export function storedZipArchive(
+  entries: readonly (readonly [string, string])[],
+): Buffer {
   const local: Buffer[] = [],
     central: Buffer[] = [];
   let offset = 0;
@@ -103,7 +105,7 @@ export function createExcelTemplate(): Buffer {
     .join("");
   const relationBase =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-  return archive([
+  return storedZipArchive([
     [
       "[Content_Types].xml",
       declaration +

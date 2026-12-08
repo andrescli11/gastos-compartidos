@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { createExcelTemplate } from "../src/server/excel-template.ts";
 const csrf = "A".repeat(43);
 const participant = {
   id: "10000000-0000-4000-8000-000000000001",
@@ -7,6 +8,7 @@ const participant = {
   version: 2,
   pinEnabled: true,
   hasPin: true,
+  hasExportCopy: true,
   own: false,
 };
 const administrator = {
@@ -117,6 +119,9 @@ test("una respuesta incierta conserva clave y payload solo en memoria", async ({
   ).toHaveCount(0);
   await expect(page.getByLabel("Nuevo PIN", { exact: true })).toBeDisabled();
   await expect(page.getByLabel("Usuario", { exact: true })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Descargar PIN vigentes", exact: true }),
+  ).toBeDisabled();
   expect(
     await page.evaluate(() => [localStorage.length, sessionStorage.length]),
   ).toEqual([0, 0]);
@@ -233,3 +238,143 @@ test("un cambio propio confirmado vuelve a la pantalla de acceso", async ({
     .click();
   await expect(page).toHaveURL("/");
 });
+
+const exportLabel = "Descargar PIN vigentes";
+async function downloadBytes(page: Page) {
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: exportLabel, exact: true }).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe("pines-vigentes.xlsx");
+  expect(await download.failure()).toBeNull();
+  const stream = await download.createReadStream();
+  if (!stream) throw new Error("Missing download stream.");
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks);
+}
+test("el administrador descarga un Excel mediante POST con CSRF sin modificar PIN", async ({
+  page,
+}) => {
+  let writes = 0;
+  let exports = 0;
+  const workbook = createExcelTemplate();
+  await page.route("**/api/access/pin/manage", (route) => {
+    if (route.request().method() !== "GET") writes++;
+    return route.fulfill({ json: snapshot() });
+  });
+  await page.route("**/api/access/pin/export", (route) => {
+    exports++;
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers()["x-csrf-token"]).toBe(csrf);
+    return route.fulfill({
+      contentType:
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      headers: {
+        "Content-Disposition": 'attachment; filename="pines-vigentes.xlsx"',
+        "Cache-Control": "private, no-store",
+      },
+      body: workbook,
+    });
+  });
+  await page.goto("/administrar/pines");
+  expect(await downloadBytes(page)).toEqual(workbook);
+  expect(exports).toBe(1);
+  expect(writes).toBe(0);
+  expect(
+    await page.evaluate(() => [localStorage.length, sessionStorage.length]),
+  ).toEqual([0, 0]);
+});
+for (const failure of [
+  "network",
+  "forbidden",
+  "unauthorized",
+  "incomplete",
+] as const) {
+  test(`exportación ${failure} no descarga archivos`, async ({ page }) => {
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    await page.route("**/api/access/pin/manage", (route) =>
+      route.fulfill({ json: snapshot() }),
+    );
+    await page.route("**/api/access/pin/export", (route) =>
+      failure === "network"
+        ? route.abort("failed")
+        : route.fulfill({
+            status: { forbidden: 403, unauthorized: 401, incomplete: 409 }[
+              failure
+            ],
+            json: { error: "No disponible" },
+          }),
+    );
+    await page.goto("/administrar/pines");
+    await page.getByRole("button", { name: exportLabel, exact: true }).click();
+    await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+    expect(downloads).toBe(0);
+  });
+}
+test("copias pendientes no reinician PIN y el cambio explícito habilita exportación tras recargar", async ({
+  page,
+}) => {
+  let changed = false;
+  let writes = 0;
+  let exports = 0;
+  await page.route("**/api/access/pin/manage", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({
+        json: {
+          ...snapshot(),
+          users: [{ ...participant, hasExportCopy: changed }, administrator],
+        },
+      });
+    writes++;
+    changed = true;
+    return route.fulfill({ json: { ok: true, ownSessionRevoked: false } });
+  });
+  await page.route("**/api/access/pin/export", (route) => {
+    exports++;
+    return route.fulfill({
+      contentType:
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      body: createExcelTemplate(),
+    });
+  });
+  await page.goto("/administrar/pines");
+  await expect(
+    page.getByText("Pendiente de incorporar", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: exportLabel, exact: true }),
+  ).toBeDisabled();
+  expect(writes).toBe(0);
+  await prepare(page, "019");
+  await page
+    .getByRole("button", { name: "Confirmar PIN", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("PIN actualizado.");
+  await expect(
+    page.getByRole("button", { name: exportLabel, exact: true }),
+  ).toBeEnabled();
+  await downloadBytes(page);
+  expect(writes).toBe(1);
+  expect(exports).toBe(1);
+});
+for (const status of [401, 403]) {
+  test(`sin sesión administrativa (${status}) no ofrece exportación`, async ({
+    page,
+  }) => {
+    let exports = 0;
+    await page.route("**/api/access/pin/manage", (route) =>
+      route.fulfill({ status, json: { error: "No permitido" } }),
+    );
+    await page.route("**/api/access/pin/export", (route) => {
+      exports++;
+      return route.abort();
+    });
+    await page.goto("/administrar/pines");
+    await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: exportLabel, exact: true }),
+    ).toHaveCount(0);
+    expect(exports).toBe(0);
+  });
+}

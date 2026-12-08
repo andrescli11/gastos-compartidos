@@ -151,6 +151,11 @@ try {
     await database.query("commit");
 
     stage = "PIN fixtures";
+    // Only this iteration's synthetic PINs are eligible for the complete export.
+    // The guard above restricts this fixture update to ephemeral loopback CI.
+    await database.query(
+      "update app_private.pin_credentials set enabled=false where enabled",
+    );
     for (const [actor, pin] of [
       [a, "007"],
       [admin, "000"],
@@ -238,6 +243,101 @@ try {
       (await browserJson(pinParticipantPage, "/api/session")).participantId,
       a.id,
     );
+    stage = "PIN export authorization";
+    const financialBefore = await database.query(
+      "select (select count(*)::text from app_private.expenses) as expenses, (select count(*)::text from app_private.payments) as payments",
+    );
+    const updatedPins = await browserJson(
+      pinAdminPage,
+      "/api/access/pin/manage",
+    );
+    const enabledPins = updatedPins.users.filter((user) => user.pinEnabled);
+    assert.equal(enabledPins.length, 2);
+    assert(enabledPins.every((user) => user.hasExportCopy === true));
+    for (const [page, csrf, expected] of [
+      [
+        pinParticipantPage,
+        (await browserJson(pinParticipantPage, "/api/session")).csrfToken,
+        403,
+      ],
+      [pinAdminPage, "", 403],
+    ]) {
+      const status = await page.evaluate(
+        async (token) =>
+          (
+            await fetch("/api/access/pin/export", {
+              method: "POST",
+              headers: { "X-CSRF-Token": token },
+            })
+          ).status,
+        csrf,
+      );
+      assert.equal(status, expected);
+    }
+    assert.equal(
+      (
+        await pinAdminPage.request.get(`${base}/api/access/pin/export`)
+      ).status(),
+      405,
+    );
+    stage = "administrator downloads current PIN workbook";
+    await pinAdminPage.goto(`${base}/administrar/pines`);
+    const exportResponse = pinAdminPage.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/access/pin/export" &&
+        response.request().method() === "POST",
+    );
+    const downloaded = pinAdminPage.waitForEvent("download");
+    await pinAdminPage
+      .getByRole("button", { name: "Descargar PIN vigentes", exact: true })
+      .click();
+    const exportReply = await exportResponse;
+    assert.equal(exportReply.status(), 200);
+    assert.equal(
+      exportReply.request().headers()["x-csrf-token"],
+      updatedPins.csrfToken,
+    );
+    assert.match(exportReply.headers()["cache-control"], /private/);
+    assert.match(exportReply.headers()["cache-control"], /no-store/);
+    const download = await downloaded;
+    assert.equal(download.suggestedFilename(), "pines-vigentes.xlsx");
+    assert.equal(await download.failure(), null);
+    const downloadStream = await download.createReadStream();
+    assert(downloadStream);
+    const chunks = [];
+    for await (const chunk of downloadStream) chunks.push(Buffer.from(chunk));
+    const workbookCheck = spawnSync(
+      "python3",
+      [
+        "-c",
+        `
+import io,sys,zipfile,xml.etree.ElementTree as E
+ns={"s":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
+assert z.testzip() is None
+for name in z.namelist():
+ if name.endswith(".xml") or name.endswith(".rels"): E.fromstring(z.read(name))
+book=E.fromstring(z.read("xl/workbook.xml"))
+assert book.find("s:sheets/s:sheet",ns).attrib["name"]=="PIN vigentes"
+sheet=E.fromstring(z.read("xl/worksheets/sheet1.xml"))
+rows=sheet.findall("s:sheetData/s:row",ns)
+assert len(rows)==3
+values=[]
+for row in rows:
+ cells=row.findall("s:c",ns)
+ assert len(cells)==3 and all(c.attrib.get("t")=="inlineStr" for c in cells)
+ values.append(["".join(c.itertext()) for c in cells])
+assert values[0]==["Usuario","Rol","PIN"]
+assert sorted(row[2] for row in values[1:])==["000","019"]
+`,
+      ],
+      { input: Buffer.concat(chunks), maxBuffer: 1024 * 1024 },
+    );
+    assert.equal(workbookCheck.status, 0);
+    const financialAfter = await database.query(
+      "select (select count(*)::text from app_private.expenses) as expenses, (select count(*)::text from app_private.payments) as payments",
+    );
+    assert.deepEqual(financialAfter.rows, financialBefore.rows);
     await pinParticipantContext.close();
 
     stage = "administrator browser session";

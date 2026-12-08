@@ -31,6 +31,7 @@ jobs:
       APP_URL: http://127.0.0.1:3000
       RATE_LIMIT_SECRET: disposable-ci-http-quota-fixture-only-00000000
       PIN_SECRET: disposable-ci-pin-pepper-fixture-only-000000000
+      PIN_EXPORT_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
