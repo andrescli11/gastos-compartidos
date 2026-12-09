@@ -484,7 +484,7 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
       const pair = bBrowser.page
         .locator("details.settlement-pair-card")
         .filter({ hasText: `Liquidación con ${a.name}` });
-      await pair.locator("summary").click();
+      await pair.locator(".settlement-pair-heading").click();
       await pair
         .getByRole("button", { name: "Registrar pago PEN", exact: true })
         .click();
@@ -747,7 +747,7 @@ sys.stdout.buffer.write(out.getvalue())
       const pair = aBrowser.page
         .locator("details.settlement-pair-card")
         .filter({ hasText: `Liquidación con ${b.name}` });
-      await pair.locator("summary").click();
+      await pair.locator(".settlement-pair-heading").click();
       const row = pair
         .getByRole("row")
         .filter({ hasText: importedDescription });
