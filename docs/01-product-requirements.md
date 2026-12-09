@@ -17,7 +17,7 @@ Puede:
 - Leer todos los gastos, repartos, comprobantes autorizados, balances y pagos del viaje.
 - Crear, editar y eliminar únicamente gastos donde él figura como pagador.
 - Importar sus propios gastos de forma manual, masiva, desde Excel/CSV o desde imágenes.
-- Registrar pagos que él realiza y confirmar o rechazar pagos que recibe.
+- Registrar pagos que él realiza o cobros que recibe, que nacen confirmados; indicar que no recibió un pago para reabrir su saldo.
 
 No puede cambiar el pagador de un gasto propio ni modificar gastos pagados por otra persona.
 
@@ -68,7 +68,10 @@ Campos mínimos: descripción, fecha, importe, moneda, pagador y uno o más part
 - Vista neta separada por moneda.
 - Plan de transferencias reducido y determinista.
 - Opción administrativa para consolidar USD a PEN usando un tipo de cambio acordado y visible.
-- Registro de pagos pendientes, confirmados, rechazados o anulados.
+- Un card por compañero con ambos sentidos, historial y saldo neto por moneda. Gastos propios con signo positivo, partes que se deben con signo negativo; los saldados se tachan y no suman al pendiente.
+- Un CTA por moneda con saldo pendiente: registrar el pago o cobro neto. La compensación entre deudas queda registrada con el efectivo real, sin crear transferencias ficticias. Monedas sin saldo no muestran total ni CTA de pago cero; deudas recíprocas iguales permiten compensar explícitamente.
+- Registro mediante modal de pagos/cobros confirmados, con fecha opcional (por defecto el día de registro en Lima). El detalle muestra fecha del gasto y del pago.
+- El receptor o administrador puede indicar «No recibí este pago», con confirmación: conserva historial, reabre el importe, quita el tachado y muestra «Pago no recibido». En liquidaciones netas revierte el evento vinculado de forma atómica. Los estados pendientes anteriores se conservan hasta resolución explícita.
 
 ## 4. Reglas de negocio
 

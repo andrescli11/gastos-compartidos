@@ -472,43 +472,80 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
       .getByRole("link", { name: "Liquidar saldos", exact: true })
       .click();
     await bBrowser.page
-      .getByRole("button", { name: "Saldar total PEN", exact: true })
-      .click();
-    await bBrowser.page
-      .getByRole("button", { name: "Ya realicé el pago", exact: true })
-      .click();
-    const before = await browserJson(bBrowser.page, "/api/payments");
-    assert.equal(
-      before.context.payments.filter((payment) => payment.senderId === b.id)
-        .length,
-      0,
-    );
-    await command(bBrowser.page, "/api/payments", () =>
-      bBrowser.page
-        .getByRole("button", { name: "Confirmar operación", exact: true })
-        .click(),
-    );
+      .getByRole("heading", {
+        name: /Liquidación|Liquidar saldos/,
+        exact: true,
+      })
+      .waitFor();
+    const bilateralUi =
+      (await bBrowser.page.locator("details.settlement-pair-card").count()) > 0;
+    if (bilateralUi) {
+      stage = "bilateral payment registration";
+      const pair = bBrowser.page
+        .locator("details.settlement-pair-card")
+        .filter({ hasText: `Liquidación con ${a.name}` });
+      await pair.locator("summary").click();
+      await pair
+        .getByRole("button", { name: "Registrar pago PEN", exact: true })
+        .click();
+      const before = await browserJson(bBrowser.page, "/api/payments");
+      assert.equal(
+        before.context.payments.filter((payment) => payment.senderId === b.id)
+          .length,
+        0,
+      );
+      await command(bBrowser.page, "/api/payments", () =>
+        bBrowser.page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Registrar pago", exact: true })
+          .click(),
+      );
+      const after = await browserJson(bBrowser.page, "/api/payments");
+      assert.equal(
+        after.context.payments.find((payment) => payment.senderId === b.id)
+          ?.state,
+        "confirmed",
+      );
+    } else {
+      await bBrowser.page
+        .getByRole("button", { name: "Saldar total PEN", exact: true })
+        .click();
+      await bBrowser.page
+        .getByRole("button", { name: "Ya realicé el pago", exact: true })
+        .click();
+      const before = await browserJson(bBrowser.page, "/api/payments");
+      assert.equal(
+        before.context.payments.filter((payment) => payment.senderId === b.id)
+          .length,
+        0,
+      );
+      await command(bBrowser.page, "/api/payments", () =>
+        bBrowser.page
+          .getByRole("button", { name: "Confirmar operación", exact: true })
+          .click(),
+      );
 
-    stage = "receiver confirmation";
-    await aBrowser.page
-      .getByRole("link", { name: "Liquidar saldos", exact: true })
-      .click();
-    const payment = aBrowser.page
-      .locator("article.expense-card")
-      .filter({ hasText: `${b.name} → ${a.name}` });
-    await payment
-      .getByRole("button", { name: "Revisar confirmación", exact: true })
-      .click();
-    const acknowledgement = aBrowser.page.getByRole("checkbox", {
-      name: "He revisado las advertencias y los saldos vigentes.",
-      exact: true,
-    });
-    if (await acknowledgement.count()) await acknowledgement.check();
-    await command(aBrowser.page, "/api/payments", () =>
-      aBrowser.page
-        .getByRole("button", { name: "Confirmar operación", exact: true })
-        .click(),
-    );
+      stage = "receiver confirmation";
+      await aBrowser.page
+        .getByRole("link", { name: "Liquidar saldos", exact: true })
+        .click();
+      const payment = aBrowser.page
+        .locator("article.expense-card")
+        .filter({ hasText: `${b.name} → ${a.name}` });
+      await payment
+        .getByRole("button", { name: "Revisar confirmación", exact: true })
+        .click();
+      const acknowledgement = aBrowser.page.getByRole("checkbox", {
+        name: "He revisado las advertencias y los saldos vigentes.",
+        exact: true,
+      });
+      if (await acknowledgement.count()) await acknowledgement.check();
+      await command(aBrowser.page, "/api/payments", () =>
+        aBrowser.page
+          .getByRole("button", { name: "Confirmar operación", exact: true })
+          .click(),
+      );
+    }
     stage = "settled browser summary";
     const { summary } = await browserJson(aBrowser.page, "/api/summary");
     for (const actor of [a, b])
@@ -706,44 +743,69 @@ sys.stdout.buffer.write(out.getvalue())
       BigInt(receiptPosition.remainingMinor) -
       BigInt(receiptPosition.pendingMinor);
     assert(receiptAvailable > 0n);
-    const debtorCard = aBrowser.page.getByRole("article", {
-      name: `Cobros de ${b.name}`,
-      exact: true,
-    });
-    await debtorCard
-      .getByLabel(`Ver gastos que debe ${b.name}`, { exact: true })
-      .click();
-    const receiptExpense = debtorCard
-      .locator("article")
-      .filter({
-        has: aBrowser.page.getByRole("heading", {
-          name: importedDescription,
-          exact: true,
-        }),
-      })
-      .last();
-    await receiptExpense
-      .getByRole("button", { name: "Marcar gasto recibido", exact: true })
-      .click();
-    assert.equal(
-      (await browserJson(aBrowser.page, "/api/payments")).context.payments
-        .length,
-      beforeReceipt.context.payments.length,
-    );
-    await aBrowser.page
-      .getByRole("button", { name: "Ya recibí el pago", exact: true })
-      .click();
-    assert.equal(
-      (await browserJson(aBrowser.page, "/api/payments")).context.payments
-        .length,
-      beforeReceipt.context.payments.length,
-    );
-    stage = "receiver initiated receipt confirmation";
-    await command(aBrowser.page, "/api/payments", () =>
-      aBrowser.page
-        .getByRole("button", { name: "Confirmar recepción", exact: true })
-        .click(),
-    );
+    if (bilateralUi) {
+      const pair = aBrowser.page
+        .locator("details.settlement-pair-card")
+        .filter({ hasText: `Liquidación con ${b.name}` });
+      await pair.locator("summary").click();
+      const row = pair
+        .getByRole("row")
+        .filter({ hasText: importedDescription });
+      await row
+        .getByRole("button", { name: "Registrar cobro", exact: true })
+        .click();
+      assert.equal(
+        (await browserJson(aBrowser.page, "/api/payments")).context.payments
+          .length,
+        beforeReceipt.context.payments.length,
+      );
+      stage = "bilateral receipt confirmation";
+      await command(aBrowser.page, "/api/payments", () =>
+        aBrowser.page
+          .getByRole("dialog")
+          .getByRole("button", { name: "Registrar cobro", exact: true })
+          .click(),
+      );
+    } else {
+      const debtorCard = aBrowser.page.getByRole("article", {
+        name: `Cobros de ${b.name}`,
+        exact: true,
+      });
+      await debtorCard
+        .getByLabel(`Ver gastos que debe ${b.name}`, { exact: true })
+        .click();
+      const receiptExpense = debtorCard
+        .locator("article")
+        .filter({
+          has: aBrowser.page.getByRole("heading", {
+            name: importedDescription,
+            exact: true,
+          }),
+        })
+        .last();
+      await receiptExpense
+        .getByRole("button", { name: "Marcar gasto recibido", exact: true })
+        .click();
+      assert.equal(
+        (await browserJson(aBrowser.page, "/api/payments")).context.payments
+          .length,
+        beforeReceipt.context.payments.length,
+      );
+      await aBrowser.page
+        .getByRole("button", { name: "Ya recibí el pago", exact: true })
+        .click();
+      assert.equal(
+        (await browserJson(aBrowser.page, "/api/payments")).context.payments
+          .length,
+        beforeReceipt.context.payments.length,
+      );
+      stage = "receiver initiated receipt confirmation";
+      await command(aBrowser.page, "/api/payments", () =>
+        aBrowser.page
+          .getByRole("button", { name: "Confirmar recepción", exact: true })
+          .click(),
+      );
+    }
     const afterReceipt = await browserJson(aBrowser.page, "/api/payments");
     const receiptPayment = afterReceipt.context.payments.find(
       (payment) =>

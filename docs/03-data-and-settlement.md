@@ -115,10 +115,12 @@ Se implementará un algoritmo exacto basado en subconjuntos con poda para hasta 
 
 ## 8. Pagos
 
-Estados: `pending → confirmed | rejected`; `confirmed → voided` solo por administrador con motivo.
+Flujo vigente: los nuevos registros bilaterales nacen `confirmed`; el receptor o administrador puede pasar a `rejected` mediante «No recibí este pago». Se conserva la identidad y fecha de confirmación original, la denegación y la trazabilidad. `confirmed → voided` sigue reservado al administrador con motivo. Los pagos `pending` anteriores conservan su transición explícita a `confirmed | rejected`, sin una migración que los confirme automáticamente.
+
+Cada liquidación neta registra por separado el efectivo real y las asignaciones compensadas entre las dos personas en una misma moneda. La compensación de importe idéntico en ambos sentidos no cambia balances globales; cierra las obligaciones atribuidas. Una compensación con neto cero no crea un pago cero. Negar el evento revierte sus efectos de forma atómica y conserva auditoría. Los ajustes por pagos previos no atribuibles siguen visibles, con bloqueo limitado a pareja y moneda.
 
 - El emisor o el administrador crea el pago; siempre se registran por separado el emisor financiero y el actor que ejecutó la acción.
-- El receptor o administrador lo confirma o rechaza.
+- La nueva interfaz no solicita confirmación de recepción: quien debía recibir el efectivo o el administrador puede indicar que no llegó. Compensaciones sin efectivo pueden revertirse por cualquiera de las dos personas o el administrador.
 - No se permite confirmar dos veces.
 - Pagos parciales son válidos.
 - Un cambio posterior en gastos puede generar un saldo nuevo o inverso; no reescribe pagos históricos.

@@ -169,3 +169,28 @@ El script `check-pin-export-provisioning.mjs` se usa solo para una incorporació
 `PIN_SECRET` es una variable sensible exclusiva de production en Vercel. Debe conservarse con la recuperación de la configuración del servidor; nunca se incluye en Git, logs ni el archivo de PIN iniciales. Restaurar verificadores sin su secreto correspondiente requiere restablecer los PIN desde un enlace administrativo vigente. La exportación financiera cifrada puede conservar los verificadores, no PIN legibles.
 
 Los accesos PIN usan tres dígitos sin límites de intentos ni bloqueo temporal, por decisión expresa del propietario (ADR026). Los ocho códigos iniciales se entregan fuera del repositorio; tras un cambio administrativo, ese archivo no refleja el PIN nuevo. Cambiar o desactivar el PIN propio cierra la sesión y exige volver a entrar. No renovar ni revocar el enlace administrativo de recuperación mientras se verifica el acceso inicial. Renovar enlaces privados requiere configurar el PIN del nuevo ID.
+
+## Recuperación de liquidaciones bilaterales
+
+Una liquidación bilateral puede combinar una compensación de obligaciones opuestas
+con dinero transferido. La compensación es un evento independiente, no un pago de
+cero ni una transferencia ficticia. El respaldo debe conservar juntos eventos,
+asignaciones por gasto, pagos reales asociados, estados, versiones, fechas y
+auditoría. Restaurar solo la tabla `payments` perdería parte del cierre de deudas.
+
+El ensayo de `check-backup-restore.sh` compara ahora todas las tablas de
+`app_private`, con orden canónico por contenido, antes y después del dump/restore.
+Los archivos de comparación existen únicamente en un directorio temporal privado
+y se eliminan al salir; no se imprimen ni se suben como artefactos. La ejecución
+continúa restringida al PostgreSQL efímero ya existente de CI. Los fixtures deben
+incluir compensaciones, dinero real y un evento denegado para comprobar datos
+no vacíos, además de permisos, RLS y defaults de privilegios.
+
+No revertir migraciones para volver al comportamiento financiero anterior. Una
+versión que desconoce las compensaciones podría mostrar un gasto compensado como
+pendiente aunque el balance neto global parezca correcto. Después del primer
+evento bilateral, conservar un build compatible para rollback y verificar que el
+contrato antiguo de lectura sigue siendo interpretable y que escrituras antiguas
+incompatibles fallan de forma segura. Una denegación debe conservar el historial
+y restaurar las obligaciones mediante el estado del evento y su pago relacionado,
+no mediante edición o eliminación del gasto original.

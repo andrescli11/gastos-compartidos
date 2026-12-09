@@ -1,203 +1,615 @@
 import { test, expect, type Page } from "@playwright/test";
+const csrf = "A".repeat(43);
+const participants = [
+  { id: "a", displayName: "Ana" },
+  { id: "b", displayName: "Bruno" },
+  { id: "c", displayName: "Carla" },
+  { id: "d", displayName: "Diego" },
+  { id: "e", displayName: "Elena" },
+  { id: "f", displayName: "Fabio" },
+  { id: "g", displayName: "Gina" },
+];
 const session = {
   role: "participant",
   participantId: "a",
-  participants: [
-    { id: "a", displayName: "Ana" },
-    { id: "b", displayName: "Bruno" },
-  ],
-  csrfToken: "A".repeat(43),
+  participants,
+  csrfToken: csrf,
 };
-const book = {
-  totalMinor: "1000",
-  balances: [
-    { participantId: "a", amountMinor: "-1000" },
-    { participantId: "b", amountMinor: "1000" },
-  ],
-  transfers: [
-    { senderId: "a", receiverId: "b", amountMinor: "1000", currency: "PEN" },
-  ],
-  minimumProven: true,
-};
-const snapshot = {
-  context: {
-    actor: { id: "actor", role: "participant", participantId: "a" },
-    ledgerVersion: 1,
-    configuration: { mode: "separate" },
-    configurationChosenBy: "admin",
-    participants: ["a", "b"],
-    expenses: [],
-    positions: [
-      {
-        expenseId: "expense-1",
-        senderId: "a",
-        receiverId: "b",
-        currency: "PEN",
-        amountMinor: "250",
-        confirmedMinor: "0",
-        pendingMinor: "0",
-        remainingMinor: "250",
-        description: "Cena",
-        spentOn: "2026-01-01",
-      },
-      {
-        expenseId: "expense-2",
-        senderId: "a",
-        receiverId: "b",
-        currency: "PEN",
-        amountMinor: "750",
-        confirmedMinor: "0",
-        pendingMinor: "0",
-        remainingMinor: "750",
-        description: "Taxi",
-        spentOn: "2026-01-02",
-      },
-    ],
-    reconciliationRequired: [],
-    payments: [],
-  },
-  summary: {
-    ledgerVersion: 1,
-    configurationChosen: true,
-    configuration: { mode: "separate" },
-    originalExpenseTotals: { PEN: "1000", USD: "0" },
-    pendingCount: 0,
-    confirmedCount: 0,
-    configurationLocked: false,
-    closed: false,
-    books: {
-      PEN: book,
-      USD: {
-        totalMinor: "0",
-        balances: [],
-        transfers: [],
-        minimumProven: true,
-      },
-    },
-  },
-  warnings: [],
-};
-async function prepareTotal(page: Page) {
-  await page
-    .getByRole("button", { name: "Saldar total PEN", exact: true })
-    .click();
-  await expect(
-    page.getByRole("dialog", { name: "Revisa tu pago", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Ya realicé el pago", exact: true })
-    .click();
-  await expect(
-    page.getByRole("dialog", {
-      name: "Revisa antes de confirmar",
-      exact: true,
-    }),
-  ).toBeVisible();
+function position(
+  expenseId = "expense-1",
+  amountMinor = "1000",
+  senderId = "a",
+  receiverId = "b",
+  currency = "PEN",
+) {
+  return {
+    expenseId,
+    senderId,
+    receiverId,
+    currency,
+    amountMinor,
+    confirmedMinor: "0",
+    pendingMinor: "0",
+    remainingMinor: amountMinor,
+    description: expenseId === "expense-1" ? "Cena" : "Taxi",
+    spentOn: "2026-01-01",
+  };
 }
-test("requires review and retries an uncertain payment with the same key", async ({
+function snapshot(positions = [position()]) {
+  return {
+    context: {
+      actor: { id: "actor", role: "participant", participantId: "a" },
+      ledgerVersion: 1,
+      configuration: { mode: "separate" },
+      configurationChosenBy: "admin",
+      participants: participants.map((person) => person.id),
+      expenses: [],
+      positions,
+      reconciliationRequired: [],
+      payments: [],
+      bilateralEvents: [],
+    },
+    summary: {
+      ledgerVersion: 1,
+      configurationChosen: true,
+      configuration: { mode: "separate" },
+      originalExpenseTotals: { PEN: "1000", USD: "0" },
+      pendingCount: 0,
+      confirmedCount: 0,
+      configurationLocked: false,
+      closed: false,
+      books: Object.fromEntries(
+        ["PEN", "USD"].map((currency) => [
+          currency,
+          {
+            totalMinor: currency === "PEN" ? "1000" : "0",
+            balances: [],
+            transfers: [],
+            minimumProven: true,
+          },
+        ]),
+      ),
+    },
+    warnings: [],
+  };
+}
+async function mock(
+  page: Page,
+  data: unknown = snapshot(),
+  actor: unknown = session,
+) {
+  await page.route("**/api/session", (route) => route.fulfill({ json: actor }));
+  await page.route("**/api/payments", (route) => route.fulfill({ json: data }));
+}
+async function openPair(page: Page, name = "Bruno") {
+  const card = page
+    .locator("details.settlement-pair-card")
+    .filter({ hasText: `Liquidación con ${name}` });
+  if (!(await card.getAttribute("open"))) {
+    // An empty open attribute is still open; inspect the DOM boolean instead.
+    if (
+      !(await card.evaluate((element) => (element as HTMLDetailsElement).open))
+    )
+      await card.locator("summary").click();
+  }
+}
+async function openPayment(page: Page, label = "Registrar pago PEN") {
+  await openPair(page);
+  await page.getByRole("button", { name: label, exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+}
+const confirmPayment = (page: Page) =>
+  page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Registrar pago", exact: true })
+    .click();
+
+test("una tarjeta por contraparte muestra seis personas sin moneda cero ni controles administrativos", async ({
   page,
 }) => {
-  await page.route("**/api/session", (r) => r.fulfill({ json: session }));
-  const requests: { key: string | undefined; body: unknown }[] = [];
-  let releaseFirstResponse: () => void = () => {};
-  const firstResponse = new Promise<void>((resolve) => {
-    releaseFirstResponse = resolve;
-  });
-  await page.route("**/api/payments", async (r) => {
-    if (r.request().method() === "GET") return r.fulfill({ json: snapshot });
+  await mock(page);
+  await page.goto("/pagos");
+  for (const person of participants.slice(1))
+    await expect(
+      page.getByText(`Liquidación con ${person.displayName}`, { exact: true }),
+    ).toHaveCount(1);
+  await openPair(page);
+  await expect(
+    page.getByRole("button", { name: "Registrar pago PEN", exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: /Registrar (?:pago|cobro) USD/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Configuración de liquidación" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByLabel("Participante para liquidar", { exact: true }),
+  ).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("revisa antes de escribir, fecha opcional vacía y CSRF/versiones/idempotencia en el comando", async ({
+  page,
+}) => {
+  await mock(page);
+  const requests: { key: string | undefined; body: Record<string, unknown> }[] =
+    [];
+  await page.route("**/api/payments", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: snapshot() });
+    expect(route.request().headers()["x-csrf-token"]).toBe(csrf);
     requests.push({
-      key: r.request().headers()["idempotency-key"],
-      body: r.request().postDataJSON(),
+      key: route.request().headers()["idempotency-key"],
+      body: route.request().postDataJSON(),
     });
-    if (requests.length === 1) await firstResponse;
-    return r.fulfill(
+    return route.fulfill({ json: {} });
+  });
+  await page.goto("/pagos");
+  await openPayment(page);
+  await expect(
+    page.getByLabel("Fecha del pago (opcional)", { exact: true }),
+  ).toHaveValue("");
+  expect(requests).toHaveLength(0);
+  await confirmPayment(page);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  expect(requests[0].key).toMatch(/^[0-9a-f-]{36}$/);
+  expect(requests[0].body).toEqual({
+    operation: "settle",
+    participantId: "a",
+    counterpartyId: "b",
+    currency: "PEN",
+    kind: "net",
+    expectedLedgerVersion: 1,
+  });
+});
+
+test("una fecha explícita se conserva en el comando y cancelar devuelve el foco sin escrituras", async ({
+  page,
+}) => {
+  await mock(page);
+  const commands: Record<string, unknown>[] = [];
+  await page.route("**/api/payments", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: snapshot() });
+    commands.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto("/pagos");
+  await openPair(page);
+  const trigger = page.getByRole("button", {
+    name: "Registrar pago PEN",
+    exact: true,
+  });
+  await trigger.click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Cancelar", exact: true })
+    .click();
+  await expect(trigger).toBeFocused();
+  expect(commands).toHaveLength(0);
+  await trigger.click();
+  await page
+    .getByLabel("Fecha del pago (opcional)", { exact: true })
+    .fill("2026-12-01");
+  await confirmPayment(page);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(commands[0].paidOn).toBe("2026-12-01");
+});
+
+test("respuesta incierta bloquea cierre, sobrevive recarga y reintenta la misma clave y payload", async ({
+  page,
+}) => {
+  await mock(page);
+  const requests: { key: string | undefined; body: unknown }[] = [];
+  let release = () => {};
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/payments", async (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: snapshot() });
+    requests.push({
+      key: route.request().headers()["idempotency-key"],
+      body: route.request().postDataJSON(),
+    });
+    if (requests.length === 1) await first;
+    return route.fulfill(
       requests.length === 1
         ? { status: 503, json: { error: "Temporal" } }
-        : { json: { context: snapshot.context } },
+        : { json: {} },
     );
   });
   await page.goto("/pagos");
-  await prepareTotal(page);
-  expect(requests).toHaveLength(0);
-  await page
-    .getByRole("button", { name: "Confirmar operación", exact: true })
-    .click();
+  await openPayment(page);
+  await confirmPayment(page);
   const modal = page.getByRole("dialog");
   await expect(
     modal.getByRole("button", { name: "Cerrar", exact: true }),
   ).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(modal).toBeVisible();
-  releaseFirstResponse();
+  release();
   await expect(
     modal.getByRole("button", { name: "Reintentar la misma operación" }),
   ).toBeVisible();
   await expect(
     modal.getByRole("button", { name: "Cerrar", exact: true }),
   ).toBeDisabled();
-  await page.keyboard.press("Escape");
-  await expect(modal).toBeVisible();
-  await expect(modal.getByRole("alert")).toContainText(
-    "El resultado es incierto",
-  );
   page.once("dialog", (dialog) => dialog.accept());
   await page.reload();
   await page
     .getByRole("button", { name: "Reintentar la misma operación" })
     .click();
-  await expect(page.getByRole("status")).toHaveText(
-    "Pago registrado. Esperando confirmación del receptor.",
-  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual(requests[0]);
-  expect(requests[0].body).toMatchObject({
-    operation: "register",
-    amountMinor: "1000",
-    expenseIds: ["expense-1", "expense-2"],
-    senderId: "a",
-    receiverId: "b",
-    expectedLedgerVersion: 1,
-  });
 });
-test("a known first conflict clears review and participant cannot configure", async ({
+
+for (const proven of [false, true]) {
+  test(`conflicto ${proven ? "de versión resuelve" : "genérico conserva"} una operación incierta`, async ({
+    page,
+  }) => {
+    await mock(page);
+    const keys: string[] = [];
+    await page.route("**/api/payments", (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: snapshot() });
+      keys.push(route.request().headers()["idempotency-key"]);
+      return route.fulfill(
+        keys.length === 1
+          ? { status: 503, json: { error: "Temporal" } }
+          : {
+              status: 409,
+              json: {
+                error: "El libro cambió.",
+                ...(proven ? { code: "STALE_VERSION" } : {}),
+              },
+            },
+      );
+    });
+    await page.goto("/pagos");
+    await openPayment(page);
+    await confirmPayment(page);
+    await page
+      .getByRole("button", { name: "Reintentar la misma operación" })
+      .click();
+    if (proven) {
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await openPair(page);
+      await expect(
+        page.getByRole("button", { name: "Registrar pago PEN", exact: true }),
+      ).toBeEnabled();
+    } else {
+      await expect(
+        page.getByRole("button", { name: "Reintentar la misma operación" }),
+      ).toBeEnabled();
+      await expect(
+        page.getByRole("button", {
+          name: "Registrar pago PEN",
+          exact: true,
+          includeHidden: true,
+        }),
+      ).toBeDisabled();
+    }
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+    expect(
+      (await page.evaluate(() =>
+        sessionStorage.getItem("cusco.pending.payments.v1"),
+      )) === null,
+    ).toBe(proven);
+  });
+}
+
+for (const status of [401, 403]) {
+  test(`una mutación denegada ${status} no muestra éxito ni deja sesión recuperable`, async ({
+    page,
+  }) => {
+    await mock(page);
+    await page.route("**/api/payments", (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ json: snapshot() })
+        : route.fulfill({ status, json: { error: "No permitido." } }),
+    );
+    await page.goto("/pagos");
+    await openPayment(page);
+    await confirmPayment(page);
+    await expect(
+      page.getByRole("alert").filter({
+        hasText: status === 401 ? /La sesión terminó/ : /No permitido/,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Pago registrado.", { exact: true }),
+    ).toHaveCount(0);
+    expect(
+      await page.evaluate(() =>
+        sessionStorage.getItem("cusco.pending.payments.v1"),
+      ),
+    ).toBeNull();
+  });
+}
+
+test("un saldo bilateral neto descuenta ambos sentidos y mantiene cada gasto con su signo", async ({
   page,
 }) => {
-  await page.route("**/api/session", (r) => r.fulfill({ json: session }));
-  await page.route("**/api/payments", (r) =>
-    r.request().method() === "GET"
-      ? r.fulfill({ json: snapshot })
-      : r.fulfill({ status: 409, json: { error: "Actualiza el libro." } }),
-  );
+  const data = snapshot([
+    position("expense-1", "10000", "b", "a"),
+    position("expense-2", "6000", "a", "b"),
+  ]);
+  await mock(page, data);
+  const commands: Record<string, unknown>[] = [];
+  await page.route("**/api/payments", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: data });
+    commands.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
   await page.goto("/pagos");
+  await page.getByText("Liquidación con Bruno", { exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Liquidar saldos", exact: true }),
+    page.getByRole("button", { name: "Registrar cobro PEN", exact: true }),
+  ).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: "Registrar pago PEN", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByText(/Te debe.*40\.00/)).toBeVisible();
+  await expect(page.getByText(/\+.*100\.00/)).toBeVisible();
+  await expect(page.getByText(/[-−].*60\.00/)).toBeVisible();
+  await openPayment(page, "Registrar cobro PEN");
+  expect(commands).toHaveLength(0);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Registrar cobro", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(commands).toEqual([
+    {
+      operation: "settle",
+      participantId: "a",
+      counterpartyId: "b",
+      currency: "PEN",
+      kind: "net",
+      expectedLedgerVersion: 1,
+    },
+  ]);
+  expect(commands[0]).not.toHaveProperty("amountMinor");
+  expect(commands[0]).not.toHaveProperty("senderId");
+});
+
+function settledEvent() {
+  return {
+    id: "event-1",
+    paymentId: "payment-1",
+    participantId: "a",
+    counterpartyId: "b",
+    currency: "PEN",
+    kind: "net",
+    expenseId: null,
+    state: "confirmed",
+    version: 2,
+    paidOn: "2026-12-01",
+    createdAt: "2026-12-02T12:30:00.000Z",
+    senderId: "b",
+    receiverId: "a",
+    amountMinor: "4000",
+    offsetMinor: "6000",
+    allocations: [
+      {
+        expenseId: "expense-1",
+        senderId: "b",
+        receiverId: "a",
+        amountMinor: "10000",
+      },
+      {
+        expenseId: "expense-2",
+        senderId: "a",
+        receiverId: "b",
+        amountMinor: "6000",
+      },
+    ],
+  };
+}
+function settledSnapshot(rejected = false) {
+  const data = snapshot([
+    position("expense-1", "10000", "b", "a"),
+    position("expense-2", "6000", "a", "b"),
+  ]);
+  const event = settledEvent();
+  return {
+    ...data,
+    context: {
+      ...data.context,
+      ledgerVersion: rejected ? 3 : 2,
+      positions: data.context.positions.map((row) => ({
+        ...row,
+        confirmedMinor: rejected ? "0" : row.amountMinor,
+        remainingMinor: rejected ? row.amountMinor : "0",
+      })),
+      bilateralEvents: [
+        {
+          ...event,
+          state: rejected ? "rejected" : "confirmed",
+          version: rejected ? 3 : 2,
+        },
+      ],
+      payments: [
+        {
+          id: "payment-1",
+          senderId: "b",
+          receiverId: "a",
+          currency: "PEN",
+          amountMinor: "4000",
+          state: rejected ? "rejected" : "confirmed",
+          version: 2,
+          createdBy: "actor",
+          confirmedBy: "actor",
+          rejectedBy: rejected ? "actor" : null,
+          voidedBy: null,
+          voidReason: null,
+          paidOn: event.paidOn,
+          createdAt: event.createdAt,
+          expenseAllocations: [{ expenseId: "expense-1", amountMinor: "4000" }],
+        },
+      ],
+    },
+  };
+}
+
+test("pagados aparecen tachados fuera del total y el detalle conserva fecha del pago y registro", async ({
+  page,
+}) => {
+  await mock(page, settledSnapshot());
+  await page.goto("/pagos");
+  await page.getByText("Liquidación con Bruno", { exact: true }).click();
+  await expect(page.locator("s").filter({ hasText: "Cena" })).toBeVisible();
+  await expect(page.locator("s").filter({ hasText: "Taxi" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Registrar (?:cobro|pago) PEN/ }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Ver pago", exact: true })
+    .first()
+    .click();
+  const modal = page.getByRole("dialog", {
+    name: "Detalle del pago",
+    exact: true,
+  });
+  await expect(modal).toContainText("40.00");
+  await expect(modal).toContainText("60.00");
+  await expect(modal).toContainText(
+    new Intl.DateTimeFormat("es-PE", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(new Date("2026-12-01T12:00:00Z")),
+  );
+  await expect(modal).toContainText(
+    new Intl.DateTimeFormat("es-PE", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(new Date("2026-12-02T12:00:00Z")),
+  );
+  await expect(
+    modal.getByRole("button", { name: "No recibí este pago", exact: true }),
+  ).toBeVisible();
+});
+
+test("solo receptor o administrador pueden negar un pago y el rechazo restituye el saldo con etiqueta", async ({
+  page,
+}) => {
+  let rejected = false;
+  let actor = session;
+  const commands: Record<string, unknown>[] = [];
+  await page.route("**/api/session", (route) => route.fulfill({ json: actor }));
+  await page.route("**/api/payments", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: settledSnapshot(rejected) });
+    commands.push(route.request().postDataJSON());
+    rejected = true;
+    return route.fulfill({ json: {} });
+  });
+  await page.goto("/pagos");
+  await page.getByText("Liquidación con Bruno", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "Ver pago", exact: true })
+    .first()
+    .click();
+  await page
+    .getByRole("button", { name: "No recibí este pago", exact: true })
+    .click();
+  expect(commands).toHaveLength(0);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Confirmar pago no recibido", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(commands[0]).toMatchObject({
+    operation: "deny",
+    expectedLedgerVersion: 2,
+  });
+  await expect(
+    page.getByText("Pago no recibido", { exact: true }).first(),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Actualizar libro", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("heading", { name: "Configuración de liquidación" }),
-  ).toHaveCount(0);
-  await prepareTotal(page);
+    page.getByRole("button", { name: "Registrar cobro PEN", exact: true }),
+  ).toBeVisible();
+  actor = { ...session, participantId: "b" };
+  rejected = false;
+  await page.reload();
+  await page.getByText("Liquidación con Ana", { exact: true }).click();
   await page
-    .getByRole("button", { name: "Confirmar operación", exact: true })
+    .getByRole("button", { name: "Ver pago", exact: true })
+    .first()
     .click();
   await expect(
-    page.getByRole("alert").filter({ hasText: /^Actualiza el libro\.$/ }),
-  ).toHaveText("Actualiza el libro.");
-  await expect(
-    page.getByRole("button", { name: "Saldar total PEN", exact: true }),
-  ).toBeEnabled();
+    page.getByRole("button", { name: "No recibí este pago", exact: true }),
+  ).toHaveCount(0);
 });
-test("receiver must acknowledge current-ledger warnings before confirmation", async ({
+
+test("compensación completa no se presenta como transferencia real ni necesita moneda sin saldo", async ({
   page,
 }) => {
-  await page.route("**/api/session", (r) =>
-    r.fulfill({ json: { ...session, participantId: "b" } }),
+  await mock(
+    page,
+    snapshot([
+      position("expense-1", "6000", "b", "a"),
+      position("expense-2", "6000", "a", "b"),
+    ]),
   );
-  let posts = 0;
+  await page.goto("/pagos");
+  await openPair(page);
+  await expect(
+    page.getByRole("button", { name: /Registrar (?:cobro|pago) PEN/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Compensar gastos PEN", exact: true }),
+  ).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /USD/ })).toHaveCount(0);
+});
+
+test("el administrador puede consultar otra persona y no ofrece configuración en la vista de saldos", async ({
+  page,
+}) => {
+  await mock(page, snapshot(), {
+    ...session,
+    role: "admin",
+    participantId: null,
+  });
+  await page.goto("/pagos");
+  await expect(
+    page.getByLabel("Participante para liquidar", { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByLabel("Participante para liquidar", { exact: true })
+    .selectOption("b");
+  await expect(
+    page.getByText("Liquidación con Ana", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Revisar configuración", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("pagos anteriores pendientes conservan revisión de advertencias y no se confirman sin reconocimiento", async ({
+  page,
+}) => {
+  const data = snapshot();
   const payment = {
-    id: "payment-1",
+    id: "legacy-payment",
     senderId: "a",
     receiverId: "b",
     amountMinor: "1200",
@@ -209,621 +621,66 @@ test("receiver must acknowledge current-ledger warnings before confirmation", as
     rejectedBy: null,
     voidedBy: null,
     voidReason: null,
+    expenseAllocations: [{ expenseId: "expense-1", amountMinor: "1000" }],
   };
-  await page.route("**/api/payments", (r) => {
-    if (r.request().method() === "POST") {
-      posts++;
-      expect(r.request().postDataJSON()).toMatchObject({
-        operation: "confirm",
-        expectedPaymentVersion: 2,
-        expectedLedgerVersion: 1,
-        reviewedLedgerVersion: 1,
-      });
-      return r.fulfill({ json: {} });
+  const commands: Record<string, unknown>[] = [];
+  await mock(page, data, { ...session, participantId: "b" });
+  await page.route("**/api/payments", (route) => {
+    if (route.request().method() === "POST") {
+      commands.push(route.request().postDataJSON());
+      return route.fulfill({ json: {} });
     }
-    return r.fulfill({
+    return route.fulfill({
       json: {
-        ...snapshot,
-        context: { ...snapshot.context, payments: [payment] },
-        warnings: [{ paymentId: "payment-1", codes: ["EXCEEDS_NET_DEBT"] }],
+        ...data,
+        context: { ...data.context, payments: [payment] },
+        warnings: [{ paymentId: payment.id, codes: ["EXCEEDS_NET_DEBT"] }],
       },
     });
   });
   await page.goto("/pagos");
-  await page.getByRole("button", { name: "Revisar confirmación" }).click();
-  const confirm = page.getByRole("button", {
-    name: "Confirmar operación",
+  await openPair(page, "Ana");
+  await page.getByRole("button", { name: "Ver pago", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Cerrar pago anterior recibido", exact: true })
+    .click();
+  const modal = page.getByRole("dialog");
+  const confirm = modal.getByRole("button", {
+    name: "Cerrar pago anterior recibido",
     exact: true,
   });
   await expect(confirm).toBeDisabled();
-  expect(posts).toBe(0);
-  await expect(
-    page.getByText("El pago supera la deuda neta del emisor.", { exact: true }),
-  ).toBeVisible();
-  await page.getByRole("checkbox").check();
+  await expect(modal).toContainText("El pago supera la deuda neta del emisor.");
+  expect(commands).toHaveLength(0);
+  await modal.getByRole("checkbox").check();
   await confirm.click();
-  await expect(page.getByRole("status")).toHaveText(
-    "Recepción confirmada. Los saldos se actualizaron.",
-  );
-  expect(posts).toBe(1);
-});
-test("a proven stale version resolves prior uncertainty and loads a fresh ledger", async ({
-  page,
-}) => {
-  await page.route("**/api/session", (r) => r.fulfill({ json: session }));
-  const keys: string[] = [];
-  let gets = 0;
-  await page.route("**/api/payments", (r) => {
-    if (r.request().method() === "GET") {
-      gets++;
-      return r.fulfill({
-        json: {
-          ...snapshot,
-          context: { ...snapshot.context, ledgerVersion: gets === 1 ? 1 : 2 },
-        },
-      });
-    }
-    keys.push(r.request().headers()["idempotency-key"]);
-    return r.fulfill(
-      keys.length === 1
-        ? { status: 503, json: { error: "Temporal" } }
-        : {
-            status: 409,
-            json: { error: "El libro cambió.", code: "STALE_VERSION" },
-          },
-    );
-  });
-  await page.goto("/pagos");
-  await prepareTotal(page);
-  await page
-    .getByRole("button", { name: "Confirmar operación", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Reintentar la misma operación" })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Liquidar saldos", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Saldar total PEN", exact: true }),
-  ).toBeEnabled();
-  expect(keys).toHaveLength(2);
-  expect(keys[0]).toBe(keys[1]);
-  expect(
-    await page.evaluate(() =>
-      sessionStorage.getItem("cusco.pending.payments.v1"),
-    ),
-  ).toBeNull();
-});
-test("a generic conflict cannot abandon an uncertain payment", async ({
-  page,
-}) => {
-  await page.route("**/api/session", (r) => r.fulfill({ json: session }));
-  let posts = 0;
-  await page.route("**/api/payments", (r) => {
-    if (r.request().method() === "GET") return r.fulfill({ json: snapshot });
-    posts++;
-    return r.fulfill(
-      posts === 1
-        ? { status: 503, json: { error: "Temporal" } }
-        : { status: 409, json: { error: "Conflicto" } },
-    );
-  });
-  await page.goto("/pagos");
-  await prepareTotal(page);
-  await page
-    .getByRole("button", { name: "Confirmar operación", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Reintentar la misma operación" })
-    .click();
-  await expect(
-    page.getByRole("button", { name: "Reintentar la misma operación" }),
-  ).toBeEnabled();
-  await expect(
-    page.getByRole("button", {
-      name: "Saldar total PEN",
-      exact: true,
-      includeHidden: true,
-    }),
-  ).toBeDisabled();
-  expect(
-    await page.evaluate(() =>
-      sessionStorage.getItem("cusco.pending.payments.v1"),
-    ),
-  ).not.toBeNull();
-});
-
-test("una persona reúne el total y permite saldar un gasto sin cambiar de vista", async ({
-  page,
-}) => {
-  await page.route("**/api/session", (r) => r.fulfill({ json: session }));
-  const commands: Record<string, unknown>[] = [];
-  let pending = false;
-  await page.route("**/api/payments", (r) => {
-    if (r.request().method() === "POST") {
-      commands.push(r.request().postDataJSON());
-      pending = true;
-      return r.fulfill({ json: {} });
-    }
-    return r.fulfill({
-      json: {
-        ...snapshot,
-        context: {
-          ...snapshot.context,
-          ledgerVersion: pending ? 2 : 1,
-          positions: snapshot.context.positions.map((position, i) => ({
-            ...position,
-            pendingMinor: pending && i === 0 ? "250" : "0",
-          })),
-          payments: pending
-            ? [
-                {
-                  id: "payment-1",
-                  senderId: "a",
-                  receiverId: "b",
-                  amountMinor: "250",
-                  currency: "PEN",
-                  state: "pending",
-                  version: 1,
-                  createdBy: "actor",
-                  confirmedBy: null,
-                  rejectedBy: null,
-                  voidedBy: null,
-                  voidReason: null,
-                  expenseAllocations: [
-                    { expenseId: "expense-1", amountMinor: "250" },
-                  ],
-                },
-              ]
-            : [],
-        },
-      },
-    });
-  });
-  await page.goto("/pagos");
-  await expect(
-    page.getByRole("heading", { name: "Bruno", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("tab", { name: "Por gasto", exact: true }),
-  ).toHaveCount(0);
-  await page.getByText("Ver gastos con Bruno", { exact: true }).click();
-  const dinner = page
-    .locator("article")
-    .filter({ has: page.getByRole("heading", { name: "Cena", exact: true }) })
-    .last();
-  await dinner
-    .getByRole("button", { name: "Saldar este gasto", exact: true })
-    .click();
-  expect(commands).toHaveLength(0);
-  await page
-    .getByRole("button", { name: "Ya realicé el pago", exact: true })
-    .click();
-  expect(commands).toHaveLength(0);
-  await page
-    .getByRole("button", { name: "Confirmar operación", exact: true })
-    .click();
-  await expect(
-    page.getByRole("status").filter({
-      hasText: "Pago registrado. Esperando confirmación del receptor.",
-    }),
-  ).toBeVisible();
-  expect(commands[0]).toMatchObject({
-    operation: "register",
-    senderId: "a",
-    receiverId: "b",
-    currency: "PEN",
-    amountMinor: "250",
-    expenseIds: ["expense-1"],
-    expectedLedgerVersion: 1,
-  });
-  await expect(
-    page.getByText("Esperando confirmación", { exact: false }).first(),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Saldar total PEN", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Ya realicé el pago", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Confirmar operación", exact: true })
-    .click();
-  expect(commands[1]).toMatchObject({
-    amountMinor: "750",
-    expenseIds: ["expense-2"],
-    expectedLedgerVersion: 2,
-  });
-});
-
-test("un importe reservado no se puede pagar por segunda vez", async ({
-  page,
-}) => {
-  await page.route("**/api/session", (r) => r.fulfill({ json: session }));
-  await page.route("**/api/payments", (r) =>
-    r.fulfill({
-      json: {
-        ...snapshot,
-        context: {
-          ...snapshot.context,
-          positions: snapshot.context.positions.map((position) => ({
-            ...position,
-            pendingMinor: position.remainingMinor,
-          })),
-        },
-      },
-    }),
-  );
-  await page.goto("/pagos");
-  await expect(
-    page.getByRole("button", {
-      name: "Saldar total PEN",
-      exact: true,
-      includeHidden: true,
-    }),
-  ).toBeDisabled();
-  await page.getByText("Ver gastos con Bruno", { exact: true }).click();
-  const buttons = page.getByRole("button", {
-    name: "Saldar este gasto",
-    exact: true,
-  });
-  await expect(buttons).toHaveCount(2);
-  for (const button of await buttons.all()) await expect(button).toBeDisabled();
-});
-
-test("sin deudas muestra un cierre personal y el administrador puede elegir a quién consultar", async ({
-  page,
-}) => {
-  let admin = false;
-  await page.route("**/api/session", (r) =>
-    r.fulfill({
-      json: admin
-        ? { ...session, role: "admin", participantId: null }
-        : session,
-    }),
-  );
-  await page.route("**/api/payments", (r) =>
-    r.fulfill({
-      json: { ...snapshot, context: { ...snapshot.context, positions: [] } },
-    }),
-  );
-  await page.goto("/pagos");
-  await expect(
-    page.getByText("No tienes saldos pendientes de pago", { exact: false }),
-  ).toBeVisible();
-  await expect(
-    page.getByLabel("Participante para liquidar", { exact: true }),
-  ).toHaveCount(0);
-  admin = true;
-  await page.reload();
-  await expect(
-    page.getByLabel("Participante para liquidar", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Revisar configuración", exact: true }),
-  ).toHaveCount(0);
-});
-
-const receivedPayment = {
-  id: "received-payment",
-  senderId: "a",
-  receiverId: "b",
-  amountMinor: "250",
-  currency: "PEN",
-  state: "confirmed",
-  version: 1,
-  createdBy: "receiver-actor",
-  confirmedBy: "receiver-actor",
-  rejectedBy: null,
-  voidedBy: null,
-  voidReason: null,
-  expenseAllocations: [{ expenseId: "expense-1", amountMinor: "250" }],
-};
-
-test("el receptor puede marcar un gasto recibido solo tras revisar y confirmar el cobro", async ({
-  page,
-}) => {
-  await page.route("**/api/session", (r) =>
-    r.fulfill({ json: { ...session, participantId: "b" } }),
-  );
-  const commands: Record<string, unknown>[] = [];
-  let received = false;
-  await page.route("**/api/payments", (r) => {
-    if (r.request().method() === "POST") {
-      commands.push(r.request().postDataJSON());
-      received = true;
-      return r.fulfill({ json: {} });
-    }
-    return r.fulfill({
-      json: {
-        ...snapshot,
-        context: {
-          ...snapshot.context,
-          actor: { ...snapshot.context.actor, participantId: "b" },
-          ledgerVersion: commands.length + 1,
-          positions: snapshot.context.positions.map((p) =>
-            commands.some(
-              (command) =>
-                Array.isArray(command.expenseIds) &&
-                command.expenseIds.includes(p.expenseId),
-            )
-              ? { ...p, confirmedMinor: p.amountMinor, remainingMinor: "0" }
-              : p,
-          ),
-          payments: received ? [receivedPayment] : [],
-        },
-      },
-    });
-  });
-  await page.goto("/pagos");
-  const debtor = page.getByRole("article", {
-    name: "Cobros de Ana",
-    exact: true,
-  });
-  await expect(
-    debtor.getByRole("heading", { name: "Ana", exact: true }),
-  ).toBeVisible();
-  await debtor.getByLabel("Ver gastos que debe Ana", { exact: true }).click();
-  const dinner = debtor
-    .locator("article")
-    .filter({ has: page.getByRole("heading", { name: "Cena", exact: true }) })
-    .last();
-  await dinner
-    .getByRole("button", { name: "Marcar gasto recibido", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Revisa el cobro", exact: true }),
-  ).toBeVisible();
-  expect(commands).toHaveLength(0);
-  await page
-    .getByRole("button", { name: "Ya recibí el pago", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", {
-      name: "Revisa antes de confirmar",
-      exact: true,
-    }),
-  ).toBeVisible();
-  expect(commands).toHaveLength(0);
-  await page
-    .getByRole("button", { name: "Confirmar recepción", exact: true })
-    .click();
-  await expect(
-    page
-      .getByRole("status")
-      .filter({ hasText: "Recepción registrada. Los saldos se actualizaron." }),
-  ).toBeVisible();
-  expect(commands[0]).toEqual({
-    operation: "receive",
-    senderId: "a",
-    receiverId: "b",
-    amountMinor: "250",
-    currency: "PEN",
-    expenseIds: ["expense-1"],
-    expectedLedgerVersion: 1,
-  });
-  await expect(
-    debtor.getByRole("heading", { name: "Cena", exact: true }),
-  ).toHaveCount(0);
-  await debtor
-    .getByRole("button", { name: "Marcar total recibido PEN", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Ya recibí el pago", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Confirmar recepción", exact: true })
-    .click();
-  expect(commands[1]).toMatchObject({
-    operation: "receive",
-    amountMinor: "750",
-    expenseIds: ["expense-2"],
-    expectedLedgerVersion: 2,
-  });
-  await expect(debtor).toHaveCount(0);
-});
-
-test("un cobro totalmente reservado confirma el pendiente existente y no crea otro pago", async ({
-  page,
-}) => {
-  await page.route("**/api/session", (r) =>
-    r.fulfill({ json: { ...session, participantId: "b" } }),
-  );
-  const commands: Record<string, unknown>[] = [];
-  const pending = {
-    ...receivedPayment,
-    amountMinor: "1000",
-    state: "pending",
-    createdBy: "sender-actor",
-    confirmedBy: null,
-    expenseAllocations: [
-      { expenseId: "expense-1", amountMinor: "250" },
-      { expenseId: "expense-2", amountMinor: "750" },
-    ],
-  };
-  await page.route("**/api/payments", (r) => {
-    if (r.request().method() === "POST") {
-      commands.push(r.request().postDataJSON());
-      return r.fulfill({ json: {} });
-    }
-    return r.fulfill({
-      json: {
-        ...snapshot,
-        context: {
-          ...snapshot.context,
-          positions: snapshot.context.positions.map((p) => ({
-            ...p,
-            pendingMinor: p.remainingMinor,
-          })),
-          payments: [pending],
-        },
-      },
-    });
-  });
-  await page.goto("/pagos");
-  const debtor = page.getByRole("article", {
-    name: "Cobros de Ana",
-    exact: true,
-  });
-  await expect(
-    debtor.getByRole("button", {
-      name: "Marcar total recibido PEN",
-      exact: true,
-    }),
-  ).toBeDisabled();
-  await debtor.getByLabel("Ver gastos que debe Ana", { exact: true }).click();
-  for (const button of await debtor
-    .getByRole("button", { name: "Marcar gasto recibido", exact: true })
-    .all())
-    await expect(button).toBeDisabled();
-  await debtor
-    .getByRole("button", { name: "Confirmar recepción pendiente", exact: true })
-    .click();
-  expect(commands).toHaveLength(0);
-  await page
-    .getByRole("button", { name: "Confirmar operación", exact: true })
-    .click();
+  await expect(modal).toHaveCount(0);
   expect(commands).toEqual([
     {
       operation: "confirm",
-      id: "received-payment",
-      expectedPaymentVersion: 1,
+      id: payment.id,
+      expectedPaymentVersion: 2,
       expectedLedgerVersion: 1,
       reviewedLedgerVersion: 1,
     },
   ]);
 });
 
-test("marcar total recibido excluye importes reservados por otro pago pendiente", async ({
+test("sin elección administrativa se bloquea el registro y un participante no configura el libro", async ({
   page,
 }) => {
-  await page.route("**/api/session", (r) =>
-    r.fulfill({ json: { ...session, participantId: "b" } }),
-  );
-  const commands: Record<string, unknown>[] = [];
-  await page.route("**/api/payments", (r) => {
-    if (r.request().method() === "POST") {
-      commands.push(r.request().postDataJSON());
-      return r.fulfill({ json: {} });
-    }
-    return r.fulfill({
-      json: {
-        ...snapshot,
-        context: {
-          ...snapshot.context,
-          positions: snapshot.context.positions.map((p, i) => ({
-            ...p,
-            pendingMinor: i === 0 ? "100" : "0",
-          })),
-          payments: [
-            {
-              ...receivedPayment,
-              amountMinor: "100",
-              state: "pending",
-              confirmedBy: null,
-              expenseAllocations: [
-                { expenseId: "expense-1", amountMinor: "100" },
-              ],
-            },
-          ],
-        },
-      },
-    });
+  const data = snapshot();
+  await mock(page, {
+    ...data,
+    context: { ...data.context, configurationChosenBy: null },
+    summary: { ...data.summary, configurationChosen: false },
   });
   await page.goto("/pagos");
-  const debtor = page.getByRole("article", {
-    name: "Cobros de Ana",
-    exact: true,
-  });
+  await openPair(page);
   await expect(
-    debtor.getByText("Disponible", { exact: false }).first(),
-  ).toBeVisible();
-  await debtor
-    .getByRole("button", { name: "Marcar total recibido PEN", exact: true })
-    .click();
-  expect(commands).toHaveLength(0);
-  await page
-    .getByRole("button", { name: "Ya recibí el pago", exact: true })
-    .click();
-  expect(commands).toHaveLength(0);
-  await page
-    .getByRole("button", { name: "Confirmar recepción", exact: true })
-    .click();
-  expect(commands[0]).toMatchObject({
-    operation: "receive",
-    senderId: "a",
-    receiverId: "b",
-    amountMinor: "900",
-    currency: "PEN",
-    expenseIds: ["expense-1", "expense-2"],
-  });
-});
-
-test("el cobro abre un diálogo cancelable que devuelve el foco sin registrar pagos", async ({
-  page,
-}) => {
-  await page.route("**/api/session", (r) =>
-    r.fulfill({ json: { ...session, participantId: "b" } }),
-  );
-  let posts = 0;
-  await page.route("**/api/payments", (r) => {
-    if (r.request().method() === "POST") posts++;
-    return r.fulfill({ json: snapshot });
-  });
-  await page.goto("/pagos");
-  const debtor = page.getByRole("article", {
-    name: "Cobros de Ana",
-    exact: true,
-  });
-  const trigger = debtor.getByRole("button", {
-    name: "Marcar total recibido PEN",
-    exact: true,
-  });
-  await trigger.click();
-  let modal = page.getByRole("dialog", {
-    name: "Revisa el cobro",
-    exact: true,
-  });
-  await expect(modal).toBeVisible();
+    page.getByRole("button", { name: "Registrar pago PEN", exact: true }),
+  ).toBeDisabled();
   await expect(
-    modal.getByRole("button", { name: "Ya recibí el pago", exact: true }),
-  ).toBeVisible();
-  expect(posts).toBe(0);
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(trigger).toBeFocused();
-  await trigger.click();
-  modal = page.getByRole("dialog", { name: "Revisa el cobro", exact: true });
-  await modal.getByRole("button", { name: "Cancelar", exact: true }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(trigger).toBeFocused();
-  await trigger.click();
-  modal = page.getByRole("dialog", { name: "Revisa el cobro", exact: true });
-  await modal.getByRole("button", { name: "Cerrar", exact: true }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(trigger).toBeFocused();
-  await trigger.click();
-  await page
-    .getByRole("dialog", { name: "Revisa el cobro", exact: true })
-    .getByRole("button", { name: "Ya recibí el pago", exact: true })
-    .click();
-  const finalReview = page.getByRole("dialog", {
-    name: "Revisa antes de confirmar",
-    exact: true,
-  });
-  await expect(finalReview).toBeVisible();
-  await expect(
-    finalReview.getByRole("button", {
-      name: "Confirmar recepción",
-      exact: true,
-    }),
-  ).toBeVisible();
-  expect(posts).toBe(0);
-  await finalReview
-    .getByRole("button", { name: "Cancelar", exact: true })
-    .click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(trigger).toBeFocused();
-  expect(posts).toBe(0);
+    page.getByRole("link", { name: "Configurar liquidación", exact: true }),
+  ).toHaveCount(0);
 });

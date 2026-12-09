@@ -34,6 +34,33 @@ export type SettlementReconciliation = {
 export type PaymentRecord = Omit<Payment, "amountMinor"> & {
   amountMinor: string;
   expenseAllocations?: PaymentAllocation[];
+  bilateralEventId?: string | null;
+  paidOn?: string;
+  createdAt?: string;
+};
+export type BilateralAllocation = {
+  expenseId: string;
+  senderId: string;
+  receiverId: string;
+  amountMinor: string;
+};
+export type BilateralSettlementEvent = {
+  id: string;
+  participantId: string;
+  counterpartyId: string;
+  currency: "PEN" | "USD";
+  kind: "net" | "expense";
+  expenseId: string | null;
+  paymentId: string | null;
+  state: "confirmed" | "rejected";
+  version: number;
+  paidOn: string;
+  createdAt: string;
+  senderId: string | null;
+  receiverId: string | null;
+  amountMinor: string;
+  offsetMinor: string;
+  allocations: BilateralAllocation[];
 };
 export type PaymentContext = {
   actor: {
@@ -54,8 +81,25 @@ export type PaymentContext = {
   payments: PaymentRecord[];
   positions?: PaymentPosition[];
   reconciliationRequired?: SettlementReconciliation[];
+  bilateralEvents?: BilateralSettlementEvent[];
 };
 export type PaymentCommand =
+  | {
+      operation: "settle";
+      participantId: string;
+      counterpartyId: string;
+      currency: "PEN" | "USD";
+      kind: "net" | "expense";
+      expenseId?: string;
+      expectedLedgerVersion: number;
+      paidOn?: string;
+    }
+  | {
+      operation: "deny";
+      id: string;
+      expectedPaymentVersion: number;
+      expectedLedgerVersion: number;
+    }
   | {
       operation: "register";
       senderId: string;
@@ -115,6 +159,19 @@ const positive = (v: unknown, digits = 14): v is string =>
   v.length <= digits &&
   v === v.trim() &&
   /^[1-9][0-9]*$/.test(v);
+const realDate = (v: unknown): v is string =>
+  typeof v === "string" &&
+  /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+  v >= "2000-01-01" &&
+  v <= "2100-12-31" &&
+  Number.isFinite(Date.parse(v + "T00:00:00Z")) &&
+  new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
+const timestamp = (v: unknown): v is string =>
+  typeof v === "string" &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(
+    v,
+  ) &&
+  Number.isFinite(Date.parse(v));
 function invalid(): never {
   throw new PersistenceError("INVALID_INPUT");
 }
@@ -123,7 +180,43 @@ export function validatePaymentCommand(
 ): asserts v is PaymentCommand {
   if (!object(v) || !integer(v.expectedLedgerVersion)) invalid();
   let allowed: string[];
-  if (v.operation === "register" || v.operation === "receive") {
+  if (v.operation === "settle") {
+    allowed = [
+      "operation",
+      "participantId",
+      "counterpartyId",
+      "currency",
+      "kind",
+      "expectedLedgerVersion",
+      "paidOn",
+    ];
+    if (
+      !uuid(v.participantId) ||
+      !uuid(v.counterpartyId) ||
+      v.participantId.toLowerCase() === v.counterpartyId.toLowerCase() ||
+      !["PEN", "USD"].includes(String(v.currency)) ||
+      !["net", "expense"].includes(String(v.kind)) ||
+      (v.paidOn !== undefined && !realDate(v.paidOn))
+    )
+      invalid();
+    if (v.kind === "expense") {
+      allowed.push("expenseId");
+      if (!uuid(v.expenseId)) invalid();
+    } else if (v.expenseId !== undefined) invalid();
+  } else if (v.operation === "deny") {
+    allowed = [
+      "operation",
+      "id",
+      "expectedPaymentVersion",
+      "expectedLedgerVersion",
+    ];
+    if (
+      !uuid(v.id) ||
+      !integer(v.expectedPaymentVersion) ||
+      v.expectedPaymentVersion < 1
+    )
+      invalid();
+  } else if (v.operation === "register" || v.operation === "receive") {
     allowed = [
       "operation",
       "senderId",
@@ -283,6 +376,11 @@ export function parsePaymentContext(value: unknown): PaymentContext {
       !integer(v.version) ||
       v.version === 0 ||
       !uuid(v.createdBy) ||
+      (v.bilateralEventId !== undefined &&
+        v.bilateralEventId !== null &&
+        !uuid(v.bilateralEventId)) ||
+      (v.paidOn !== undefined && !realDate(v.paidOn)) ||
+      (v.createdAt !== undefined && !timestamp(v.createdAt)) ||
       [v.confirmedBy, v.rejectedBy, v.voidedBy].some(
         (id) => id !== null && !uuid(id),
       ) ||
@@ -324,6 +422,11 @@ export function parsePaymentContext(value: unknown): PaymentContext {
     }
     return {
       ...(expenseAllocations === undefined ? {} : { expenseAllocations }),
+      ...(v.bilateralEventId === undefined
+        ? {}
+        : { bilateralEventId: v.bilateralEventId }),
+      ...(v.paidOn === undefined ? {} : { paidOn: v.paidOn }),
+      ...(v.createdAt === undefined ? {} : { createdAt: v.createdAt }),
       id: v.id,
       senderId: v.senderId,
       receiverId: v.receiverId,
@@ -422,6 +525,121 @@ export function parsePaymentContext(value: unknown): PaymentContext {
     context.reconciliationRequired =
       value.reconciliationRequired as SettlementReconciliation[];
   }
+  if (value.bilateralEvents !== undefined) {
+    if (
+      !Array.isArray(value.bilateralEvents) ||
+      value.bilateralEvents.length > 20000
+    )
+      throw new PersistenceError("UNAVAILABLE");
+    const seen = new Set<string>();
+    context.bilateralEvents = value.bilateralEvents.map((v) => {
+      if (
+        !object(v) ||
+        !uuid(v.id) ||
+        seen.has(v.id) ||
+        !uuid(v.participantId) ||
+        !uuid(v.counterpartyId) ||
+        v.participantId === v.counterpartyId ||
+        !context.participants.includes(v.participantId) ||
+        !context.participants.includes(v.counterpartyId) ||
+        !["PEN", "USD"].includes(String(v.currency)) ||
+        !["net", "expense"].includes(String(v.kind)) ||
+        !["confirmed", "rejected"].includes(String(v.state)) ||
+        !integer(v.version) ||
+        v.version < 1 ||
+        !realDate(v.paidOn) ||
+        !timestamp(v.createdAt) ||
+        !nonnegative(v.amountMinor) ||
+        !nonnegative(v.offsetMinor) ||
+        !Array.isArray(v.allocations) ||
+        v.allocations.length < 1 ||
+        v.allocations.length > 10000 ||
+        (v.paymentId !== null && !uuid(v.paymentId)) ||
+        (v.kind === "expense" ? !uuid(v.expenseId) : v.expenseId !== null)
+      )
+        throw new PersistenceError("UNAVAILABLE");
+      seen.add(v.id);
+      let outgoing = 0n,
+        incoming = 0n;
+      const allocationIds = new Set<string>();
+      for (const a of v.allocations) {
+        if (
+          !object(a) ||
+          !uuid(a.expenseId) ||
+          !uuid(a.senderId) ||
+          !uuid(a.receiverId) ||
+          !positive(a.amountMinor, 36) ||
+          !(
+            (a.senderId === v.participantId &&
+              a.receiverId === v.counterpartyId) ||
+            (a.senderId === v.counterpartyId &&
+              a.receiverId === v.participantId)
+          ) ||
+          (v.kind === "expense" && a.expenseId !== v.expenseId)
+        )
+          throw new PersistenceError("UNAVAILABLE");
+        const key = `${a.expenseId}:${a.senderId}`;
+        if (allocationIds.has(key)) throw new PersistenceError("UNAVAILABLE");
+        allocationIds.add(key);
+        if (a.senderId === v.participantId) outgoing += BigInt(a.amountMinor);
+        else incoming += BigInt(a.amountMinor);
+      }
+      const cash = BigInt(v.amountMinor),
+        offset = BigInt(v.offsetMinor),
+        net = outgoing - incoming;
+      if (
+        (v.kind === "expense" &&
+          (offset !== 0n || v.allocations.length !== 1)) ||
+        cash !== (net < 0n ? -net : net) ||
+        offset !== (outgoing < incoming ? outgoing : incoming) ||
+        (cash === 0n
+          ? v.kind !== "net" ||
+            offset === 0n ||
+            v.senderId !== null ||
+            v.receiverId !== null ||
+            v.paymentId !== null
+          : !uuid(v.paymentId) ||
+            v.senderId !== (net > 0n ? v.participantId : v.counterpartyId) ||
+            v.receiverId !== (net > 0n ? v.counterpartyId : v.participantId))
+      )
+        throw new PersistenceError("UNAVAILABLE");
+      return v as unknown as BilateralSettlementEvent;
+    });
+  }
+  if (context.bilateralEvents !== undefined) {
+    const linkedPayments = new Set<string>();
+    for (const event of context.bilateralEvents) {
+      if (event.paymentId === null) {
+        if (context.payments.some((p) => p.bilateralEventId === event.id))
+          throw new PersistenceError("UNAVAILABLE");
+        continue;
+      }
+      const cash = context.payments.find((p) => p.id === event.paymentId);
+      if (
+        !cash ||
+        linkedPayments.has(event.paymentId) ||
+        cash.bilateralEventId !== event.id ||
+        cash.senderId !== event.senderId ||
+        cash.receiverId !== event.receiverId ||
+        cash.currency !== event.currency ||
+        cash.amountMinor !== event.amountMinor ||
+        cash.state !== event.state ||
+        (cash.paidOn !== undefined && cash.paidOn !== event.paidOn)
+      )
+        throw new PersistenceError("UNAVAILABLE");
+      linkedPayments.add(event.paymentId);
+    }
+    if (
+      context.payments.some(
+        (p) =>
+          p.bilateralEventId &&
+          !context.bilateralEvents!.some(
+            (e) => e.id === p.bilateralEventId && e.paymentId === p.id,
+          ),
+      )
+    )
+      throw new PersistenceError("UNAVAILABLE");
+  }
   if (context.expenses.some((e) => e.state !== "active"))
     throw new PersistenceError("UNAVAILABLE");
   try {
@@ -444,10 +662,15 @@ function failure(e: unknown): never {
       "payment_version_conflict",
       "payment_review_conflict",
       "payment_positions_conflict",
+      "bilateral_version_conflict",
+      "bilateral_positions_conflict",
+      "bilateral_payment_version_conflict",
     ].includes(e.message as string)
   )
     throw new PersistenceError("STALE_VERSION");
   if (["23505", "40001", "40P01"].includes(code as string))
+    throw new PersistenceError("CONFLICT");
+  if (code === "55000" && object(e) && e.message === "bilateral_event_required")
     throw new PersistenceError("CONFLICT");
   if (code === "55000")
     throw new PaymentError(
@@ -456,9 +679,16 @@ function failure(e: unknown): never {
         : "CONFIGURATION_LOCKED",
     );
   if (
-    ["22023", "22P02", "22003", "23514", "23502", "23503"].includes(
-      code as string,
-    )
+    [
+      "22023",
+      "22P02",
+      "22003",
+      "22007",
+      "22008",
+      "23514",
+      "23502",
+      "23503",
+    ].includes(code as string)
   )
     throw new PersistenceError("INVALID_INPUT");
   throw new PersistenceError("UNAVAILABLE");
@@ -489,7 +719,9 @@ export class PaymentRepository {
       if (!uuid(key)) invalid();
       validatePaymentCommand(command);
       const result = await this.database.query(
-        "select app_api.mutate_payment($1::text,$2::uuid,$3::jsonb) as result",
+        command.operation === "settle" || command.operation === "deny"
+          ? "select app_api.mutate_bilateral_payment($1::text,$2::uuid,$3::jsonb) as result"
+          : "select app_api.mutate_payment($1::text,$2::uuid,$3::jsonb) as result",
         [hash, key, JSON.stringify(command)],
       );
       return parsePaymentContext(result.rows[0]?.result);

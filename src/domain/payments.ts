@@ -153,7 +153,7 @@ function validateLedger(ledger: PaymentLedger) {
     if (
       p.state === "rejected" &&
       (!validId(p.rejectedBy) ||
-        p.confirmedBy !== null ||
+        (p.confirmedBy !== null && !validId(p.confirmedBy)) ||
         p.voidedBy !== null ||
         p.voidReason !== null)
     )
