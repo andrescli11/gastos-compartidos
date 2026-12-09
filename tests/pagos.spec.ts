@@ -90,7 +90,7 @@ async function openPair(page: Page, name = "Bruno") {
     if (
       !(await card.evaluate((element) => (element as HTMLDetailsElement).open))
     )
-      await card.locator("summary").click();
+      await card.locator(".settlement-pair-heading").click();
   }
 }
 async function openPayment(page: Page, label = "Registrar pago PEN") {
@@ -682,5 +682,30 @@ test("sin elección administrativa se bloquea el registro y un participante no c
   ).toBeDisabled();
   await expect(
     page.getByRole("link", { name: "Configurar liquidación", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("una moneda pagada conserva sus gastos tachados pero no muestra saldo ni total cero", async ({
+  page,
+}) => {
+  const paidUsd = {
+    ...position("expense-usd", "1500", "a", "b", "USD"),
+    confirmedMinor: "1500",
+    remainingMinor: "0",
+  };
+  await mock(page, snapshot([position(), paidUsd]));
+  await page.goto("/pagos");
+  const card = page
+    .locator("details.settlement-pair-card")
+    .filter({ hasText: "Liquidación con Bruno" });
+  await expect(card.locator("summary")).not.toContainText("USD");
+  await openPair(page);
+  await expect(
+    card.locator("s").filter({ hasText: "US$ 15.00" }),
+  ).toBeVisible();
+  await expect(card.locator("tfoot")).toContainText("Saldo pendiente PEN");
+  await expect(card.locator("tfoot")).not.toContainText("USD");
+  await expect(
+    card.getByRole("button", { name: /Registrar (pago|cobro) USD/ }),
   ).toHaveCount(0);
 });

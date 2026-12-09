@@ -104,3 +104,37 @@ await rememberPending(accessPending, csrf, storage, "access");
 assert.deepEqual(await recoverPending(csrf, storage, "access"), accessPending);
 assert.equal(await recoverPending(csrf, storage, "imports"), null);
 forgetPending(storage, "access");
+
+for (const command of [
+  {
+    operation: "settle",
+    participantId: crypto.randomUUID(),
+    counterpartyId: crypto.randomUUID(),
+    kind: "net",
+    currency: "PEN",
+    expectedLedgerVersion: 8,
+    paidOn: "2026-10-30",
+  },
+  {
+    operation: "deny",
+    id: crypto.randomUUID(),
+    expectedPaymentVersion: 2,
+    expectedLedgerVersion: 9,
+  },
+  {
+    operation: "receive",
+    senderId: crypto.randomUUID(),
+    receiverId: crypto.randomUUID(),
+    amountMinor: "100",
+    currency: "PEN",
+    expenseIds: [crypto.randomUUID()],
+    expectedLedgerVersion: 10,
+  },
+]) {
+  const pending = { key: crypto.randomUUID(), command };
+  await rememberPending(pending, csrf, storage, "payments");
+  assert.deepEqual(await recoverPending(csrf, storage, "payments"), pending);
+  assert.deepEqual(await recoverPending(csrf, storage, "payments"), pending);
+  assert.ok(![...map.values()].some((text) => text.includes(pending.key)));
+  forgetPending(storage, "payments");
+}

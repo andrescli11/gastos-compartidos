@@ -104,7 +104,16 @@ export async function recoverPending<T = ExpenseCommand>(
           : scope === "imports"
             ? ["confirm"]
             : scope === "payments"
-              ? ["register", "confirm", "reject", "void", "configure"]
+              ? [
+                  "settle",
+                  "deny",
+                  "register",
+                  "receive",
+                  "confirm",
+                  "reject",
+                  "void",
+                  "configure",
+                ]
               : ["create", "update", "void"]
       ).includes(value.command.operation)
     )

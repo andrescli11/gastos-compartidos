@@ -51,24 +51,25 @@ jobs:
           fi
           artifact_dir="$(mktemp -d /tmp/postgres-backup-runtime.XXXXXX)"
           mkdir "$artifact_dir/bin" "$artifact_dir/lib"
+          pg_container="${{ job.services.postgres.id }}"
           for tool in pg_dump pg_restore psql; do
-            install -m 0755 "/usr/lib/postgresql/17/bin/$tool" "$artifact_dir/bin/$tool"
+            docker cp "$pg_container:/usr/lib/postgresql/17/bin/$tool" "$artifact_dir/bin/$tool"
+            chmod 0755 "$artifact_dir/bin/$tool"
           done
           for tool in age age-keygen; do
             install -m 0755 "$(command -v "$tool")" "$artifact_dir/bin/$tool"
           done
-          libpq_path="$(ldd /usr/lib/postgresql/17/bin/pg_dump | awk '$1 == "libpq.so.5" { print $3 }')"
-          test -n "$libpq_path"
-          install -m 0644 "$libpq_path" "$artifact_dir/lib/libpq.so.5"
+          docker cp -L "$pg_container:/usr/lib/x86_64-linux-gnu/libpq.so.5" "$artifact_dir/lib/libpq.so.5"
           {
-            "$artifact_dir/bin/pg_dump" --version
-            "$artifact_dir/bin/pg_restore" --version
-            "$artifact_dir/bin/psql" --version
+            docker exec "$pg_container" /usr/lib/postgresql/17/bin/pg_dump --version
+            docker exec "$pg_container" /usr/lib/postgresql/17/bin/pg_restore --version
+            docker exec "$pg_container" /usr/lib/postgresql/17/bin/psql --version
             "$artifact_dir/bin/age" --version
             "$artifact_dir/bin/age-keygen" --version
-            dpkg-query -W -f='${Package} ${Version}\n' age postgresql-client-17 libpq5
+            docker exec "$pg_container" dpkg-query -W -f='${Package} ${Version}\n' postgresql-client-17 libpq5
+            dpkg-query -W -f='${Package} ${Version}\n' age
           } > "$artifact_dir/VERSIONS.txt" 2>&1
-          ldd "$artifact_dir/bin/pg_dump" "$artifact_dir/bin/pg_restore" "$artifact_dir/bin/psql" > "$artifact_dir/RUNTIME-LIBRARIES.txt"
+          docker exec "$pg_container" ldd /usr/lib/postgresql/17/bin/pg_dump /usr/lib/postgresql/17/bin/pg_restore /usr/lib/postgresql/17/bin/psql > "$artifact_dir/RUNTIME-LIBRARIES.txt"
           (
             cd "$artifact_dir"
             sha256sum bin/pg_dump bin/pg_restore bin/psql bin/age bin/age-keygen lib/libpq.so.5 VERSIONS.txt RUNTIME-LIBRARIES.txt > SHA256SUMS
