@@ -57,7 +57,8 @@ export function summarizePaymentLedger(ledger: PaymentLedger) {
     },
     pendingCount,
     confirmedCount,
-    configurationLocked: pendingCount > 0 || confirmedCount > 0,
+    configurationLocked:
+      pendingCount > 0 || confirmedCount > 0 || !!ledger.hasConfirmedOffsets,
     closed:
       pendingCount === 0 &&
       Object.values(books).every((book) =>

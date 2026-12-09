@@ -289,6 +289,9 @@ export function validatePaymentCommand(
 export function paymentLedger(context: PaymentContext): PaymentLedger {
   const actorConfig = context.configuration;
   return {
+    hasConfirmedOffsets: (context.bilateralEvents ?? []).some(
+      (event) => event.state === "confirmed" && BigInt(event.offsetMinor) > 0n,
+    ),
     version: context.ledgerVersion,
     configuration:
       actorConfig.mode === "separate"

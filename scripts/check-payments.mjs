@@ -406,3 +406,21 @@ for (let seed = 1; seed <= 120; seed++) {
 console.log(
   `OK: estados y permisos de pagos, parciales, reintentos, anulación, bloqueo de tasa y ${cases} cierres completos PEN/USD o consolidados.`,
 );
+
+const offsetLocked = { ...ledger(), hasConfirmedOffsets: true };
+assert.equal(summarizePaymentLedger(offsetLocked).configurationLocked, true);
+fail(
+  () =>
+    configureSettlement(
+      offsetLocked,
+      admin,
+      { mode: "consolidated", rate: { numerator: 3n, denominator: 1n } },
+      offsetLocked.version,
+    ),
+  "CONFIGURATION_LOCKED",
+);
+assert.equal(
+  summarizePaymentLedger({ ...offsetLocked, hasConfirmedOffsets: false })
+    .configurationLocked,
+  false,
+);
