@@ -1,33 +1,33 @@
-# Encabezado y registro de gastos — revisión de diseño
+# Gastos: reparto desplegable — verificación visual
+
+## Evidencia
+
+- Fuente aprobada: `/workspace/generated_images/exec-6237f14a-992f-4ccd-8721-1735b5b67b1c.png` (1487 × 1058 px).
+- Implementación: `/workspace/exports/repartos-qa/gastos-1440.png`, ruta `/gastos`, viewport CSS 1440 × 1024, deviceScaleFactor 1, captura de página completa.
+- Comparación conjunta: `/workspace/exports/repartos-qa/comparison-final.png`. Ambas imágenes se normalizan proporcionalmente a 720 px de ancho, sin deformar ni recortar el contenido. La página implementada puede extenderse verticalmente: las acciones conservan áreas de 44 px.
+- Vistas adicionales: `gastos-900.png`, `gastos-390.png` y `gastos-320.png` en el mismo directorio, viewport de 1024 px de alto y densidad 1.
+- Estado: sesión participante, Gastos activo, filtros cerrados, diez filas, dos repartos abiertos y ocho cerrados. Las capturas privadas permanecen fuera de Git.
+- Revisión de detalle: textos, encabezados de los siete participantes y valores se inspeccionan en la captura desktop sin reducir; en móvil se comprueba la lista de reparto y los controles en la captura de 320 px.
+
+## Historial de comparación
+
+1. Primera comparación conjunta: `comparison.png`. P2: tipografía de tabla demasiado pequeña y filas con espacio vertical adicional. Se aumentó de 14 a 16 px y se retiró el padding vertical de las celdas principales, conservando los controles de 44 px. Se trasladó la leyenda al pie y se retiró el footer anterior que no figuraba en el diseño.
+2. Comparación posterior: `comparison-final.png`, más recapturas desktop/móvil. Resueltos los desajustes de lectura y ritmo. La leyenda del pie usa texto simple, sin heredar la presentación de los totales.
+
+## Superficies verificadas
+
+- **Tipografía:** Georgia regular para marca; Arial para interfaz. Tabla 16 px, título 28 px sin negrita fuerte, acciones y etiquetas de menor jerarquía. En móvil nombres de gasto de 16 px y peso 500.
+- **Espacio y estructura:** columna Reparto primero, flechas centradas, subtabla inmediatamente bajo su gasto y a todo el ancho. Selector de vistas y registro se mantienen en el encabezado fijo. Totales al pie. Las diferencias menores de altura frente a la imagen generada mantienen las áreas de interacción accesibles.
+- **Color:** fondo crema, texto verde oscuro, divisores suaves y fondo claro de reparto. Columna propia resaltada; identificación adicional «tú» para lectores de pantalla.
+- **Imagen:** se conserva el retrato suministrado de la app, con fondo negro y máscara circular. La aproximación del retrato en el mock no sustituye el archivo aprobado. Iconos Phosphor, sin imitaciones CSS ni glifos.
+- **Contenido:** Mostrar repartos/Ocultar repartos, Reparto, Pagado por, monedas originales y guion de no participación. Sin Origen, KPI personales ni modal de reparto. Buscar por descripción dentro del campo; filtros cerrados al entrar.
+
+## Comprobaciones funcionales
+
+Expansión individual por teclado, control general en estado mixto/abierto/cerrado, conservación de selección al filtrar, siete participantes, PEN/USD y céntimos exactos, área de toque mínima de 44 px, acciones autorizadas y ausencia de escritura al consultar reparto. Recorrido de edición y modal de alta conservados. Capturas a 1440/900/390/320 px: sin desbordamiento del documento ni errores de página. La subtabla puede desplazarse dentro de su región en laptops estrechas.
+
+## Hallazgos y limitaciones
+
+Sin P0/P1/P2 pendientes en la tabla. La evidencia local utiliza respuestas privadas interceptadas; no requiere otra base ni escribe movimientos en Supabase. El despliegue mantiene sus gates de CI y revisión independiente. Esta entrega no incluye la consolidación financiera del grupo en curso.
 
 final result: passed
-
-## Fuentes y estado
-
-- Referencia visual: `/workspace/generated_images/exec-57d58fa3-ff46-4fd4-b6de-f6696371700c.png`, 2172 × 724 px. Se aplican las modificaciones posteriores explícitas del propietario: logo 25 % menor con máscara circular y fondo negro; Saldos a la izquierda y seleccionado inicialmente; Gastos a la derecha.
-- Captura desktop: `/workspace/exports/header-qa/saldos-1440.png`, 1440 × 900 px; encabezado aislado `header-1440.png`, 1440 × 133 px. Chromium real, viewport CSS1440 × 900, deviceScaleFactor1.
-- Evidencia conjunta: `/workspace/exports/header-qa/comparison.png`. Referencia normalizada a1440px de ancho mediante HTML, recortada solo para aislar el encabezado; implementación a su tamaño CSS real. Ambas imágenes visibles en la misma captura de comparación. Se inspeccionó además el encabezado aislado para leer selector, iconos, texto y logo.
-- Móvil: capturas `saldos-390.png`, `saldos-320.png`, `header-320.png`, `entry-390.png` y `entry-320.png` en el mismo directorio. Viewports CSS390/320 × 900, densidad1, sin marcos de dispositivo.
-- Estado: administrador sintético, Saldos activo, sin gastos; modal inicial en capturas de ingreso. Los fixtures solo interceptan peticiones del navegador local.
-
-## Comparación y correcciones
-
-1. Se conserva la jerarquía de identidad a la izquierda y dos filas a la derecha: usuario/configuración/salir encima; selector y acción separada debajo. Saldos/Gastos tiene estado activo blanco dentro del contenedor verde claro. El nombre y los iconos no compiten en la misma fila del CTA.
-2. Tipografía: Georgia para el título, Arial para controles; tamaño adaptable y texto funcional14–16px. El encabezado implementado es deliberadamente más compacto que la imagen generada para respetar la petición previa de reducir paddings y alto. El título desktop conserva protagonismo; controles con objetivos de al menos44px.
-3. Colores: fondo `#f6f5ef`, texto `#243d35`, primario `#345c46`, separadores `#d8ddd3`; sin sombras añadidas. Foco visible en enlaces y botones.
-4. Imagen: se utiliza el retrato aprobado sobre negro como archivo raster real; máscara circular CSS, proporciones cuadradas, sin placeholder ni recreación mediante SVG. La máscara circular sustituye expresamente el rectángulo de la referencia.
-5. Copy: Adiós Yacolino, Saldos, Gastos, Ingresar gastos, Administrador y controles accesibles coinciden con las decisiones del propietario. El contenido real de saldos sustituye el área vacía del mock.
-6. Primera captura del formulario mostró un borde exterior alrededor de las tarjetas de gastos que estrechaba los campos en móvil. Se quitó ese contenedor visual, manteniendo una tarjeta por gasto. Las capturas posteriores `entry-390.png` y `entry-1440.png` muestran el espacio recuperado. La comparación posterior no deja P0/P1/P2 abiertos.
-
-## Verificación funcional y límites
-
-164 casos Playwright aprobados en escritorio/móvil; después de los últimos cambios de presentación/router,36 casos focalizados adicionales aprobados. Incluye encabezado persistente, URLs/refresco, orden de vistas, filtros conservados al cerrar modal, descarte, foco, un solo diálogo de confirmación, escritura explícita, actualización del libro, recuperación con la misma clave, expiración global y respuestas antiguas descartadas. Las pruebas existentes incluyen edición/reparto personalizado a320px.
-
-Capturas manuales automatizadas de1440/390/320px: sin desbordamiento y sin `pageerror`. La captura no demuestra por sí sola compatibilidad completa con lectores de pantalla; se utilizan enlaces con `aria-current`, etiquetas y diálogo nativo. No se simularon transferencias ni gastos en producción. Los formularios sin confirmar no sobreviven al refresco; solo las operaciones enviadas de resultado incierto tienen recuperación cifrada.
-
-## Checklist final
-
-- Jerarquía, fuentes, espaciado, paleta, imágenes y copy inspeccionados.
-- Composición desktop y adaptación móvil verificadas en navegador real.
-- Corrección de contenedor del formulario recapturada y revisada.
-- Sin P0/P1/P2 de diseño abiertos. Revisión independiente de código favorable.

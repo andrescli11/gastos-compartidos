@@ -1472,8 +1472,8 @@ fieldset {
   text-decoration: none;
 }
 .trip-logo {
-  width: 96px;
-  height: 96px;
+  width: 64px;
+  height: 64px;
   flex-shrink: 0;
   border-radius: 50%;
   object-fit: cover;
@@ -1481,7 +1481,7 @@ fieldset {
 }
 .trip-brand h1 {
   margin: 0;
-  font-size: clamp(32px, 4.4vw, 64px);
+  font-size: clamp(32px, 3.3vw, 44px);
   line-height: 1.12;
 }
 .trip-account {
@@ -1784,4 +1784,335 @@ fieldset {
   margin: 16px auto;
   max-width: 600px;
   padding: 0 16px;
+}
+
+/* Expense list: inline, independently controlled distributions. */
+.expense-list-page {
+  max-width: 1400px;
+  padding-right: 32px;
+  padding-left: 32px;
+}
+.expense-list-page .home-movements {
+  position: relative;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.expense-list-heading {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-height: 48px;
+  margin-bottom: 20px;
+  padding-right: 64px;
+}
+.expense-list-heading h2 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.expense-list-count {
+  color: #526257;
+  border-left: 1px solid #a7b3a5;
+  padding-left: 18px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.expense-list-page .expense-repartos-all {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 0 auto;
+  padding: 9px 16px;
+  min-height: 44px;
+  border: 1px solid #345c46;
+  border-radius: 8px;
+  background: transparent;
+  color: #243d35;
+  font-size: 16px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.expense-list-page .home-filter-panel > summary {
+  position: absolute;
+  right: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 8px;
+  background: #e3e7dd;
+  list-style: none;
+}
+.expense-list-page .home-filter-panel > summary::-webkit-details-marker {
+  display: none;
+}
+.expense-list-page .home-filter-count {
+  position: absolute;
+  right: -5px;
+  top: -6px;
+  margin: 0;
+  padding: 2px 5px;
+  background: #345c46;
+  color: #fff;
+}
+.expense-list-page .home-filter-panel .filters {
+  margin-bottom: 20px;
+}
+.expense-list-page .expense-reparto-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #243d35;
+  font-size: 14px;
+  font-weight: 400;
+}
+.expense-list-page
+  :is(.expense-reparto-toggle, .expense-repartos-all):hover:not(:disabled) {
+  background: #e3e7dd;
+}
+.expense-list-page
+  :is(.expense-reparto-toggle, .expense-repartos-all):focus-visible {
+  outline: 3px solid #345c46;
+  outline-offset: 2px;
+}
+.expense-reparto-row[hidden],
+.expense-reparto-mobile[hidden] {
+  display: none;
+}
+.expense-reparto-legend {
+  margin: 12px 0;
+  color: #526257;
+  font-size: 12px;
+  text-align: right;
+}
+.expense-reparto-mobile {
+  margin: 4px 0 12px;
+  padding: 12px;
+  background: #edf0e7;
+  border-radius: 8px;
+}
+.expense-reparto-mobile h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.expense-reparto-mobile dl {
+  margin: 0;
+  font-size: 14px;
+}
+.expense-reparto-mobile dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px;
+}
+.expense-reparto-mobile dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.expense-list-page [data-self="true"] {
+  background: #e1e9d7;
+}
+.expense-list-page .home-trip-totals {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  justify-content: space-between;
+  padding: 16px 0;
+  margin-top: 24px;
+}
+.expense-list-page .home-trip-totals h2 {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 500;
+}
+.expense-list-page .home-trip-totals > div {
+  flex: 1;
+  max-width: 580px;
+}
+.expense-list-page .home-trip-totals p {
+  padding: 12px 16px;
+  border: 1px solid #c7cec3;
+  border-radius: 8px;
+}
+.expense-list-page .home-trip-totals strong {
+  font-size: 24px;
+  font-weight: 500;
+}
+.expense-list-page .home-trip-totals .expense-reparto-legend {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+}
+@media (min-width: 900px) {
+  .expense-list-page .expense-table {
+    font-size: 16px;
+  }
+  .expense-list-page .expense-table-wrap {
+    margin-top: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .expense-table > thead {
+    background: #e0e7d8;
+  }
+  .expense-table > thead th {
+    font-weight: 500;
+    padding: 12px;
+  }
+  .expense-table > tbody > tr > :is(th, td) {
+    padding: 0 12px;
+    vertical-align: middle;
+    font-weight: 400;
+  }
+  .expense-table > tbody > tr > th h3,
+  .expense-table .expense-money strong {
+    font-size: 16px;
+    font-weight: 400;
+  }
+  .expense-table .expense-reparto-column {
+    width: 140px;
+    text-align: center;
+  }
+  .expense-table .actions {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 12px;
+  }
+  .expense-table .actions button {
+    margin: 0;
+    padding: 8px 0;
+    min-height: 44px;
+    background: transparent;
+    color: #345c46;
+    border: 0;
+    border-radius: 0;
+    font-size: 14px;
+    font-weight: 400;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .expense-table > tbody > .expense-reparto-row > td {
+    padding: 0 12px 14px;
+  }
+  .expense-table .expense-reparto-table {
+    width: 100%;
+    min-width: 700px;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+    background: #edf0e7;
+    border-radius: 0 0 8px 8px;
+    overflow: hidden;
+  }
+  .expense-reparto-table caption {
+    padding: 8px 12px;
+    background: #e0e7d8;
+    border-radius: 8px 8px 0 0;
+    text-align: left;
+    font-weight: 500;
+  }
+  .expense-table .expense-reparto-table thead {
+    background: transparent;
+  }
+  .expense-table .expense-reparto-table :is(th, td) {
+    padding: 9px 8px;
+    text-align: center;
+    font-size: 16px;
+    font-weight: 400;
+    border-bottom: 1px solid #d8ddd3;
+    font-variant-numeric: tabular-nums;
+  }
+  .expense-table .expense-reparto-table tbody td {
+    border: 0;
+  }
+}
+@media (max-width: 899px) {
+  .expense-list-page {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+  .expense-list-heading {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-right: 56px;
+  }
+  .expense-list-heading h2 {
+    font-size: 23px;
+  }
+  .expense-list-count {
+    border: 0;
+    padding-left: 0;
+  }
+  .expense-list-page .expense-repartos-all {
+    margin-left: 0;
+  }
+  .expense-list-page .home-trip-totals {
+    display: block;
+  }
+  .expense-list-page .home-trip-totals h2 {
+    margin-bottom: 12px;
+  }
+  .expense-list-page .home-trip-totals .expense-reparto-legend {
+    margin-top: 12px;
+  }
+  .expense-list-page .home-trip-totals p {
+    display: block;
+    padding: 10px;
+  }
+  .expense-list-page .home-trip-totals strong {
+    display: block;
+    font-size: 18px;
+  }
+}
+.expense-list-page .expense-card h3 {
+  font-size: 16px;
+  font-weight: 500;
+}
+.expense-list-page .expense-card strong {
+  font-size: 16px;
+  font-weight: 500;
+}
+.expense-list-page .expense-card .actions button {
+  padding: 8px 0;
+  min-height: 44px;
+  background: transparent;
+  color: #345c46;
+  border: 0;
+  font-size: 14px;
+  font-weight: 400;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }

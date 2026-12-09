@@ -1,5 +1,13 @@
 # Registro de decisiones
 
+## ADR031 — Repartos desplegables dentro de la lista de gastos
+
+**Decisión del propietario:** la primera columna de la tabla se llama «Reparto». Su control abre una subtabla a todo el ancho inmediatamente debajo del gasto, con las partes de todos los participantes en la moneda original y «—» cuando alguien no participa. La parte del usuario conectado se identifica visualmente y para lectores de pantalla. En móvil se mantienen tarjetas con un reparto desplegable en lista.
+
+**Interacción:** todos los repartos empiezan cerrados. «Mostrar repartos» abre los gastos visibles; cuando todos están abiertos cambia a «Ocultar repartos». En un estado mixto se ofrece mostrar todos. Cada gasto se puede abrir/cerrar independientemente. Filtrar conserva la selección de los demás gastos y el control general afecta solo al resultado visible. El estado es local a la vista, no se guarda en la base ni genera mutaciones financieras.
+
+**Consulta:** Gastos omite los saldos personales y la columna Origen, mantiene los totales originales del viaje debajo de la tabla y usa un icono para abrir los filtros, cerrados al entrar. La búsqueda indica «Buscar por descripción». Esta entrega no cambia persistencia, autorización, PIN, enlaces ni el comportamiento de liquidación. La consolidación del grupo continúa en un corte independiente.
+
 ## ADR-001 — Un único viaje fijo
 
 **Decisión:** el MVP contiene un viaje preconfigurado y una lista fija de participantes.

@@ -1,5 +1,12 @@
 "use client";
 import Link from "next/link";
+import {
+  CaretDownIcon,
+  CaretRightIcon,
+  CaretDoubleDownIcon,
+  CaretDoubleUpIcon,
+  FunnelIcon,
+} from "@phosphor-icons/react";
 import PinLogin from "./pin-login";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import {
@@ -7,7 +14,7 @@ import {
   recoverPending,
   forgetPending,
 } from "@/domain/pending-operation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   equalSplit,
   formatMoney,
@@ -96,6 +103,9 @@ export default function ExpenseWorkspace({
   const [search, setSearch] = useState(""),
     [filterPayer, setFilterPayer] = useState(""),
     [filterDate, setFilterDate] = useState("");
+  const [expandedExpenses, setExpandedExpenses] = useState<Set<string>>(
+    () => new Set(),
+  );
   const operationKey = useRef<string | null>(null);
   const showForm = entry || !!editing || !!review;
   const hasDraft =
@@ -446,6 +456,27 @@ export default function ExpenseWorkspace({
       (!filterPayer || e.payerId === filterPayer) &&
       (!filterDate || e.spentOn === filterDate),
   );
+  const allRepartosOpen =
+    filtered.length > 0 && filtered.every((e) => expandedExpenses.has(e.id));
+  function toggleReparto(id: string) {
+    setExpandedExpenses((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+  function toggleAllRepartos() {
+    setExpandedExpenses((current) => {
+      const next = new Set(current);
+      const close = filtered.every((e) => current.has(e.id));
+      for (const e of filtered) {
+        if (close) next.delete(e.id);
+        else next.add(e.id);
+      }
+      return next;
+    });
+  }
   if (loading)
     return (
       <main>
@@ -467,27 +498,32 @@ export default function ExpenseWorkspace({
     );
   const canManage = (e: ExpenseRecord) =>
     context.role === "admin" || e.payerId === context.participantId;
-  const expenseSource = (e: ExpenseRecord) =>
-    ({
-      manual: "Manual",
-      bulk: "Registro masivo",
-      csv: "CSV",
-      excel: "Excel",
-      image: "Imagen",
-    })[e.source];
-  const expenseParts = (e: ExpenseRecord) => (
-    <details>
-      <summary>Ver reparto</summary>
-      <ul>
-        {e.splits.map((s) => (
-          <li key={s.participantId}>
-            <span>{name(s.participantId)}</span>
-            <strong>{formatMoney(BigInt(s.amountMinor), e.currency)}</strong>
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
+  const shareAmount = (e: ExpenseRecord, participantId: string) => {
+    const split = e.splits.find((s) => s.participantId === participantId);
+    return split ? decimal(split.amountMinor) : "—";
+  };
+  const repartoToggle = (e: ExpenseRecord, mobile = false) => {
+    const open = expandedExpenses.has(e.id);
+    return (
+      <button
+        type="button"
+        className="expense-reparto-toggle"
+        aria-label={`${open ? "Ocultar" : "Mostrar"} reparto de ${e.description}`}
+        aria-expanded={open}
+        aria-controls={`expense-reparto-${mobile ? "mobile" : "desktop"}-${e.id}`}
+        onClick={() => toggleReparto(e.id)}
+      >
+        {open ? (
+          <CaretDownIcon size={18} aria-hidden="true" />
+        ) : (
+          <CaretRightIcon size={18} aria-hidden="true" />
+        )}
+        {mobile ? (
+          <span>{open ? "Ocultar reparto" : "Mostrar reparto"}</span>
+        ) : null}
+      </button>
+    );
+  };
   const expenseActions = (e: ExpenseRecord) =>
     canManage(e) ? (
       <div className="actions">
@@ -512,39 +548,10 @@ export default function ExpenseWorkspace({
     ) : null;
 
   return (
-    <main>
+    <main className="expense-list-page">
       <p role="status" className={message ? "notice" : "home-feedback"}>
         {message}
       </p>
-      {summary && !entry && context.participantId ? (
-        <section
-          className="summary-grid home-kpis"
-          aria-label="Resumen por moneda"
-        >
-          {(["PEN", "USD"] as const).map((currency) => {
-            const balance = BigInt(
-              summary[currency].balances.find(
-                (part) => part.participantId === context.participantId,
-              )?.amountMinor ?? "0",
-            );
-            return (
-              <div className="summary-card" key={currency}>
-                <p className="eyebrow">
-                  {currency} ·{" "}
-                  {balance > 0n
-                    ? "Te deben"
-                    : balance < 0n
-                      ? "Debes"
-                      : "Sin saldo pendiente"}
-                </p>
-                <strong>
-                  {formatMoney(balance < 0n ? -balance : balance, currency)}
-                </strong>
-              </div>
-            );
-          })}
-        </section>
-      ) : null}
       {showForm ? (
         <section className="workspace" aria-labelledby="form-title">
           <div className="editor">
@@ -809,21 +816,40 @@ export default function ExpenseWorkspace({
         className="settlement home-movements"
         aria-labelledby="list-title"
       >
-        <h2 id="list-title">Gastos registrados</h2>
+        <div className="expense-list-heading">
+          <h2 id="list-title">Gastos registrados</h2>
+          <span className="expense-list-count">
+            {filtered.length} {filtered.length === 1 ? "gasto" : "gastos"}
+          </span>
+          <button
+            type="button"
+            className="expense-repartos-all"
+            disabled={!filtered.length}
+            onClick={toggleAllRepartos}
+          >
+            {allRepartosOpen ? (
+              <CaretDoubleUpIcon size={20} aria-hidden="true" />
+            ) : (
+              <CaretDoubleDownIcon size={20} aria-hidden="true" />
+            )}
+            {allRepartosOpen ? "Ocultar repartos" : "Mostrar repartos"}
+          </button>
+        </div>
         <details className="home-filter-panel">
-          <summary aria-label="Buscar y filtrar">
-            Buscar y filtrar
+          <summary aria-label="Buscar y filtrar" title="Buscar y filtrar">
+            <FunnelIcon size={21} aria-hidden="true" />
             {search || filterPayer || filterDate ? (
               <span className="home-filter-count">
-                Filtros activos:{" "}
+                <span className="sr-only">Filtros activos: </span>
                 {[search, filterPayer, filterDate].filter(Boolean).length}
               </span>
             ) : null}
           </summary>
           <div className="filters">
             <label>
-              Buscar
+              <span className="sr-only">Buscar</span>
               <input
+                placeholder="Buscar por descripción"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -868,34 +894,88 @@ export default function ExpenseWorkspace({
               <table className="expense-table">
                 <thead>
                   <tr>
+                    <th scope="col" className="expense-reparto-column">
+                      Reparto
+                    </th>
                     <th scope="col">Descripción</th>
                     <th scope="col">Fecha</th>
-                    <th scope="col">Pagador</th>
+                    <th scope="col">Pagado por</th>
                     <th scope="col" className="expense-money">
                       Importe
                     </th>
-                    <th scope="col">Origen</th>
-                    <th scope="col">Reparto</th>
                     <th scope="col">Acciones</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filtered.map((e) => (
-                    <tr key={e.id}>
-                      <th scope="row">
-                        <h3>{e.description}</h3>
-                      </th>
-                      <td className="expense-date">{e.spentOn}</td>
-                      <td>{name(e.payerId)}</td>
-                      <td className="expense-money">
-                        <strong>
-                          {formatMoney(BigInt(e.amountMinor), e.currency)}
-                        </strong>
-                      </td>
-                      <td>{expenseSource(e)}</td>
-                      <td>{expenseParts(e)}</td>
-                      <td>{expenseActions(e)}</td>
-                    </tr>
+                    <Fragment key={e.id}>
+                      <tr>
+                        <td className="expense-reparto-column">
+                          {repartoToggle(e)}
+                        </td>
+                        <th scope="row">
+                          <h3>{e.description}</h3>
+                        </th>
+                        <td className="expense-date">
+                          <time dateTime={e.spentOn}>
+                            {e.spentOn.split("-").reverse().join("/")}
+                          </time>
+                        </td>
+                        <td>{name(e.payerId)}</td>
+                        <td className="expense-money">
+                          <strong>
+                            {formatMoney(BigInt(e.amountMinor), e.currency)}
+                          </strong>
+                        </td>
+                        <td>
+                          {expenseActions(e) ?? (
+                            <span aria-label="Sin acciones disponibles">—</span>
+                          )}
+                        </td>
+                      </tr>
+                      <tr
+                        id={`expense-reparto-desktop-${e.id}`}
+                        className="expense-reparto-row"
+                        hidden={!expandedExpenses.has(e.id)}
+                      >
+                        <td colSpan={6}>
+                          <table
+                            className="expense-reparto-table"
+                            aria-label={`Reparto de ${e.description}`}
+                          >
+                            <caption>Reparto · {e.currency}</caption>
+                            <thead>
+                              <tr>
+                                {context.participants.map((p) => (
+                                  <th
+                                    key={p.id}
+                                    scope="col"
+                                    data-self={p.id === context.participantId}
+                                  >
+                                    {p.displayName}
+                                    {p.id === context.participantId ? (
+                                      <span className="sr-only"> (tú)</span>
+                                    ) : null}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              <tr>
+                                {context.participants.map((p) => (
+                                  <td
+                                    key={p.id}
+                                    data-self={p.id === context.participantId}
+                                  >
+                                    {shareAmount(e, p.id)}
+                                  </td>
+                                ))}
+                              </tr>
+                            </tbody>
+                          </table>
+                        </td>
+                      </tr>
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
@@ -906,28 +986,48 @@ export default function ExpenseWorkspace({
                   <div>
                     <h3>{e.description}</h3>
                     <p>
-                      {e.spentOn} · Pagó {name(e.payerId)} · Origen:{" "}
-                      {
-                        {
-                          manual: "manual",
-                          bulk: "registro masivo",
-                          csv: "CSV",
-                          excel: "Excel",
-                          image: "imagen",
-                        }[e.source]
-                      }
+                      <time dateTime={e.spentOn}>
+                        {e.spentOn.split("-").reverse().join("/")}
+                      </time>{" "}
+                      · Pagó {name(e.payerId)}
                     </p>
                     <strong>
                       {formatMoney(BigInt(e.amountMinor), e.currency)}
                     </strong>
                   </div>
-                  {expenseParts(e)}
+                  {repartoToggle(e, true)}
+                  <div
+                    id={`expense-reparto-mobile-${e.id}`}
+                    className="expense-reparto-mobile"
+                    hidden={!expandedExpenses.has(e.id)}
+                  >
+                    <h4>Reparto · {e.currency}</h4>
+                    <dl aria-label={`Reparto de ${e.description}`}>
+                      {context.participants.map((p) => (
+                        <div
+                          key={p.id}
+                          data-self={p.id === context.participantId}
+                        >
+                          <dt>
+                            {p.displayName}
+                            {p.id === context.participantId ? (
+                              <span className="sr-only"> (tú)</span>
+                            ) : null}
+                          </dt>
+                          <dd>{shareAmount(e, p.id)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
                   {expenseActions(e)}
                 </article>
               ))}
             </div>
           </>
         )}
+        {filtered.length > 0 && !summary ? (
+          <p className="expense-reparto-legend">— No participa</p>
+        ) : null}
       </section>
       {summary && !entry ? (
         <section className="home-trip-totals" aria-label="Totales del viaje">
@@ -948,9 +1048,11 @@ export default function ExpenseWorkspace({
               </p>
             ))}
           </div>
+          {filtered.length > 0 ? (
+            <p className="expense-reparto-legend">— No participa</p>
+          ) : null}
         </section>
       ) : null}
-      <footer>CUSCO · CUENTAS CLARAS</footer>
     </main>
   );
 }
