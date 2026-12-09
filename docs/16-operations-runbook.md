@@ -194,3 +194,11 @@ contrato antiguo de lectura sigue siendo interpretable y que escrituras antiguas
 incompatibles fallan de forma segura. Una denegación debe conservar el historial
 y restaurar las obligaciones mediante el estado del evento y su pago relacionado,
 no mediante edición o eliminación del gasto original.
+
+## Respaldo lógico cifrado por la API administrativa
+
+Cuando no hay conexión directa al pooler, la API administrativa de Supabase permite una exportación lógica de solo lectura con `extensions.pgp_pub_encrypt`. La clave RSA pública se genera fuera del servidor; la clave privada no se envía a Supabase. El resultado OpenPGP sale ya cifrado: nunca se envía el JSON legible a herramientas, logs, Git ni Actions. La copia debe conservarse junto a su referencia de esquema Git, y la clave privada se entrega y guarda por separado.
+
+El formato `cusco-private-data-v1` conserva filas como texto JSON, incluidos enteros de 18 dígitos sin convertirlos a Number, y posiciones de secuencias. Excluye sesiones, cuotas y comandos temporales. Conserva metadatos, resultados y procedencia de importaciones, pero vacía los candidatos/evidencia `rows` **solo en la copia**, sin cancelar, modificar ni borrar trabajos de la base real. Así no amplía la retención de fuentes temporales.
+
+La recuperación necesita primero el esquema SQL del commit indicado. `scripts/check-logical-restore.mjs` ensaya este formato en la instancia CI existente, preservando registros financieros, compensaciones, auditoría, restricciones e identidades; `restoreLogicalSnapshotInCi` rechaza hosts remotos y bases distintas de `cusco_test`. No es un comando para reemplazar producción. Cualquier restauración real destructiva requiere el procedimiento y autorización explícitos descritos anteriormente.
