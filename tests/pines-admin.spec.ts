@@ -236,7 +236,7 @@ test("un cambio propio confirmado vuelve a la pantalla de acceso", async ({
   await page
     .getByRole("button", { name: "Confirmar PIN", exact: true })
     .click();
-  await expect(page).toHaveURL("/");
+  await expect(page).toHaveURL("/pagos");
 });
 
 const exportLabel = "Descargar PIN vigentes";

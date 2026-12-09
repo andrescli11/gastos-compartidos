@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import PinLogin from "./pin-login";
+import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import {
   rememberPending,
   recoverPending,
@@ -62,6 +63,9 @@ export default function ExpenseWorkspace({
 }: {
   entry?: boolean;
 }) {
+  const navigation = useTripNavigation();
+  const revision = navigation?.revision ?? 0;
+  const expireSession = navigation?.expire;
   const [context, setContext] = useState<Context | null>(null),
     [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
   const [summary, setSummary] = useState<Record<
@@ -93,7 +97,6 @@ export default function ExpenseWorkspace({
     [filterPayer, setFilterPayer] = useState(""),
     [filterDate, setFilterDate] = useState("");
   const operationKey = useRef<string | null>(null);
-  const abortRef = useRef(false);
   const showForm = entry || !!editing || !!review;
   const hasDraft =
     showForm && (!!description || !!amount || selected.length > 0 || !!editing);
@@ -103,13 +106,25 @@ export default function ExpenseWorkspace({
       setMessage(
         "Termina la revisión o comprueba la operación pendiente antes de salir.",
       );
-    } else if (
-      hasDraft &&
-      !window.confirm("Hay un gasto sin guardar. ¿Quieres descartarlo y salir?")
-    ) {
-      event.preventDefault();
+    } else if (hasDraft) {
+      if (
+        !window.confirm(
+          "Hay un gasto sin guardar. ¿Quieres descartarlo y salir?",
+        )
+      )
+        event.preventDefault();
+      else resetForm();
     }
   }
+  useTripNavigationGuard(() => {
+    let allowed = true;
+    guardNavigation({
+      preventDefault() {
+        allowed = false;
+      },
+    });
+    return allowed;
+  });
   useEffect(() => {
     if (editing) document.getElementById("expense-description")?.focus();
   }, [editing]);
@@ -120,20 +135,21 @@ export default function ExpenseWorkspace({
       setSummary(null);
       setReview(null);
       setUnauthorized(true);
+      expireSession?.();
       setFatal(error.message);
       return;
     }
     setMessage(error instanceof Error ? error.message : "No se pudo conectar.");
   }
   useEffect(() => {
-    abortRef.current = false;
+    let active = true;
     void api<Context>("/api/session")
       .then(async (ctx) => {
         const [data, pending] = await Promise.all([
           api<{ expenses: ExpenseRecord[] }>("/api/expenses"),
           recoverPending(ctx.csrfToken, window.sessionStorage),
         ]);
-        if (abortRef.current) return;
+        if (!active) return;
         setContext(ctx);
         setExpenses(data.expenses);
         setPayer(ctx.participantId ?? ctx.participants[0]?.id ?? "");
@@ -165,29 +181,31 @@ export default function ExpenseWorkspace({
           }
         }
         return api<SummaryResponse>("/api/summary").then((data) => {
-          if (!abortRef.current) {
+          if (active) {
             setSummary(data.summary);
             setOriginalTotals(data.originalExpenseTotals ?? null);
           }
         });
       })
       .catch((error) => {
-        if (!abortRef.current) {
+        if (active) {
           setContext(null);
           setExpenses([]);
-          setUnauthorized(error instanceof ApiError && error.status === 401);
+          const expired = error instanceof ApiError && error.status === 401;
+          setUnauthorized(expired);
+          if (expired) expireSession?.();
           setFatal(
             error instanceof Error ? error.message : "No se pudo conectar.",
           );
         }
       })
       .finally(() => {
-        if (!abortRef.current) setLoading(false);
+        if (active) setLoading(false);
       });
     return () => {
-      abortRef.current = true;
+      active = false;
     };
-  }, []);
+  }, [revision, expireSession]);
   useEffect(() => {
     if (!uncertain && !saving && !hasDraft) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -401,25 +419,6 @@ export default function ExpenseWorkspace({
       setSaving(false);
     }
   }
-  async function logout() {
-    if (!context || saving || uncertain) return;
-    if (
-      hasDraft &&
-      !window.confirm(
-        "Hay un gasto sin guardar. ¿Quieres descartarlo y cerrar sesión?",
-      )
-    )
-      return;
-    try {
-      await api("/api/access/logout", {
-        method: "POST",
-        headers: { "X-CSRF-Token": context.csrfToken },
-      });
-      window.location.replace("/");
-    } catch (error) {
-      invalidate(error);
-    }
-  }
   const normalized = (value: string) =>
     value
       .normalize("NFKD")
@@ -514,97 +513,6 @@ export default function ExpenseWorkspace({
 
   return (
     <main>
-      <header className="home-header">
-        <div className="home-topbar">
-          <Link
-            className="home-logo"
-            href="/"
-            aria-label="Inicio"
-            onNavigate={guardNavigation}
-          >
-            <span aria-hidden="true">Logo</span>
-          </Link>
-          <div className="home-account">
-            <span
-              className="home-account-name"
-              title={
-                context.role === "admin"
-                  ? "Administrador"
-                  : name(context.participantId ?? "")
-              }
-            >
-              {context.role === "admin"
-                ? "Administrador"
-                : name(context.participantId ?? "")}
-            </span>
-            {context.role === "admin" ? (
-              <Link
-                className="home-icon"
-                href="/administrar"
-                aria-label="Administración"
-                title="Administración"
-                onNavigate={guardNavigation}
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  width="22"
-                  height="22"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                  focusable="false"
-                >
-                  <path d="m9.5 3-.6 2.1-1.7 1L5 5.6 2.5 10l1.6 1.5v2L2.5 15 5 19.4l2.2-.5 1.7 1 .6 2.1h5l.6-2.1 1.7-1 2.2.5 2.5-4.4-1.6-1.5v-2L21.5 10 19 5.6l-2.2.5-1.7-1L14.5 3z" />
-                  <circle cx="12" cy="12.5" r="3" />
-                </svg>
-              </Link>
-            ) : null}
-            <button
-              className="home-icon"
-              aria-label="Cerrar sesión"
-              title="Cerrar sesión"
-              disabled={saving || uncertain || !!review}
-              onClick={() => void logout()}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="22"
-                height="22"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <path d="M12 3v9M6.3 5.8a8.5 8.5 0 1 0 11.4 0" />
-              </svg>
-            </button>
-          </div>
-        </div>
-        <div className="home-heading">
-          <h1>Adiós Yacolino</h1>
-          <nav className="home-primary-actions" aria-label="Acciones del viaje">
-            <Link
-              className="primary-link"
-              href="/gastos/nuevo"
-              onNavigate={guardNavigation}
-            >
-              Ingresar gastos
-            </Link>
-            <Link
-              className="home-secondary-link"
-              href="/pagos"
-              onNavigate={guardNavigation}
-            >
-              Liquidar saldos
-            </Link>
-          </nav>
-        </div>
-      </header>
       <p role="status" className={message ? "notice" : "home-feedback"}>
         {message}
       </p>

@@ -2,7 +2,7 @@
 
 App privada para registrar, repartir y liquidar los gastos del único viaje a Cusco.
 
-**MVP operativo:** [abrir la app](https://gastos-compartidos-preview.vercel.app). Los participantes y el administrador pueden elegir su usuario e introducir su PIN de tres dígitos; los enlaces privados siguen disponibles durante la transición. El inicio muestra el dashboard y el CTA «Ingresar gastos» reúne el registro individual, por lote y desde Excel/CSV. El simulador independiente sigue disponible en `/simulador` y no guarda movimientos.
+**MVP operativo:** [abrir la app](https://gastos-compartidos-preview.vercel.app). Los participantes y el administrador pueden elegir su usuario e introducir su PIN de tres dígitos; los enlaces privados siguen disponibles durante la transición. El inicio abre Saldos. El encabezado compartido permite alternar Saldos y Gastos, y «Ingresar gastos» abre un modal para registro individual, por lote y desde Excel/CSV. Las URLs `/pagos` y `/gastos` conservan la vista al refrescar; `/gastos/nuevo` sigue disponible como acceso directo al formulario. El simulador independiente sigue disponible en `/simulador` y no guarda movimientos.
 
 ## Funciones disponibles
 

@@ -84,9 +84,9 @@ for (const user of publicUsers) {
     expect(await browserStorage(page)).toEqual({ local: {}, session: {} });
     await page.getByRole("button", { name: "Ingresar", exact: true }).click();
     await expect(
-      page.getByRole("link", { name: "Ingresar gastos", exact: true }),
+      page.getByRole("button", { name: "Ingresar gastos", exact: true }),
     ).toBeVisible();
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/pagos$/);
     expect(attempts).toEqual([{ id: user.id, pin: "007" }]);
     await expect(
       page.getByRole("link", { name: "Administración", exact: true }),
@@ -167,7 +167,7 @@ test("un PIN incorrecto se limpia y permite reintentar sin bloqueo ni almacenami
   await expect(submit).toBeEnabled();
   await submit.click();
   await expect(
-    page.getByRole("link", { name: "Ingresar gastos", exact: true }),
+    page.getByRole("button", { name: "Ingresar gastos", exact: true }),
   ).toBeVisible();
   expect(posts).toBe(5);
 });
@@ -189,9 +189,9 @@ test("entrar sin fragmento muestra PIN y los enlaces privados conservan su inter
     return route.fulfill({ json: { ok: true } });
   });
   await page.goto(`/entrar#token=${syntheticToken}`);
-  await expect(page).toHaveURL(/\/gastos$/);
+  await expect(page).toHaveURL(/\/pagos$/);
   await expect(
-    page.getByRole("link", { name: "Ingresar gastos", exact: true }),
+    page.getByRole("button", { name: "Ingresar gastos", exact: true }),
   ).toBeVisible();
   expect(exchanged).toBe(true);
   expect(new URL(page.url()).hash).toBe("");

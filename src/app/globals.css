@@ -1438,3 +1438,350 @@ fieldset {
     gap: 5px;
   }
 }
+
+/* Shared, persistent navigation: view switching and expense entry are distinct. */
+.trip-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: block;
+  height: auto;
+  margin: 0;
+  padding: 8px 0 16px;
+  background: #f6f5ef;
+  border-bottom: 1px solid #d8ddd3;
+}
+.trip-header-inner {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 0 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "brand account" "brand actions";
+  column-gap: 24px;
+  row-gap: 10px;
+  align-items: center;
+}
+.trip-brand {
+  grid-area: brand;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.trip-logo {
+  width: 96px;
+  height: 96px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #000;
+}
+.trip-brand h1 {
+  margin: 0;
+  font-size: clamp(32px, 4.4vw, 64px);
+  line-height: 1.12;
+}
+.trip-account {
+  grid-area: account;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.trip-account-name {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trip-icon,
+.expense-entry-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #345c46;
+  cursor: pointer;
+}
+.trip-icon:hover,
+.expense-entry-close:hover {
+  background: #e9eddf;
+}
+.trip-actions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 24px;
+}
+.trip-view-selector {
+  display: flex;
+  align-items: center;
+  padding: 5px;
+  gap: 3px;
+  border-radius: 32px;
+  background: #e3e7dd;
+}
+.trip-view-selector a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 25px;
+  border-radius: 25px;
+  color: #63786d;
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.trip-view-selector a[aria-current="page"] {
+  background: #fff;
+  color: #243d35;
+}
+.trip-add-expense {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 50px;
+  margin: 0;
+  padding: 0 20px;
+  font-weight: 600;
+  font-size: 16px;
+  white-space: nowrap;
+}
+.trip-actions::before {
+  content: "";
+  order: 1;
+  width: 1px;
+  height: 44px;
+  background: #d8ddd3;
+}
+.trip-add-expense {
+  order: 2;
+}
+.trip-header :is(a, button):focus-visible,
+.expense-entry-dialog button:focus-visible {
+  outline: 3px solid #345c46;
+  outline-offset: 3px;
+}
+.trip-shell > main {
+  padding-top: 16px;
+}
+.trip-shell-error {
+  max-width: 1100px;
+  margin: 12px auto;
+}
+.settlement-view-intro h2 {
+  margin: 0 0 8px;
+}
+.settlement-view-intro p {
+  margin: 0 0 20px;
+  color: #526257;
+}
+.expense-entry-dialog {
+  width: min(940px, calc(100vw - 48px));
+  max-width: 940px;
+  max-height: calc(100dvh - 48px);
+  padding: 24px;
+  border: 1px solid #d8ddd3;
+  border-radius: 16px;
+  background: #f6f5ef;
+  color: #243d35;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.expense-entry-dialog::backdrop {
+  background: rgb(24 42 34 / 48%);
+}
+.expense-entry-close {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  float: right;
+  background: #f6f5ef;
+}
+.expense-entry-dialog .entry-intro {
+  padding: 0 48px 12px 0;
+  max-width: none;
+}
+.expense-entry-dialog .entry-intro h2 {
+  margin: 4px 0 8px;
+}
+.expense-entry-dialog .entry-intro .eyebrow {
+  display: none;
+}
+.expense-entry-dialog .entry-intro p {
+  font-size: 14px;
+  margin: 0;
+}
+.expense-entry-dialog .settlement {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.expense-entry-dialog .entry-manual-section > h2 {
+  display: none;
+}
+.expense-entry-dialog .entry-manual-section > .actions {
+  position: sticky;
+  bottom: -24px;
+  z-index: 1;
+  padding: 12px 0;
+  background: #f6f5ef;
+  border-top: 1px solid #d8ddd3;
+}
+.expense-entry-dialog h2:focus {
+  outline: none;
+}
+.entry-inline-confirmation {
+  clear: both;
+}
+.expense-entry-dialog [hidden] {
+  display: none !important;
+}
+@media (max-width: 1050px) {
+  .trip-header-inner {
+    column-gap: 16px;
+    padding: 0 22px;
+  }
+  .trip-brand {
+    gap: 12px;
+  }
+  .trip-brand h1 {
+    font-size: 32px;
+  }
+  .trip-logo {
+    width: 60px;
+    height: 60px;
+  }
+  .trip-actions {
+    gap: 12px;
+  }
+  .trip-view-selector a {
+    padding: 0 17px;
+  }
+  .trip-add-expense {
+    padding: 0 14px;
+  }
+}
+@media (max-width: 760px) {
+  .trip-header {
+    padding: 0 0 10px;
+  }
+  .trip-header-inner {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "account" "brand" "actions";
+    padding: 0 16px;
+    row-gap: 5px;
+  }
+  .trip-account {
+    gap: 4px;
+  }
+  .trip-account-name {
+    font-size: 12px;
+    margin-right: 4px;
+  }
+  .trip-brand {
+    gap: 12px;
+  }
+  .trip-logo {
+    width: 44px;
+    height: 44px;
+  }
+  .trip-brand h1 {
+    font-size: clamp(25px, 6.7vw, 32px);
+  }
+  .trip-actions {
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .trip-actions::before {
+    display: none;
+  }
+  .trip-view-selector {
+    padding: 3px;
+    gap: 0;
+  }
+  .trip-view-selector a {
+    padding: 0 13px;
+    font-size: 14px;
+  }
+  .trip-add-expense {
+    min-height: 48px;
+    padding: 0 12px;
+    font-size: 14px;
+    gap: 4px;
+  }
+  .trip-shell > main {
+    padding: 12px 16px;
+  }
+  .expense-entry-dialog {
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: 100dvh;
+    margin: 0;
+    padding: 16px;
+    border: 0;
+    border-radius: 0;
+  }
+  .expense-entry-dialog .entry-manual-section > .actions {
+    bottom: -16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .expense-entry-dialog {
+    scroll-behavior: auto;
+  }
+}
+.trip-shell > main {
+  max-width: 1400px;
+  padding-left: 32px;
+  padding-right: 32px;
+}
+.trip-shell-message {
+  max-width: 1336px;
+  margin: 12px auto 0;
+}
+@media (max-width: 760px) {
+  .trip-shell > main {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .trip-shell-message {
+    margin: 10px 16px 0;
+  }
+}
+@media (max-width: 360px) {
+  .trip-actions {
+    gap: 6px;
+  }
+  .trip-view-selector a {
+    padding: 0 10px;
+  }
+  .trip-add-expense {
+    padding: 0 9px;
+    font-size: 13px;
+  }
+  .trip-add-expense svg {
+    width: 15px;
+  }
+}
+.session-expired {
+  margin: 16px auto;
+  max-width: 600px;
+  padding: 0 16px;
+}

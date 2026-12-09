@@ -1,7 +1,16 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import ExpenseConfirmationModal from "./expense-confirmation-modal";
+import ExpenseEntrySurface from "./expense-entry-surface";
+import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import {
   csvCandidates,
   parseCsv,
@@ -210,7 +219,19 @@ function needsAcknowledgement(row: EditableRow, sourceType: string) {
     row.duplicateExpenseIds.length > 0
   );
 }
-export default function ImportWorkspace() {
+export default function ImportWorkspace({
+  modal = false,
+  onClose,
+  onSaved,
+  returnFocusRef,
+}: {
+  modal?: boolean;
+  onClose?: () => void;
+  onSaved?: () => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
+}) {
+  const expireSession = useTripNavigation()?.expire;
+  const router = useRouter();
   const [session, setSession] = useState<Session | null>(null);
   const [job, setJob] = useState<ImportJob | null>(null);
   const [rows, setRows] = useState<EditableRow[]>([]);
@@ -241,24 +262,28 @@ export default function ImportWorkspace() {
   const [excelOpen, setExcelOpen] = useState(false);
   const [sourceNote, setSourceNote] = useState("");
   const [sourceWarnings, setSourceWarnings] = useState<string[]>([]);
-  const fail = useCallback((cause: unknown) => {
-    if (cause instanceof ApiError && cause.status === 401) {
-      setSession(null);
-      setRows([]);
-      setJob(null);
-      setPending(null);
-      setUncertain(false);
-      try {
-        forgetPending(sessionStorage, "imports");
-      } catch {}
-      setError("La sesión terminó. Vuelve a entrar con tu enlace privado.");
-    } else
-      setError(
-        cause instanceof ApiError
-          ? cause.message
-          : "No se pudo conectar. Inténtalo de nuevo.",
-      );
-  }, []);
+  const fail = useCallback(
+    (cause: unknown) => {
+      if (cause instanceof ApiError && cause.status === 401) {
+        expireSession?.();
+        setSession(null);
+        setRows([]);
+        setJob(null);
+        setPending(null);
+        setUncertain(false);
+        try {
+          forgetPending(sessionStorage, "imports");
+        } catch {}
+        setError("La sesión terminó. Vuelve a entrar con tu enlace privado.");
+      } else
+        setError(
+          cause instanceof ApiError
+            ? cause.message
+            : "No se pudo conectar. Inténtalo de nuevo.",
+        );
+    },
+    [expireSession],
+  );
   const acceptJob = useCallback((value: ImportJob) => {
     setJob(value);
     setRows(value.rows.map(editable));
@@ -293,8 +318,9 @@ export default function ImportWorkspace() {
       active = false;
     };
   }, [acceptJob, fail]);
+  const hasUnsaved = dirty || job?.state === "preview";
   useEffect(() => {
-    if (!dirty && !busy && !uncertain) return;
+    if (!hasUnsaved && !busy && !uncertain && !review) return;
     const handler = (event: BeforeUnloadEvent) => {
       if (leaving.current) return;
       event.preventDefault();
@@ -302,7 +328,7 @@ export default function ImportWorkspace() {
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [dirty, busy, uncertain]);
+  }, [hasUnsaved, busy, uncertain, review]);
   useEffect(() => {
     if (loading || !session) return;
     const id = window.location.hash.slice(1);
@@ -312,6 +338,31 @@ export default function ImportWorkspace() {
       section?.scrollIntoView();
     }
   }, [loading, session]);
+  useTripNavigationGuard(() => {
+    if (busy || uncertain || review) {
+      setError(
+        "Termina la revisión o comprueba la operación pendiente antes de salir.",
+      );
+      return false;
+    }
+    return (
+      !hasUnsaved ||
+      window.confirm("Hay gastos sin guardar. ¿Quieres descartarlos y salir?")
+    );
+  });
+  async function requestClose() {
+    if (busy || uncertain) return;
+    if (review) {
+      setReview(false);
+      return;
+    }
+    if (
+      hasUnsaved &&
+      !window.confirm("Hay gastos sin guardar. ¿Quieres descartarlos y salir?")
+    )
+      return;
+    await cancel();
+  }
   const locked =
     busy || uncertain || review || (!!job && job.state !== "preview");
   const completed = new Set(
@@ -683,8 +734,12 @@ export default function ImportWorkspace() {
       setMessage(
         failed
           ? `Resultado parcial: ${failed} filas requieren corrección. Las filas guardadas no se volverán a importar.`
-          : "Gastos guardados. Ya puedes verlos en el dashboard.",
+          : "Gastos guardados.",
       );
+      if (!failed && response.job.state === "persisted" && modal) {
+        leaving.current = true;
+        onSaved?.();
+      }
     } catch (cause) {
       if (
         cause instanceof ApiError &&
@@ -707,7 +762,8 @@ export default function ImportWorkspace() {
     if (busy || uncertain || review) return;
     if (!job) {
       leaving.current = true;
-      window.location.assign("/");
+      if (modal) onClose?.();
+      else router.replace("/gastos");
       return;
     }
     setBusy(true);
@@ -727,7 +783,8 @@ export default function ImportWorkspace() {
         ).job,
       );
       leaving.current = true;
-      window.location.assign("/");
+      if (modal) onClose?.();
+      else router.replace("/gastos");
     } catch (cause) {
       fail(cause);
     } finally {
@@ -735,46 +792,40 @@ export default function ImportWorkspace() {
     }
   }
   return (
-    <main>
-      <header>
-        <Link
-          className="brand"
-          href="/"
-          onNavigate={(event) => {
-            if (
-              busy ||
-              uncertain ||
-              (dirty &&
-                !window.confirm(
-                  "Hay cambios sin guardar. ¿Quieres descartarlos y volver al dashboard?",
-                ))
-            )
-              event.preventDefault();
-          }}
-        >
-          C / <span>Cusco</span>
-        </Link>
-        <Link
-          className="badge"
-          href="/"
-          onNavigate={(event) => {
-            if (
-              busy ||
-              uncertain ||
-              (dirty &&
-                !window.confirm(
-                  "Hay cambios sin guardar. ¿Quieres descartarlos y volver al dashboard?",
-                ))
-            )
-              event.preventDefault();
-          }}
-        >
-          Volver al dashboard
-        </Link>
-      </header>
-      <section className="intro">
+    <ExpenseEntrySurface
+      modal={modal}
+      reviewing={review || uncertain}
+      locked={busy || uncertain}
+      onCancel={() => void requestClose()}
+      returnFocusRef={returnFocusRef}
+    >
+      <section
+        className="intro entry-intro"
+        hidden={modal && (review || uncertain)}
+      >
+        {!modal ? (
+          <Link
+            href="/gastos"
+            onNavigate={(event) => {
+              if (
+                busy ||
+                uncertain ||
+                review ||
+                (dirty &&
+                  !window.confirm(
+                    "Hay cambios sin guardar. ¿Quieres descartarlos y volver al dashboard?",
+                  ))
+              )
+                event.preventDefault();
+            }}
+          >
+            Volver al dashboard
+          </Link>
+        ) : null}
         <p className="eyebrow">CUENTAS DEL VIAJE</p>
-        <h1>Ingresar gastos</h1>
+        <h2 id="expense-entry-title" tabIndex={-1}>
+          Ingresar gastos
+        </h2>
         <p>
           Registra un gasto y confírmalo, o añade más con el botón +. Revisarás
           el reparto antes de guardar.
@@ -789,7 +840,7 @@ export default function ImportWorkspace() {
       {message ? <p role="status">{message}</p> : null}
       {job?.state === "persisted" ? (
         <p>
-          <Link className="primary-link" href="/">
+          <Link className="primary-link" href="/gastos">
             Ver gastos en el dashboard
           </Link>
           <button disabled={busy || uncertain} onClick={reset}>
@@ -802,7 +853,11 @@ export default function ImportWorkspace() {
       ) : null}
       {session ? (
         <>
-          <section className="settlement" id="manual-rows">
+          <section
+            className="settlement entry-manual-section"
+            id="manual-rows"
+            hidden={modal && (review || uncertain)}
+          >
             <h2>Tus gastos</h2>
             <fieldset disabled={locked} style={{ minWidth: 0 }}>
               {rows.map((row, index) => (
@@ -1261,13 +1316,14 @@ export default function ImportWorkspace() {
                   job?.state === "cancelled" ||
                   job?.state === "expired"
                 }
-                onClick={() => void cancel()}
+                onClick={() => void requestClose()}
               >
                 Cancelar
               </button>
             </div>
           </section>
           <ExpenseConfirmationModal
+            inline={modal}
             open={review || uncertain}
             locked={busy || uncertain}
             returnFocusRef={modalReturnFocus}
@@ -1339,6 +1395,7 @@ export default function ImportWorkspace() {
           {!job || job.state === "preview" ? (
             <details
               className="entry-excel-secondary"
+              hidden={modal && (review || uncertain)}
               id="prepare-data"
               open={excelOpen}
               onToggle={(event) => setExcelOpen(event.currentTarget.open)}
@@ -1526,6 +1583,6 @@ export default function ImportWorkspace() {
         </>
       ) : null}
       <footer>CUSCO · REGISTRO DE GASTOS</footer>
-    </main>
+    </ExpenseEntrySurface>
   );
 }

@@ -21,7 +21,7 @@ async function exchange(params: URLSearchParams): Promise<string> {
         ? "El acceso todavía no está disponible. Inténtalo más tarde."
         : "El enlace no es válido, expiró o fue revocado. Pide uno nuevo al administrador.";
     }
-    window.location.replace("/gastos");
+    window.location.replace("/pagos");
     return "Abriendo las cuentas del viaje…";
   } catch {
     return "No se pudo conectar. Abre de nuevo tu enlace privado para reintentar.";
