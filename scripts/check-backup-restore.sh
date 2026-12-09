@@ -178,4 +178,35 @@ begin
 end $$;
 rollback;
 SQL
+# Resolve only this rehearsal's confirmed synthetic events through the public
+# transition API. Preserve every row and audit record; later HTTP fixtures can
+# then choose their own currency mode without bypassing the configuration lock.
+psql -X --no-password -v ON_ERROR_STOP=1 <<'SQL'
+do $$
+declare
+  effect record;
+  session_hash text;
+  snapshot jsonb;
+begin
+  for effect in
+    select e.* from app_private.bilateral_events e
+      join app_private.participants p on p.id=e.participant_id
+      where e.state='confirmed' and p.display_name in ('Backup bilateral fixture 1','Backup bilateral fixture 3')
+      order by e.created_at,e.id
+  loop
+    select s.token_hash into session_hash from app_private.sessions s
+      where s.link_id=effect.created_by and s.revoked_at is null and s.expires_at>clock_timestamp()
+      order by s.created_at desc limit 1;
+    if session_hash is null then raise exception 'Restored fixture session missing'; end if;
+    snapshot:=app_api.payment_context(session_hash);
+    perform app_api.mutate_bilateral_payment(session_hash,gen_random_uuid(),jsonb_build_object(
+      'operation','deny','id',effect.id,'expectedPaymentVersion',effect.version,
+      'expectedLedgerVersion',snapshot->'ledgerVersion'));
+  end loop;
+  if exists(select 1 from app_private.bilateral_events e join app_private.participants p on p.id=e.participant_id
+    where e.state='confirmed' and p.display_name like 'Backup bilateral fixture %') then
+    raise exception 'Rehearsal left active compensation effects';
+  end if;
+end $$;
+SQL
 echo 'Backup/restore rehearsal passed in the existing disposable CI database.'
