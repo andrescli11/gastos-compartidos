@@ -121,10 +121,10 @@ begin
  state:=app_api.mutate_payment(repeat('4',64),gen_random_uuid(),jsonb_build_object('operation','configure','mode','consolidated','rateNumerator','3','rateDenominator','1','expectedLedgerVersion',(state->>'ledgerVersion')::bigint));
  assert state->'configuration'->>'mode'='consolidated','denying every financial effect releases configuration';
  reset role;
- assert (select count(*) from app_private.payments where state='confirmed')=0;
+ assert (select count(*) from app_private.payments p where p.state='confirmed')=0;
  assert (select count(*) from app_private.payments where amount_minor=0)=0;
- assert (select count(*) from app_private.payments where state='rejected' and confirmed_by is not null)=4,'confirmation history retained in database';
- assert (select count(*) from app_private.bilateral_events where state='rejected')=4;
+ assert (select count(*) from app_private.payments p where p.state='rejected' and confirmed_by is not null)=4,'confirmation history retained in database';
+ assert (select count(*) from app_private.bilateral_events e where e.state='rejected')=4;
  assert not has_table_privilege('cusco_bff','app_private.bilateral_events','SELECT');
  assert not has_table_privilege('cusco_bff','app_private.bilateral_allocations','UPDATE');
  assert not has_function_privilege('anon','app_api.mutate_bilateral_payment(text,uuid,jsonb)','EXECUTE');
