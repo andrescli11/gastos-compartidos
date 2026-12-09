@@ -37,6 +37,7 @@ export type PaymentAudit = {
   ledgerVersion: number;
 };
 export type PaymentLedger = {
+  hasConfirmedOffsets?: boolean;
   version: number;
   configuration: SettlementConfiguration;
   configurationChosenBy: string | null;
@@ -91,6 +92,11 @@ function participant(ledger: PaymentLedger, id: string) {
 }
 function validateLedger(ledger: PaymentLedger) {
   configuration(ledger.configuration);
+  if (
+    ledger.hasConfirmedOffsets !== undefined &&
+    typeof ledger.hasConfirmedOffsets !== "boolean"
+  )
+    throw new PaymentError("INVALID_INPUT");
   if (
     (ledger.configurationChosenBy !== null &&
       !validId(ledger.configurationChosenBy)) ||
@@ -153,7 +159,7 @@ function validateLedger(ledger: PaymentLedger) {
     if (
       p.state === "rejected" &&
       (!validId(p.rejectedBy) ||
-        p.confirmedBy !== null ||
+        (p.confirmedBy !== null && !validId(p.confirmedBy)) ||
         p.voidedBy !== null ||
         p.voidReason !== null)
     )
@@ -421,9 +427,10 @@ export function configureSettlement(
   fresh(ledger, expectedLedgerVersion);
   if (
     !same &&
-    ledger.payments.some(
-      (p) => p.state === "pending" || p.state === "confirmed",
-    )
+    (ledger.hasConfirmedOffsets ||
+      ledger.payments.some(
+        (p) => p.state === "pending" || p.state === "confirmed",
+      ))
   )
     throw new PaymentError("CONFIGURATION_LOCKED");
   const copy: SettlementConfiguration =

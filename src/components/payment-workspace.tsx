@@ -8,6 +8,7 @@ import type {
 } from "../server/payment-repository";
 import type { summarizePaymentLedger } from "../domain/payment-summary";
 import type { ConfirmationWarning } from "../domain/payments";
+import { bilateralCards } from "../domain/bilateral-settlement";
 import { formatMoney, type Currency } from "../domain/money";
 import {
   rememberPending,
@@ -15,6 +16,7 @@ import {
   forgetPending,
   type PendingOperation,
 } from "../domain/pending-operation";
+
 type Session = {
   role: "participant" | "admin";
   participantId: string | null;
@@ -26,6 +28,10 @@ type Snapshot = {
   summary: ReturnType<typeof summarizePaymentLedger>;
   warnings: { paymentId: string; codes: ConfirmationWarning[] }[];
 };
+type Card = ReturnType<typeof bilateralCards>[number];
+type Event = Card["history"][number];
+type LegacyPayment = PaymentContext["payments"][number];
+type Detail = { event: Event; expenseId?: string } | { legacy: LegacyPayment };
 class ApiError extends Error {
   constructor(
     public status: number,
@@ -59,61 +65,41 @@ const warningText: Record<ConfirmationWarning, string> = {
   EXCEEDS_NET_DEBT: "El pago supera la deuda neta del emisor.",
   EXCEEDS_NET_CREDIT: "El pago supera el crédito neto del receptor.",
 };
-const states = {
-  pending: "Pendiente",
-  confirmed: "Confirmado",
-  rejected: "Rechazado",
-  voided: "Anulado",
-};
-type Position = {
-  expenseId: string;
-  senderId: string;
-  receiverId: string;
-  currency: Currency;
-  amountMinor: string;
-  confirmedMinor: string;
-  pendingMinor: string;
-  remainingMinor: string;
-  description: string;
-  spentOn: string;
-};
-function available(position: Position) {
-  const value = BigInt(position.remainingMinor) - BigInt(position.pendingMinor);
-  return value > 0n ? value : 0n;
-}
-function sumPositions(
-  positions: Position[],
-  kind: "remainingMinor" | "pendingMinor" | "available",
-) {
-  return positions.reduce(
-    (sum, p) => sum + (kind === "available" ? available(p) : BigInt(p[kind])),
-    0n,
-  );
-}
+const money = (value: bigint | string, currency: Currency) =>
+  formatMoney(BigInt(value), currency);
+const signedMoney = (value: bigint, currency: Currency) =>
+  `${value > 0n ? "+ " : value < 0n ? "− " : ""}${money(value < 0n ? -value : value, currency)}`;
+const dateText = (value: string | null | undefined) =>
+  value
+    ? new Intl.DateTimeFormat("es-PE", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(new Date(`${value.slice(0, 10)}T12:00:00Z`))
+    : "No disponible en el registro anterior";
+
 export default function PaymentWorkspace() {
   const modalReturnFocus = useRef<HTMLElement | null>(null);
   const [session, setSession] = useState<Session | null>(null),
     [snapshot, setSnapshot] = useState<Snapshot | null>(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
-  const [sender, setSender] = useState("");
-  const [paymentDraft, setPaymentDraft] = useState<Extract<
-    PaymentCommand,
-    { operation: "register" | "receive" }
-  > | null>(null);
-  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [participant, setParticipant] = useState("");
   const [review, setReview] = useState<PendingOperation<PaymentCommand> | null>(
       null,
     ),
     [uncertain, setUncertain] = useState(false),
     [saving, setSaving] = useState(false),
-    [ack, setAck] = useState(false),
     [message, setMessage] = useState("");
+  const [detail, setDetail] = useState<Detail | null>(null),
+    [ack, setAck] = useState(false);
   const fail = useCallback((cause: unknown) => {
     if (cause instanceof ApiError && cause.status === 401) {
       setSession(null);
       setSnapshot(null);
       setReview(null);
+      setDetail(null);
       setUncertain(false);
       try {
         forgetPending(sessionStorage, "payments");
@@ -140,7 +126,11 @@ export default function PaymentWorkspace() {
           );
           setSession(s);
           setSnapshot(data);
-          setSender(s.participantId ?? s.participants[0]?.id ?? "");
+          setParticipant((previous) =>
+            previous && s.participants.some((p) => p.id === previous)
+              ? previous
+              : (s.participantId ?? s.participants[0]?.id ?? ""),
+          );
           if (pending) {
             setReview(pending);
             setUncertain(true);
@@ -158,27 +148,29 @@ export default function PaymentWorkspace() {
   }
   useEffect(() => {
     void load();
-  }, [load]); // Session and ledger are always loaded together.
+  }, [load]);
   useEffect(() => {
-    if (!saving && !uncertain && !review && !paymentDraft) return;
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
+    if (!saving && !uncertain && !review) return;
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [saving, uncertain, review, paymentDraft]);
-  const name = (id: string) =>
-    session?.participants.find((p) => p.id === id)?.displayName ?? id;
-  const money = (value: string, c: Currency) => formatMoney(BigInt(value), c);
+  }, [saving, uncertain, review]);
+  const name = (id: string | null) =>
+    session?.participants.find((p) => p.id === id)?.displayName ?? "—";
   const blocked = !!review || saving;
+  function captureFocus() {
+    modalReturnFocus.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+  }
   function prepare(command: PaymentCommand) {
     if (blocked) return;
-    if (!paymentDraft)
-      modalReturnFocus.current =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
+    if (!detail) captureFocus();
+    setDetail(null);
     setError("");
     setMessage("");
     setAck(false);
@@ -212,48 +204,42 @@ export default function PaymentWorkspace() {
       try {
         forgetPending(sessionStorage, "payments");
       } catch {
-        /* The server confirmed success; storage cleanup cannot make the result uncertain. */
+        /* El servidor confirmó el resultado. */
       }
       setReview(null);
+      setDetail(null);
       setUncertain(false);
-      setSnapshot(null);
-      setPaymentDraft(null);
       setMessage(
-        review.command.operation === "register"
-          ? "Pago registrado. Esperando confirmación del receptor."
-          : review.command.operation === "receive"
-            ? "Recepción registrada. Los saldos se actualizaron."
-            : review.command.operation === "confirm"
-              ? "Recepción confirmada. Los saldos se actualizaron."
-              : "Operación registrada.",
+        review.command.operation === "settle"
+          ? "Liquidación registrada. Los saldos se actualizaron."
+          : review.command.operation === "deny"
+            ? "Registro revertido. Los gastos vuelven al saldo pendiente."
+            : "Operación registrada.",
       );
-      const fresh = await api<Snapshot>("/api/payments");
-      setSnapshot(fresh);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        fail(e);
-      } else if (
-        e instanceof ApiError &&
-        e.status === 409 &&
-        e.code === "STALE_VERSION"
+      setSnapshot(await api<Snapshot>("/api/payments"));
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) fail(cause);
+      else if (
+        cause instanceof ApiError &&
+        cause.status === 409 &&
+        cause.code === "STALE_VERSION"
       ) {
         try {
           forgetPending(sessionStorage, "payments");
         } catch {}
         setReview(null);
-        setPaymentDraft(null);
+        setDetail(null);
         setUncertain(false);
-        setSnapshot(null);
         setAck(false);
         setMessage(
-          "El libro cambió. Revisa los saldos actuales antes de preparar otra operación.",
+          "Los saldos cambiaron. Revisa esta pareja y moneda antes de volver a registrar.",
         );
         setLoading(true);
         await load();
       } else if (
         !committed &&
         sent &&
-        (wasUncertain || !(e instanceof ApiError) || e.status >= 500)
+        (wasUncertain || !(cause instanceof ApiError) || cause.status >= 500)
       ) {
         setUncertain(true);
         setError(
@@ -266,23 +252,22 @@ export default function PaymentWorkspace() {
           } catch {}
           setReview(null);
         }
-        fail(e);
+        fail(cause);
       }
     } finally {
       setSaving(false);
     }
   }
-
   if (loading)
     return (
       <main>
-        <p role="status">Cargando pagos…</p>
+        <p role="status">Cargando liquidación…</p>
       </main>
     );
   if (!session || !snapshot)
     return (
       <main>
-        <h1>Pagos del viaje</h1>
+        <h1>Liquidación</h1>
         <p role="alert">{error || "No se pudo actualizar el libro."}</p>
         <button onClick={reload}>Volver a cargar</button>
         <p>
@@ -291,71 +276,86 @@ export default function PaymentWorkspace() {
       </main>
     );
   const { context, summary } = snapshot;
-  const admin = session.role === "admin";
-  const command = review?.command;
-  const reviewedId = command && "id" in command ? command.id : null;
-  const reviewPayment = context.payments.find((p) => p.id === reviewedId);
-  const warnings =
-    command?.operation === "confirm"
-      ? (snapshot.warnings.find((w) => w.paymentId === reviewedId)?.codes ?? [])
+  const admin = session.role === "admin",
+    currentParticipant = admin ? participant : (session.participantId ?? "");
+  const cards = bilateralCards(context, currentParticipant);
+  const settle = review?.command.operation === "settle" ? review.command : null;
+  const reviewCard = settle
+    ? cards.find((c) => c.counterpartyId === settle.counterpartyId)
+    : null;
+  const reviewRow =
+    settle?.kind === "expense"
+      ? reviewCard?.rows.find(
+          (r) =>
+            r.expenseId === settle.expenseId && r.currency === settle.currency,
+        )
+      : null;
+  const reviewAmount = settle
+    ? (reviewRow?.remainingMinor ?? reviewCard?.totals[settle.currency] ?? 0n)
+    : 0n;
+  const reviewRows =
+    settle && reviewCard
+      ? reviewCard.rows.filter(
+          (r) =>
+            r.currency === settle.currency &&
+            r.remainingMinor !== 0n &&
+            (settle.kind === "net" || r.expenseId === settle.expenseId),
+        )
       : [];
-  const positions = context.positions ?? [];
-  const currentSender = admin ? sender : (session.participantId ?? "");
-  const outgoing = positions.filter(
-    (p) => p.senderId === currentSender && BigInt(p.remainingMinor) > 0n,
+  const credit = reviewRows.reduce(
+    (total, row) => total + (row.remainingMinor > 0n ? row.remainingMinor : 0n),
+    0n,
   );
-  const receivers = session.participants.filter((p) =>
-    outgoing.some((position) => position.receiverId === p.id),
+  const debt = reviewRows.reduce(
+    (total, row) =>
+      total + (row.remainingMinor < 0n ? -row.remainingMinor : 0n),
+    0n,
   );
-  const reconciliations = context.reconciliationRequired ?? [];
-  const reconciliation = reconciliations.some(
-    (p) => p.senderId === currentSender || p.receiverId === currentSender,
-  );
-  const canChoose =
-    !blocked && !paymentDraft && summary.configurationChosen && !reconciliation;
-  const relatedPayments = context.payments.filter(
-    (p) =>
-      admin || p.senderId === currentSender || p.receiverId === currentSender,
-  );
-  const incoming = positions.filter(
-    (p) => p.receiverId === currentSender && BigInt(p.remainingMinor) > 0n,
-  );
-  function choosePayment(selected: Position[], received = false) {
-    if (!canChoose || !selected.length) return;
-    const first = selected[0];
-    const payable = selected.filter((p) => available(p) > 0n);
-    if (payable.length > 200) {
-      setError(
-        "Este pago reúne más de 200 gastos. Despliega el detalle y salda los gastos individualmente.",
-      );
-      return;
-    }
-    const total = sumPositions(payable, "available");
+  const offset = credit < debt ? credit : debt;
+  const confirmId =
+    review?.command.operation === "confirm" ? review.command.id : null;
+  const warnings = confirmId
+    ? (snapshot.warnings.find((w) => w.paymentId === confirmId)?.codes ?? [])
+    : [];
+  const detailEvent = detail && "event" in detail ? detail.event : null;
+  const detailLegacy = detail && "legacy" in detail ? detail.legacy : null;
+  const detailExpense =
+    detail && "event" in detail && detail.expenseId
+      ? (context.expenses.find((e) => e.id === detail.expenseId) ??
+        context.positions?.find((p) => p.expenseId === detail.expenseId))
+      : null;
+  const eventCanDeny =
+    detailEvent?.state === "confirmed" &&
+    (admin ||
+      (detailEvent.receiverId
+        ? session.participantId === detailEvent.receiverId
+        : session.participantId === detailEvent.participantId ||
+          session.participantId === detailEvent.counterpartyId));
+  const legacyCanReview =
+    !!detailLegacy &&
+    (admin || session.participantId === detailLegacy.receiverId);
+  function choose(card: Card, currency: Currency, expenseId?: string) {
     if (
-      total <= 0n ||
-      payable.some(
-        (p) =>
-          p.senderId !== (received ? first.senderId : currentSender) ||
-          p.receiverId !== (received ? currentSender : first.receiverId) ||
-          p.currency !== first.currency,
-      )
+      blocked ||
+      !summary.configurationChosen ||
+      card.reconciliationRequired[currency]
     )
       return;
-    setError("");
-    setMessage("");
-    modalReturnFocus.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    setPaymentDraft({
-      operation: received ? "receive" : "register",
-      senderId: received ? first.senderId : currentSender,
-      receiverId: received ? currentSender : first.receiverId,
-      currency: first.currency,
-      amountMinor: total.toString(),
-      expenseIds: payable.map((p) => p.expenseId),
+    prepare({
+      operation: "settle",
+      participantId: currentParticipant,
+      counterpartyId: card.counterpartyId,
+      currency,
+      kind: expenseId ? "expense" : "net",
+      ...(expenseId ? { expenseId } : {}),
       expectedLedgerVersion: context.ledgerVersion,
     });
+  }
+  function showDetail(value: Detail) {
+    if (blocked) return;
+    captureFocus();
+    setError("");
+    setDetail(value);
   }
   return (
     <main>
@@ -368,9 +368,9 @@ export default function PaymentWorkspace() {
               return;
             }
             if (
-              (review || paymentDraft) &&
+              review &&
               !window.confirm(
-                "Hay un pago sin confirmar. ¿Quieres descartarlo y volver al inicio?",
+                "Hay una operación sin guardar. ¿Quieres descartarla y volver al inicio?",
               )
             )
               event.preventDefault();
@@ -378,29 +378,24 @@ export default function PaymentWorkspace() {
         >
           ← Volver al inicio
         </Link>
-        <h1>Liquidar saldos</h1>
+        <h1>Liquidación</h1>
         <p>
-          Realiza la transferencia fuera del app y registra el pago. El receptor
-          confirmará que lo recibió.
+          Revisa lo que debes y te deben con cada persona. Registra los pagos
+          que ya realizaron fuera del app.
         </p>
       </header>
-      {error && !paymentDraft && !review && (
+      {error && !review && !detail ? (
         <p role="alert" className="error">
           {error}
         </p>
-      )}
-      {message && <p role="status">{message}</p>}
+      ) : null}
+      {message ? <p role="status">{message}</p> : null}
       {!summary.configurationChosen ? (
         <aside className="notice" role="status">
           El administrador debe elegir el modo de liquidación antes de registrar
-          pagos.
+          pagos.{" "}
           {admin ? (
-            <>
-              {" "}
-              <Link href="/administrar/liquidacion">
-                Configurar liquidación
-              </Link>
-            </>
+            <Link href="/administrar/liquidacion">Configurar liquidación</Link>
           ) : null}
         </aside>
       ) : null}
@@ -409,9 +404,12 @@ export default function PaymentWorkspace() {
           Participante para liquidar
           <select
             aria-label="Participante para liquidar"
-            value={currentSender}
-            disabled={blocked || !!paymentDraft}
-            onChange={(e) => setSender(e.target.value)}
+            value={currentParticipant}
+            disabled={blocked}
+            onChange={(event) => {
+              setParticipant(event.target.value);
+              setDetail(null);
+            }}
           >
             {session.participants.map((p) => (
               <option key={p.id} value={p.id}>
@@ -422,506 +420,651 @@ export default function PaymentWorkspace() {
         </label>
       ) : null}
       <section
-        className="settlement-debts"
-        aria-labelledby="settlement-debts-heading"
+        className="settlement-pair-list"
+        aria-label={`Liquidación de ${name(currentParticipant)}`}
       >
-        <h2 id="settlement-debts-heading">
-          {admin
-            ? `Saldos de ${name(currentSender)}`
-            : "Tus saldos pendientes de pago"}
-        </h2>
-        <p className="hint">
-          Partes pendientes de los gastos de cada persona. Los importes en
-          espera de confirmación ya están reservados.
-        </p>
-        {context.positions === undefined ? (
-          <p role="alert">
-            No se pudo cargar el detalle de las deudas. Vuelve a abrir esta
-            página antes de pagar.
-          </p>
-        ) : reconciliation ? (
-          <p role="alert" className="notice">
-            Hay pagos anteriores que requieren conciliación administrativa. Por
-            seguridad, no registres otro pago hasta que se revisen.
-          </p>
-        ) : null}
-        {context.positions !== undefined &&
-        !receivers.length &&
-        !reconciliation ? (
-          <p>No tienes saldos pendientes de pago.</p>
-        ) : null}
-        {receivers.map((person) => {
-          const personPositions = outgoing.filter(
-            (p) => p.receiverId === person.id,
+        {cards.map((card) => {
+          const legacy = context.payments.filter(
+            (p) =>
+              ((p.senderId === currentParticipant &&
+                p.receiverId === card.counterpartyId) ||
+                (p.receiverId === currentParticipant &&
+                  p.senderId === card.counterpartyId)) &&
+              !(context.bilateralEvents ?? []).some(
+                (event) => event.paymentId === p.id,
+              ),
           );
           return (
-            <article
-              className="settlement-person-card"
-              key={person.id}
-              aria-label={`Deudas con ${person.displayName}`}
-            >
-              <p className="eyebrow">LE DEBES A</p>
-              <h3>{person.displayName}</h3>
-              <div className="settlement-person-totals">
-                {(["PEN", "USD"] as const).map((currency) => {
-                  const shares = personPositions.filter(
-                    (p) => p.currency === currency,
-                  );
-                  if (!shares.length) return null;
-                  const pending = sumPositions(shares, "pendingMinor");
-                  const free = sumPositions(shares, "available");
-                  return (
-                    <div key={currency}>
-                      <strong>
-                        {money(
-                          sumPositions(shares, "remainingMinor").toString(),
-                          currency,
-                        )}
-                      </strong>
-                      {pending > 0n ? (
-                        <p>
-                          Esperando confirmación:{" "}
-                          {money(pending.toString(), currency)}
-                        </p>
-                      ) : null}
-                      <button
-                        disabled={!canChoose || free === 0n}
-                        onClick={() => choosePayment(shares)}
+            <details className="settlement-pair-card" key={card.counterpartyId}>
+              <summary className="settlement-pair-summary">
+                <span className="settlement-pair-heading">
+                  Liquidación con {name(card.counterpartyId)}
+                </span>
+                <span className="settlement-pair-totals">
+                  {card.totals.PEN === 0n &&
+                  card.totals.USD === 0n &&
+                  !card.rows.some((row) => row.remainingMinor !== 0n) &&
+                  !card.reconciliationRequired.PEN &&
+                  !card.reconciliationRequired.USD &&
+                  !legacy.some((payment) => payment.state === "pending") ? (
+                    <span className="settlement-status-badge">Saldado</span>
+                  ) : null}
+                  {(["PEN", "USD"] as const).map((currency) => {
+                    const net = card.totals[currency],
+                      rows = card.rows.filter(
+                        (r) =>
+                          r.currency === currency && r.remainingMinor !== 0n,
+                      ),
+                      reciprocal =
+                        net === 0n &&
+                        rows.some((r) => r.remainingMinor > 0n) &&
+                        rows.some((r) => r.remainingMinor < 0n);
+                    if (net === 0n && !reciprocal) return null;
+                    const reconciling = card.reconciliationRequired[currency];
+                    const pendingLegacy = legacy.some(
+                      (p) => p.currency === currency && p.state === "pending",
+                    );
+                    return (
+                      <span
+                        className="settlement-currency-total"
+                        key={currency}
                       >
-                        Saldar total {currency}
-                      </button>
-                      {pending > 0n && free > 0n ? (
-                        <p className="hint">
-                          Disponible para saldar:{" "}
-                          {money(free.toString(), currency)}
-                        </p>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-              <details className="settlement-expense-details">
-                <summary aria-label={`Ver gastos con ${person.displayName}`}>
-                  Ver gastos con {person.displayName}
-                </summary>
-                {personPositions.map((position) => (
-                  <article
-                    className="settlement-expense"
-                    key={position.expenseId}
-                  >
-                    <div>
-                      <h4>{position.description}</h4>
-                      <p>
-                        {position.spentOn} · Pendiente:{" "}
-                        {money(position.remainingMinor, position.currency)}
-                      </p>
-                      {BigInt(position.pendingMinor) > 0n ? (
-                        <p>
-                          Esperando confirmación:{" "}
-                          {money(position.pendingMinor, position.currency)}
-                        </p>
-                      ) : null}
-                    </div>
-                    <button
-                      disabled={!canChoose || available(position) === 0n}
-                      onClick={() => choosePayment([position])}
-                    >
-                      Saldar este gasto
-                    </button>
-                  </article>
-                ))}
-              </details>
-            </article>
-          );
-        })}
-      </section>
-      {incoming.length ? (
-        <section
-          className="settlement-receivables"
-          aria-labelledby="settlement-receivables-title"
-        >
-          <h2 id="settlement-receivables-title">Pendiente de cobrar</h2>
-          <p className="hint">
-            Registra solo dinero que ya recibiste. Si el deudor registró un
-            pago, confirma su recepción en ese mismo pago.
-          </p>
-          {session.participants
-            .filter((person) =>
-              incoming.some((position) => position.senderId === person.id),
-            )
-            .map((person) => {
-              const debts = incoming.filter(
-                (position) => position.senderId === person.id,
-              );
-              const pendingPayments = context.payments.filter(
-                (payment) =>
-                  payment.senderId === person.id &&
-                  payment.receiverId === currentSender &&
-                  payment.state === "pending",
-              );
-              return (
-                <article
-                  className="settlement-person-card"
-                  key={person.id}
-                  aria-label={`Cobros de ${person.displayName}`}
-                >
-                  <p className="eyebrow">TE DEBE</p>
-                  <h3>{person.displayName}</h3>
-                  <div className="settlement-person-totals">
-                    {(["PEN", "USD"] as const).map((currency) => {
-                      const shares = debts.filter(
-                        (position) => position.currency === currency,
-                      );
-                      if (!shares.length) return null;
-                      const reserved = sumPositions(shares, "pendingMinor");
-                      const free = sumPositions(shares, "available");
-                      return (
-                        <div key={currency}>
-                          <strong>
-                            {money(
-                              sumPositions(shares, "remainingMinor").toString(),
-                              currency,
-                            )}
-                          </strong>
-                          {reserved > 0n ? (
-                            <p>
-                              Pago pendiente de recepción:{" "}
-                              {money(reserved.toString(), currency)}
-                            </p>
-                          ) : null}
-                          {reserved > 0n && free > 0n ? (
-                            <p>
-                              Disponible para registrar como recibido:{" "}
-                              {money(free.toString(), currency)}
-                            </p>
-                          ) : null}
-                          <button
-                            disabled={!canChoose || free === 0n}
-                            onClick={() => choosePayment(shares, true)}
+                        {net !== 0n ? (
+                          <span
+                            className={
+                              net > 0n
+                                ? "settlement-balance-positive"
+                                : "settlement-balance-negative"
+                            }
                           >
-                            Marcar total recibido {currency}
-                          </button>
-                        </div>
-                      );
-                    })}
+                            {net > 0n ? "Te debe" : "Le debes"}{" "}
+                            <strong>
+                              {money(net < 0n ? -net : net, currency)}
+                            </strong>
+                          </span>
+                        ) : (
+                          <span>Hay gastos por compensar en {currency}</span>
+                        )}
+                        <button
+                          disabled={
+                            blocked ||
+                            !summary.configurationChosen ||
+                            reconciling ||
+                            pendingLegacy
+                          }
+                          type="button"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            choose(card, currency);
+                          }}
+                        >
+                          {reciprocal
+                            ? `Compensar gastos ${currency}`
+                            : `Registrar ${net > 0n ? "cobro" : "pago"} ${currency}`}
+                        </button>
+                        {reconciling ? (
+                          <span
+                            className="settlement-reconciliation"
+                            role="status"
+                          >
+                            Esta pareja requiere conciliación en {currency}. El
+                            administrador debe revisar sus pagos anteriores.
+                          </span>
+                        ) : null}
+                        {pendingLegacy ? (
+                          <span className="settlement-reconciliation">
+                            Hay un pago anterior pendiente en {currency}. Abre
+                            el historial para cerrarlo o rechazarlo
+                            explícitamente.
+                          </span>
+                        ) : null}
+                      </span>
+                    );
+                  })}
+                </span>
+                <span className="settlement-expand-label">
+                  Ver gastos <span aria-hidden="true">⌄</span>
+                </span>
+              </summary>
+              <div className="settlement-pair-body">
+                {card.rows.length ? (
+                  <div className="settlement-table-wrap">
+                    <table className="settlement-history-table">
+                      <caption>Gastos con {name(card.counterpartyId)}</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Gasto</th>
+                          <th scope="col">Fecha del gasto</th>
+                          <th scope="col">Tu importe</th>
+                          <th scope="col">Estado</th>
+                          <th scope="col">Acción</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {card.rows.map((row) => {
+                          const paid = row.state === "paid",
+                            event = row.eventId
+                              ? card.history.find((e) => e.id === row.eventId)
+                              : null;
+                          const pendingLegacy = legacy.some(
+                            (p) =>
+                              p.state === "pending" &&
+                              p.currency === row.currency &&
+                              (!p.expenseAllocations?.length ||
+                                p.expenseAllocations.some(
+                                  (a) => a.expenseId === row.expenseId,
+                                )),
+                          );
+                          return (
+                            <tr
+                              key={row.id}
+                              className={paid ? "settlement-row-paid" : ""}
+                            >
+                              <td data-label="Gasto">
+                                {paid ? (
+                                  <s>{row.description}</s>
+                                ) : (
+                                  row.description
+                                )}
+                              </td>
+                              <td data-label="Fecha del gasto">
+                                {dateText(row.spentOn)}
+                              </td>
+                              <td data-label="Tu importe">
+                                {paid ? (
+                                  <s>
+                                    {signedMoney(row.amountMinor, row.currency)}
+                                  </s>
+                                ) : (
+                                  signedMoney(row.remainingMinor, row.currency)
+                                )}
+                              </td>
+                              <td data-label="Estado">
+                                <span
+                                  className={`settlement-status-badge${row.rejected ? " settlement-status-rejected" : ""}`}
+                                >
+                                  {row.rejected
+                                    ? "Pago no recibido"
+                                    : paid
+                                      ? "Pagado"
+                                      : pendingLegacy
+                                        ? "Pago anterior pendiente"
+                                        : "Pendiente"}
+                                </span>
+                              </td>
+                              <td data-label="Acción">
+                                {row.kind === "reconciliation" ? (
+                                  <span>Conciliación administrativa</span>
+                                ) : paid && event ? (
+                                  <button
+                                    onClick={() =>
+                                      showDetail({
+                                        event,
+                                        ...(row.expenseId
+                                          ? { expenseId: row.expenseId }
+                                          : {}),
+                                      })
+                                    }
+                                    disabled={blocked}
+                                  >
+                                    Ver pago
+                                  </button>
+                                ) : paid ? (
+                                  <span>Pago anterior registrado</span>
+                                ) : (
+                                  <button
+                                    disabled={
+                                      blocked ||
+                                      pendingLegacy ||
+                                      !summary.configurationChosen ||
+                                      card.reconciliationRequired[row.currency]
+                                    }
+                                    onClick={() =>
+                                      choose(
+                                        card,
+                                        row.currency,
+                                        row.expenseId ?? undefined,
+                                      )
+                                    }
+                                  >
+                                    Registrar{" "}
+                                    {row.remainingMinor > 0n ? "cobro" : "pago"}
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        {(["PEN", "USD"] as const).map((currency) =>
+                          card.totals[currency] !== 0n ? (
+                            <tr
+                              className="settlement-currency-footer"
+                              key={currency}
+                            >
+                              <th scope="row" colSpan={2}>
+                                Saldo pendiente {currency}
+                              </th>
+                              <td colSpan={3}>
+                                {signedMoney(card.totals[currency], currency)}
+                              </td>
+                            </tr>
+                          ) : null,
+                        )}
+                      </tfoot>
+                    </table>
                   </div>
-                  {pendingPayments.length ? (
-                    <div className="settlement-pending-receipts">
-                      <h4>Pagos por confirmar</h4>
-                      {pendingPayments.map((payment) => (
-                        <div key={payment.id}>
+                ) : (
+                  <p className="settlement-empty">
+                    No hay gastos entre ustedes.
+                  </p>
+                )}
+                {card.history.length || legacy.length ? (
+                  <section
+                    className="settlement-event-list"
+                    aria-label={`Historial de pagos con ${name(card.counterpartyId)}`}
+                  >
+                    <h3>Historial de pagos</h3>
+                    {card.history
+                      .filter((event) => event.source === "bilateral")
+                      .map((event) => (
+                        <div key={event.id}>
                           <span>
-                            {money(payment.amountMinor, payment.currency)}
+                            {dateText(event.paidOn)} ·{" "}
+                            {BigInt(event.amountMinor) === 0n
+                              ? "Compensación de gastos"
+                              : money(event.amountMinor, event.currency)}{" "}
+                            ·{" "}
+                            {event.state === "rejected"
+                              ? "Pago no recibido"
+                              : "Registrado"}
                           </span>
                           <button
-                            disabled={
-                              blocked ||
-                              !!paymentDraft ||
-                              !summary.configurationChosen
-                            }
-                            onClick={() =>
-                              prepare({
-                                operation: "confirm",
-                                id: payment.id,
-                                expectedPaymentVersion: payment.version,
-                                expectedLedgerVersion: context.ledgerVersion,
-                                reviewedLedgerVersion: context.ledgerVersion,
-                              })
-                            }
+                            disabled={blocked}
+                            onClick={() => showDetail({ event })}
                           >
-                            Confirmar recepción pendiente
+                            Ver pago
                           </button>
                         </div>
                       ))}
-                    </div>
-                  ) : null}
-                  <details className="settlement-expense-details">
-                    <summary
-                      aria-label={`Ver gastos que debe ${person.displayName}`}
-                    >
-                      Ver gastos que debe {person.displayName}
-                    </summary>
-                    {debts.map((position) => (
-                      <article
-                        className="settlement-expense"
-                        key={position.expenseId}
-                      >
-                        <div>
-                          <h4>{position.description}</h4>
-                          <p>
-                            {position.spentOn} · Pendiente:{" "}
-                            {money(position.remainingMinor, position.currency)}
-                          </p>
-                          {BigInt(position.pendingMinor) > 0n ? (
-                            <p>
-                              Pago pendiente de recepción:{" "}
-                              {money(position.pendingMinor, position.currency)}
-                            </p>
-                          ) : null}
-                          {BigInt(position.pendingMinor) > 0n &&
-                          available(position) > 0n ? (
-                            <p>
-                              Disponible para registrar:{" "}
-                              {money(
-                                available(position).toString(),
-                                position.currency,
-                              )}
-                            </p>
-                          ) : null}
-                        </div>
+                    {legacy.map((payment) => (
+                      <div key={payment.id}>
+                        <span>
+                          {money(payment.amountMinor, payment.currency)} ·{" "}
+                          {payment.state === "pending"
+                            ? "Pago anterior pendiente"
+                            : payment.state === "rejected"
+                              ? "Pago no recibido"
+                              : payment.state === "voided"
+                                ? "Anulado"
+                                : "Pagado"}
+                        </span>
                         <button
-                          disabled={!canChoose || available(position) === 0n}
-                          onClick={() => choosePayment([position], true)}
+                          disabled={blocked}
+                          onClick={() => showDetail({ legacy: payment })}
                         >
-                          Marcar gasto recibido
+                          Ver pago
                         </button>
-                      </article>
+                      </div>
                     ))}
-                  </details>
-                </article>
-              );
-            })}
-        </section>
-      ) : null}
-      <section>
-        <h2>Pagos registrados</h2>
-        {relatedPayments.length === 0 && <p>Aún no hay pagos.</p>}
-        {relatedPayments.map((p) => (
-          <article className="expense-card" key={p.id}>
-            <h3>
-              {name(p.senderId)} → {name(p.receiverId)} ·{" "}
-              {money(p.amountMinor, p.currency)}
-            </h3>
-            <p>
-              {p.state === "pending"
-                ? p.senderId === currentSender
-                  ? "Esperando confirmación"
-                  : "Por confirmar recepción"
-                : states[p.state]}
-            </p>
-            {p.state === "voided" && (
-              <p>Motivo: {p.voidReason ?? "Reservado a administración"}</p>
-            )}
-            {p.state === "pending" &&
-              (admin || session.participantId === p.receiverId) && (
-                <div className="actions">
-                  <button
-                    disabled={
-                      blocked || !!paymentDraft || !summary.configurationChosen
-                    }
-                    onClick={() =>
-                      prepare({
-                        operation: "confirm",
-                        id: p.id,
-                        expectedPaymentVersion: p.version,
-                        expectedLedgerVersion: context.ledgerVersion,
-                        reviewedLedgerVersion: context.ledgerVersion,
-                      })
-                    }
-                  >
-                    Revisar confirmación
-                  </button>
-                  <button
-                    disabled={blocked || !!paymentDraft}
-                    onClick={() =>
-                      prepare({
-                        operation: "reject",
-                        id: p.id,
-                        expectedPaymentVersion: p.version,
-                        expectedLedgerVersion: context.ledgerVersion,
-                      })
-                    }
-                  >
-                    Revisar rechazo
-                  </button>
-                </div>
-              )}
-            {admin && p.state === "confirmed" && (
-              <div>
-                <label>
-                  Motivo de anulación
-                  <input
-                    maxLength={500}
-                    disabled={blocked || !!paymentDraft}
-                    value={reasons[p.id] ?? ""}
-                    onChange={(e) =>
-                      setReasons({ ...reasons, [p.id]: e.target.value })
-                    }
-                  />
-                </label>
-                <button
-                  disabled={blocked || !!paymentDraft || !reasons[p.id]?.trim()}
-                  onClick={() =>
-                    prepare({
-                      operation: "void",
-                      id: p.id,
-                      expectedPaymentVersion: p.version,
-                      expectedLedgerVersion: context.ledgerVersion,
-                      reason: reasons[p.id].trim(),
-                    })
-                  }
-                >
-                  Revisar anulación
-                </button>
+                  </section>
+                ) : null}
               </div>
-            )}
-          </article>
-        ))}
+            </details>
+          );
+        })}
       </section>
       <PaymentModal
-        open={!!paymentDraft || !!review}
+        open={!!review || !!detail}
         locked={saving || uncertain}
         returnFocusRef={modalReturnFocus}
-        step={paymentDraft ? "draft" : uncertain ? "uncertain" : "review"}
+        step={
+          detail
+            ? "detail"
+            : uncertain
+              ? "uncertain"
+              : (review?.command.operation ?? "review")
+        }
         onCancel={() => {
           if (saving || uncertain) return;
-          setPaymentDraft(null);
           setReview(null);
+          setDetail(null);
           setAck(false);
+          setError("");
         }}
       >
-        {paymentDraft ? (
-          <section
-            className="settlement-payment-draft"
-            id="settlement-payment-review"
-            aria-labelledby="payment-modal-title"
-          >
+        {detail ? (
+          <section className="settlement-payment-detail">
             <h2 id="payment-modal-title" tabIndex={-1}>
-              {paymentDraft.operation === "receive"
-                ? "Revisa el cobro"
-                : "Revisa tu pago"}
+              Detalle del pago
             </h2>
-            <p>
-              De {name(paymentDraft.senderId)} para{" "}
-              {name(paymentDraft.receiverId)}
-            </p>
-            <strong>
-              {money(paymentDraft.amountMinor, paymentDraft.currency)}
-            </strong>
-            <p>
-              Se aplicará a {paymentDraft.expenseIds?.length ?? 0} gasto(s). El
-              importe y el destinatario corresponden a las deudas seleccionadas.
-            </p>
-            <p>
-              {paymentDraft.operation === "receive"
-                ? "Continúa solo si ya recibiste este dinero. Al confirmar, se saldarán las partes indicadas y quedará registrada tu confirmación de recepción."
-                : "Haz la transferencia por fuera del app. Continúa solo cuando la hayas realizado."}
-            </p>
+            {detailEvent ? (
+              <>
+                <dl className="settlement-detail-list">
+                  {detailExpense ? (
+                    <>
+                      <div>
+                        <dt>Gasto</dt>
+                        <dd>{detailExpense.description}</dd>
+                      </div>
+                      <div>
+                        <dt>Fecha del gasto</dt>
+                        <dd>{dateText(detailExpense.spentOn)}</dd>
+                      </div>
+                    </>
+                  ) : null}
+                  <div>
+                    <dt>Fecha del pago</dt>
+                    <dd>{dateText(detailEvent.paidOn)}</dd>
+                  </div>
+                  <div>
+                    <dt>Fecha de registro</dt>
+                    <dd>{dateText(detailEvent.createdAt)}</dd>
+                  </div>
+                  <div>
+                    <dt>Pagó</dt>
+                    <dd>{name(detailEvent.senderId)}</dd>
+                  </div>
+                  <div>
+                    <dt>Recibió</dt>
+                    <dd>{name(detailEvent.receiverId)}</dd>
+                  </div>
+                  <div>
+                    <dt>Importe real transferido</dt>
+                    <dd>
+                      {money(detailEvent.amountMinor, detailEvent.currency)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Compensación en cada sentido</dt>
+                    <dd>
+                      {money(detailEvent.offsetMinor, detailEvent.currency)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Estado</dt>
+                    <dd>
+                      {detailEvent.state === "rejected"
+                        ? "Pago no recibido"
+                        : "Registrado"}
+                    </dd>
+                  </div>
+                </dl>
+                <h3>Gastos incluidos</h3>
+                <ul>
+                  {detailEvent.allocations.map((allocation) => (
+                    <li key={`${allocation.expenseId}:${allocation.senderId}`}>
+                      {context.expenses.find(
+                        (e) => e.id === allocation.expenseId,
+                      )?.description ?? "Gasto registrado"}{" "}
+                      ·{" "}
+                      {dateText(
+                        context.expenses.find(
+                          (e) => e.id === allocation.expenseId,
+                        )?.spentOn,
+                      )}{" "}
+                      · {name(allocation.senderId)} →{" "}
+                      {name(allocation.receiverId)} ·{" "}
+                      {money(allocation.amountMinor, detailEvent.currency)}
+                    </li>
+                  ))}
+                </ul>
+                {eventCanDeny ? (
+                  <button
+                    className="danger-action"
+                    disabled={blocked}
+                    onClick={() =>
+                      prepare({
+                        operation: "deny",
+                        id: detailEvent.id,
+                        expectedPaymentVersion: detailEvent.version,
+                        expectedLedgerVersion: context.ledgerVersion,
+                      })
+                    }
+                  >
+                    {BigInt(detailEvent.amountMinor) === 0n
+                      ? "Revertir compensación"
+                      : "No recibí este pago"}
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+            {detailLegacy ? (
+              <>
+                <p>Registro de pago anterior</p>
+                <dl className="settlement-detail-list">
+                  <div>
+                    <dt>Pagó</dt>
+                    <dd>{name(detailLegacy.senderId)}</dd>
+                  </div>
+                  <div>
+                    <dt>Recibió</dt>
+                    <dd>{name(detailLegacy.receiverId)}</dd>
+                  </div>
+                  <div>
+                    <dt>Importe real</dt>
+                    <dd>
+                      {money(detailLegacy.amountMinor, detailLegacy.currency)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Fecha del pago</dt>
+                    <dd>{dateText(detailLegacy.paidOn)}</dd>
+                  </div>
+                  <div>
+                    <dt>Fecha de registro</dt>
+                    <dd>{dateText(detailLegacy.createdAt)}</dd>
+                  </div>
+                  <div>
+                    <dt>Estado</dt>
+                    <dd>
+                      {detailLegacy.state === "pending"
+                        ? "Pago anterior pendiente"
+                        : detailLegacy.state === "rejected"
+                          ? "Pago no recibido"
+                          : detailLegacy.state === "voided"
+                            ? "Anulado"
+                            : "Pagado"}
+                    </dd>
+                  </div>
+                </dl>
+                {detailLegacy.state === "pending" ? (
+                  <p>
+                    Este pago conserva su estado anterior. El receptor puede
+                    cerrar explícitamente el registro si recibió el dinero o
+                    rechazarlo.
+                  </p>
+                ) : null}
+                {legacyCanReview && detailLegacy.state === "pending" ? (
+                  <div className="actions">
+                    <button
+                      disabled={blocked || !summary.configurationChosen}
+                      onClick={() =>
+                        prepare({
+                          operation: "confirm",
+                          id: detailLegacy.id,
+                          expectedPaymentVersion: detailLegacy.version,
+                          expectedLedgerVersion: context.ledgerVersion,
+                          reviewedLedgerVersion: context.ledgerVersion,
+                        })
+                      }
+                    >
+                      Cerrar pago anterior recibido
+                    </button>
+                    <button
+                      disabled={blocked}
+                      onClick={() =>
+                        prepare({
+                          operation: "deny",
+                          id: detailLegacy.id,
+                          expectedPaymentVersion: detailLegacy.version,
+                          expectedLedgerVersion: context.ledgerVersion,
+                        })
+                      }
+                    >
+                      No recibí este pago
+                    </button>
+                  </div>
+                ) : null}
+                {legacyCanReview && detailLegacy.state === "confirmed" ? (
+                  <button
+                    disabled={blocked}
+                    onClick={() =>
+                      prepare({
+                        operation: "deny",
+                        id: detailLegacy.id,
+                        expectedPaymentVersion: detailLegacy.version,
+                        expectedLedgerVersion: context.ledgerVersion,
+                      })
+                    }
+                  >
+                    No recibí este pago
+                  </button>
+                ) : null}
+              </>
+            ) : null}
             <div className="actions">
-              <button
-                disabled={blocked}
-                onClick={() => {
-                  prepare(paymentDraft);
-                  setPaymentDraft(null);
-                }}
-              >
-                {paymentDraft.operation === "receive"
-                  ? "Ya recibí el pago"
-                  : "Ya realicé el pago"}
-              </button>
-              <button disabled={saving} onClick={() => setPaymentDraft(null)}>
-                Cancelar
-              </button>
+              <button onClick={() => setDetail(null)}>Cerrar</button>
             </div>
           </section>
         ) : null}
-        {review && (
-          <section
-            className="confirmation"
-            id="payment-confirmation"
-            aria-label="Revisión de operación"
-          >
+        {review ? (
+          <section className="confirmation" aria-label="Revisión de operación">
             <h2 id="payment-modal-title" tabIndex={-1}>
               {uncertain
                 ? "Operación con resultado incierto"
-                : "Revisa antes de confirmar"}
+                : settle
+                  ? reviewAmount === 0n
+                    ? "Compensar gastos"
+                    : reviewAmount > 0n
+                      ? "Registrar cobro"
+                      : "Registrar pago"
+                  : review.command.operation === "deny"
+                    ? "¿Revertir este registro?"
+                    : "Cerrar pago anterior recibido"}
             </h2>
-            <p>
-              Operación:{" "}
-              {
-                {
-                  register: "registrar pago externo",
-                  receive: "registrar dinero recibido",
-                  confirm: "confirmar recepción",
-                  reject: "rechazar pago",
-                  void: "anular pago",
-                  configure: "elegir configuración",
-                }[review.command.operation]
-              }
-              .
-            </p>
-            {(review.command.operation === "register" ||
-              review.command.operation === "receive") && (
+            {settle ? (
+              <>
+                <p>
+                  Liquidación con {name(settle.counterpartyId)} ·{" "}
+                  {settle.currency}
+                </p>
+                {reviewRow ? (
+                  <p>
+                    {reviewRow.description} · {dateText(reviewRow.spentOn)}
+                  </p>
+                ) : null}
+                {uncertain ? (
+                  <p>
+                    Vuelve a comprobar este mismo registro con su clave
+                    original. No prepares otro pago hasta conocer el resultado.
+                  </p>
+                ) : (
+                  <>
+                    <strong>
+                      {reviewAmount === 0n
+                        ? "Sin transferencia de dinero"
+                        : money(
+                            reviewAmount < 0n ? -reviewAmount : reviewAmount,
+                            settle.currency,
+                          )}
+                    </strong>
+                    {offset > 0n ? (
+                      <p>
+                        Se compensarán {money(offset, settle.currency)} de
+                        gastos en cada sentido.{" "}
+                        {reviewAmount !== 0n
+                          ? `La única transferencia real será de ${money(reviewAmount < 0n ? -reviewAmount : reviewAmount, settle.currency)}.`
+                          : "No se registrará un pago de dinero."}
+                      </p>
+                    ) : null}
+                    <p>
+                      {reviewAmount > 0n
+                        ? "Registra solo si ya recibiste el dinero."
+                        : reviewAmount < 0n
+                          ? "Registra solo si ya realizaste la transferencia fuera del app."
+                          : "Confirma para saldar estos gastos recíprocos."}{" "}
+                      El saldo se actualizará al guardar.
+                    </p>
+                  </>
+                )}
+                <label>
+                  Fecha del pago (opcional)
+                  <input
+                    type="date"
+                    disabled={saving || uncertain}
+                    value={settle.paidOn ?? ""}
+                    onChange={(event) => {
+                      const base = { ...settle };
+                      delete base.paidOn;
+                      setReview({
+                        ...review,
+                        command: event.target.value
+                          ? { ...base, paidOn: event.target.value }
+                          : base,
+                      });
+                    }}
+                  />
+                </label>
+                <p className="hint">
+                  Si la dejas vacía, se usará la fecha de hoy.
+                </p>
+              </>
+            ) : (
               <p>
-                {name(review.command.senderId)} →{" "}
-                {name(review.command.receiverId)}:{" "}
-                {money(review.command.amountMinor, review.command.currency)}
+                {uncertain
+                  ? "Se comprobará exactamente la operación original. No prepares otro registro hasta conocer el resultado."
+                  : review.command.operation === "deny"
+                    ? "Los gastos de este registro volverán al saldo pendiente. El historial conservará el registro como pago no recibido."
+                    : "Cierra este pago anterior solo si ya recibiste el dinero. Esta acción actualiza el saldo."}
               </p>
             )}
-            {reviewPayment && (
-              <p>
-                {name(reviewPayment.senderId)} →{" "}
-                {name(reviewPayment.receiverId)}:{" "}
-                {money(reviewPayment.amountMinor, reviewPayment.currency)}
-              </p>
-            )}
-            {review.command.operation === "void" && (
-              <p>Motivo: {review.command.reason}</p>
-            )}
-            {review.command.operation === "configure" ? (
-              <p>
-                Completa esta operación en{" "}
-                <Link href="/administrar/liquidacion">
-                  Configuración de liquidación
-                </Link>
-                .
-              </p>
-            ) : null}
-            <p>
-              Versión revisada del libro: {review.command.expectedLedgerVersion}
-              .
-            </p>
-            {warnings.map((w) => (
-              <p key={w} role="alert">
-                {warningText[w]}
+            {warnings.map((warning) => (
+              <p key={warning} role="alert">
+                {warningText[warning]}
               </p>
             ))}
-            {warnings.length > 0 && (
+            {warnings.length && !uncertain ? (
               <label>
                 <input
                   type="checkbox"
                   checked={ack}
-                  onChange={(e) => setAck(e.target.checked)}
+                  disabled={saving || uncertain}
+                  onChange={(event) => setAck(event.target.checked)}
                 />
                 He revisado las advertencias y los saldos vigentes.
               </label>
-            )}
+            ) : null}
             <div className="actions">
               <button
-                disabled={
-                  saving ||
-                  review.command.operation === "configure" ||
-                  (warnings.length > 0 && !ack)
-                }
+                disabled={saving || (!uncertain && warnings.length > 0 && !ack)}
                 onClick={() => void submit()}
               >
                 {saving
                   ? "Guardando…"
                   : uncertain
                     ? "Reintentar la misma operación"
-                    : review.command.operation === "receive"
-                      ? "Confirmar recepción"
-                      : "Confirmar operación"}
+                    : settle
+                      ? reviewAmount === 0n
+                        ? "Compensar gastos"
+                        : reviewAmount > 0n
+                          ? "Registrar cobro"
+                          : "Registrar pago"
+                      : review.command.operation === "deny"
+                        ? "Confirmar pago no recibido"
+                        : "Cerrar pago anterior recibido"}
               </button>
-              {!uncertain && (
+              {!uncertain ? (
                 <button disabled={saving} onClick={() => setReview(null)}>
                   Cancelar
                 </button>
-              )}
+              ) : null}
             </div>
           </section>
-        )}
-        {error && (paymentDraft || review) ? (
+        ) : null}
+        {error && (review || detail) ? (
           <p role="alert" className="error">
             {error}
           </p>

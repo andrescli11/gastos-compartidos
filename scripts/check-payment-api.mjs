@@ -5,6 +5,10 @@ import {
   validatePaymentCommand,
   paymentLedger,
 } from "../src/server/payment-repository.ts";
+import {
+  bilateralCards,
+  bilateralPaymentDate,
+} from "../src/domain/bilateral-settlement.ts";
 import { createApi } from "../src/server/api.ts";
 import { PersistenceError } from "../src/server/expense-repository.ts";
 import { PaymentError } from "../src/domain/payments.ts";
@@ -355,4 +359,332 @@ await assert.rejects(
 );
 console.log(
   "OK: pagos API/SQL parametrizados, contratos monetarios, versiones revisadas, motivo privado, CSRF y resumen con saldo vigente.",
+);
+
+// Bilateral settlement commands never accept client-supplied cash or offset amounts.
+const bilateralCommand = {
+  operation: "settle",
+  participantId: b,
+  counterpartyId: a,
+  currency: "PEN",
+  kind: "net",
+  expectedLedgerVersion: 0,
+  paidOn: "2026-01-05",
+};
+validatePaymentCommand(bilateralCommand);
+validatePaymentCommand({ ...bilateralCommand, kind: "expense", expenseId: id });
+validatePaymentCommand({
+  operation: "deny",
+  id,
+  expectedPaymentVersion: 1,
+  expectedLedgerVersion: 0,
+});
+for (const patch of [
+  { counterpartyId: b },
+  { participantId: a, counterpartyId: a.toUpperCase() },
+  { amountMinor: "100" },
+  { offsetMinor: "50" },
+  { kind: "expense" },
+  { expenseId: id },
+  { paidOn: "2026-02-30" },
+  { paidOn: "2026-01-05\n" },
+  { paidOn: "2101-01-01" },
+  { paidOn: 20260105 },
+  { state: "confirmed" },
+  { actor: { role: "admin" } },
+]) {
+  assert.throws(
+    () => validatePaymentCommand({ ...bilateralCommand, ...patch }),
+    (e) => e.code === "INVALID_INPUT",
+  );
+}
+const secondId = "30000000-0000-4000-8000-000000000002",
+  cashId = "40000000-0000-4000-8000-000000000001",
+  eventId = "50000000-0000-4000-8000-000000000001";
+const otherExpense = {
+  ...expense,
+  id: secondId,
+  payerId: b,
+  description: "Opposite fixture",
+  amountMinor: "40",
+  splits: [{ participantId: a, amountMinor: "40" }],
+};
+const event = {
+  id: eventId,
+  participantId: b,
+  counterpartyId: a,
+  currency: "PEN",
+  kind: "net",
+  expenseId: null,
+  paymentId: cashId,
+  state: "confirmed",
+  version: 1,
+  paidOn: "2026-01-05",
+  createdAt: "2026-01-06T02:00:00Z",
+  senderId: b,
+  receiverId: a,
+  amountMinor: "60",
+  offsetMinor: "40",
+  allocations: [
+    { expenseId: id, senderId: b, receiverId: a, amountMinor: "100" },
+    { expenseId: secondId, senderId: a, receiverId: b, amountMinor: "40" },
+  ],
+};
+const cash = {
+  id: cashId,
+  senderId: b,
+  receiverId: a,
+  amountMinor: "60",
+  currency: "PEN",
+  state: "confirmed",
+  version: 1,
+  createdBy: link,
+  confirmedBy: link,
+  rejectedBy: null,
+  voidedBy: null,
+  voidReason: null,
+  bilateralEventId: eventId,
+  paidOn: "2026-01-05",
+  createdAt: "2026-01-06T02:00:00Z",
+  expenseAllocations: [{ expenseId: id, amountMinor: "60" }],
+};
+const peers = [
+  a,
+  b,
+  ...Array.from(
+    { length: 5 },
+    (_, i) => `10000000-0000-4000-8000-00000000000${i + 3}`,
+  ),
+];
+const bilateralContext = {
+  ...context,
+  participants: peers,
+  expenses: [expense, otherExpense],
+  payments: [cash],
+  positions: [
+    {
+      ...position,
+      confirmedMinor: "100",
+      pendingMinor: "0",
+      remainingMinor: "0",
+    },
+    {
+      ...position,
+      expenseId: secondId,
+      senderId: a,
+      receiverId: b,
+      amountMinor: "40",
+      confirmedMinor: "40",
+      pendingMinor: "0",
+      remainingMinor: "0",
+      description: otherExpense.description,
+    },
+  ],
+  reconciliationRequired: [],
+  bilateralEvents: [event],
+};
+const parsedBilateral = parsePaymentContext(bilateralContext);
+assert.equal(parsedBilateral.payments[0].paidOn, "2026-01-05");
+assert.equal(parsedBilateral.payments[0].bilateralEventId, eventId);
+const cards = bilateralCards(parsedBilateral, b),
+  card = cards.find((c) => c.counterpartyId === a);
+assert.equal(
+  cards.length,
+  6,
+  "one unified card for every other fixed participant",
+);
+assert.equal(card.totals.PEN, 0n);
+assert(
+  card.rows.every((r) => r.state === "paid" && r.remainingMinor === 0n),
+  "settled expense rows stay visible and contribute zero",
+);
+assert.equal(
+  card.history.length,
+  1,
+  "cash payment and its bilateral event are not duplicated in history",
+);
+assert.equal(card.history[0].amountMinor, 60n);
+assert.equal(
+  card.history[0].offsetMinor,
+  40n,
+  "offset is audited once and is never a gross fake payment",
+);
+for (const patch of [
+  { amountMinor: "61" },
+  { offsetMinor: "41" },
+  { senderId: a, receiverId: b },
+  { paidOn: "2026-02-30" },
+  { createdAt: "yesterday" },
+  { allocations: [event.allocations[0], event.allocations[0]] },
+]) {
+  assert.throws(
+    () =>
+      parsePaymentContext({
+        ...bilateralContext,
+        bilateralEvents: [{ ...event, ...patch }],
+      }),
+    (e) => e.code === "UNAVAILABLE",
+  );
+}
+const restored = {
+  ...bilateralContext,
+  payments: [],
+  bilateralEvents: [{ ...event, state: "rejected", version: 2 }],
+  positions: [
+    {
+      ...position,
+      confirmedMinor: "0",
+      pendingMinor: "0",
+      remainingMinor: "100",
+    },
+    {
+      ...position,
+      expenseId: secondId,
+      senderId: a,
+      receiverId: b,
+      amountMinor: "40",
+      confirmedMinor: "0",
+      pendingMinor: "0",
+      remainingMinor: "40",
+      description: otherExpense.description,
+    },
+  ],
+};
+const restoredCard = bilateralCards(restored, b).find(
+  (c) => c.counterpartyId === a,
+);
+assert.equal(restoredCard.totals.PEN, -60n);
+assert(
+  restoredCard.rows.every((r) => r.rejected && r.state === "pending"),
+  "denial restores obligations without removing their history",
+);
+const overpaidExpense = {
+  ...expense,
+  amountMinor: "4285",
+  splits: [{ participantId: b, amountMinor: "4285" }],
+};
+const overpaid = {
+  ...context,
+  expenses: [overpaidExpense],
+  payments: [
+    {
+      ...cash,
+      amountMinor: "6185",
+      expenseAllocations: [{ expenseId: id, amountMinor: "4285" }],
+      bilateralEventId: null,
+    },
+  ],
+  positions: [
+    {
+      ...position,
+      amountMinor: "4285",
+      confirmedMinor: "6185",
+      pendingMinor: "0",
+      remainingMinor: "0",
+    },
+  ],
+  reconciliationRequired: [
+    { senderId: b, receiverId: a, currency: "PEN", amountMinor: "1900" },
+  ],
+  bilateralEvents: [],
+};
+const credit = bilateralCards(overpaid, b).find((c) => c.counterpartyId === a);
+assert.equal(
+  credit.totals.PEN,
+  1900n,
+  "an overpayment remains a real credit, never a hidden zero",
+);
+assert.equal(
+  credit.rows.reduce((n, r) => n + r.remainingMinor, 0n),
+  credit.totals.PEN,
+  "visible rows and card total agree including reconciliation adjustments",
+);
+assert(credit.reconciliationRequired.PEN);
+assert.equal(
+  credit.rows.find((r) => r.kind === "reconciliation").description,
+  "Pago por conciliar",
+);
+assert.equal(
+  bilateralCards(overpaid, a).find((c) => c.counterpartyId === b).totals.PEN,
+  -1900n,
+);
+assert.equal(
+  bilateralPaymentDate(undefined, "2026-01-06T02:00:00Z"),
+  "2026-01-05",
+  "historical timestamps use America/Lima instead of today's date",
+);
+assert.equal(
+  bilateralPaymentDate(),
+  null,
+  "missing historical dates never become today",
+);
+let newSql;
+const newRepository = new PaymentRepository({
+  query: async (sql, values) => {
+    newSql = sql;
+    assert.deepEqual(JSON.parse(values[2]), bilateralCommand);
+    return { rows: [{ result: { ...context, payments: [] } }] };
+  },
+});
+await newRepository.mutate(token, id, bilateralCommand);
+assert.match(newSql, /mutate_bilateral_payment/);
+console.log(
+  "OK: bilateral gross allocations, real net cash, offsets, signed pair cards, current dates and overpayment reconciliation.",
+);
+
+assert.throws(
+  () =>
+    parsePaymentContext({
+      ...bilateralContext,
+      payments: [{ ...cash, amountMinor: "61" }],
+    }),
+  (e) => e.code === "UNAVAILABLE",
+  "event cash and the actual ledger payment must agree",
+);
+assert.throws(
+  () =>
+    parsePaymentContext({
+      ...bilateralContext,
+      payments: [{ ...cash, bilateralEventId: null }],
+    }),
+  (e) => e.code === "UNAVAILABLE",
+  "bilateral event mapping is one-to-one",
+);
+const zeroContext = {
+  ...bilateralContext,
+  payments: [],
+  expenses: [
+    expense,
+    {
+      ...otherExpense,
+      amountMinor: "100",
+      splits: [{ participantId: a, amountMinor: "100" }],
+    },
+  ],
+  positions: bilateralContext.positions.map((p) => ({
+    ...p,
+    amountMinor: "100",
+    confirmedMinor: "100",
+  })),
+  bilateralEvents: [
+    {
+      ...event,
+      paymentId: null,
+      senderId: null,
+      receiverId: null,
+      amountMinor: "0",
+      offsetMinor: "100",
+      allocations: event.allocations.map((p) => ({ ...p, amountMinor: "100" })),
+    },
+  ],
+};
+const zeroCards = bilateralCards(parsePaymentContext(zeroContext), b),
+  zeroCard = zeroCards.find((c) => c.counterpartyId === a);
+assert.equal(zeroCard.history[0].amountMinor, 0n);
+assert.equal(zeroCard.history[0].offsetMinor, 100n);
+assert(zeroCard.rows.every((r) => r.state === "paid"));
+assert.equal(
+  zeroContext.payments.length,
+  0,
+  "a full bilateral offset creates no fake cash payment",
 );

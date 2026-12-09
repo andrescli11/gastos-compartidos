@@ -43,6 +43,7 @@ jobs:
       - run: npm ci
       - run: bash scripts/test-db.sh
       - run: bash scripts/check-backup-restore.sh
+      - run: node scripts/check-logical-restore.mjs
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - name: Verify real HTTP and database flow

@@ -221,6 +221,23 @@ fail(
 let rejected = registerPayment(ledger(), actors.b, draft(), 0);
 rejected = transition(rejected, actors.a, "reject");
 assert.equal(paymentBalances(rejected).PEN.get("b"), -100n);
+// A newly confirmed payment may later be denied; retain who first confirmed it.
+const deniedAfterConfirmation = {
+  ...rejected,
+  payments: rejected.payments.map((p) => ({ ...p, confirmedBy: "link-b" })),
+};
+assert.equal(paymentBalances(deniedAfterConfirmation).PEN.get("b"), -100n);
+fail(
+  () =>
+    paymentBalances({
+      ...deniedAfterConfirmation,
+      payments: deniedAfterConfirmation.payments.map((p) => ({
+        ...p,
+        confirmedBy: "",
+      })),
+    }),
+  "INVALID_INPUT",
+);
 assert.strictEqual(transition(rejected, admin, "reject"), rejected);
 fail(() => transition(rejected, actors.a, "confirm"), "CONFLICT");
 assert.equal(
@@ -388,4 +405,22 @@ for (let seed = 1; seed <= 120; seed++) {
 }
 console.log(
   `OK: estados y permisos de pagos, parciales, reintentos, anulación, bloqueo de tasa y ${cases} cierres completos PEN/USD o consolidados.`,
+);
+
+const offsetLocked = { ...ledger(), hasConfirmedOffsets: true };
+assert.equal(summarizePaymentLedger(offsetLocked).configurationLocked, true);
+fail(
+  () =>
+    configureSettlement(
+      offsetLocked,
+      admin,
+      { mode: "consolidated", rate: { numerator: 3n, denominator: 1n } },
+      offsetLocked.version,
+    ),
+  "CONFIGURATION_LOCKED",
+);
+assert.equal(
+  summarizePaymentLedger({ ...offsetLocked, hasConfirmedOffsets: false })
+    .configurationLocked,
+  false,
 );

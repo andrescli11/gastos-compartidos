@@ -130,6 +130,6 @@ begin
  begin
   perform app_api.mutate_payment(repeat('9',64),gen_random_uuid(),jsonb_build_object('operation','register','senderId',a,'receiverId',c,'amountMinor','2','currency','PEN','expectedLedgerVersion',(state->>'ledgerVersion')::bigint,'expenseIds',jsonb_build_array(expense_id)));
  exception when invalid_parameter_value then failed:=true; end;
- assert failed,'unmatched credit blocks unsafe new attributed collection';
+ assert not failed,'unmatched A/B credit does not block an attributed A/C collection';
 end $$;
 rollback;

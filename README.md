@@ -7,7 +7,7 @@ App privada para registrar, repartir y liquidar los gastos del único viaje a Cu
 ## Funciones disponibles
 
 - Gastos PEN/USD con reparto igual o personalizado, revisión, edición y anulación autorizadas.
-- Balances, propuesta de transferencias, liquidación separada o consolidada y pagos con confirmación del receptor.
+- Balances, liquidación bilateral por persona y moneda con compensación explícita, registro de pagos/cobros confirmados y opción del receptor para indicar que no recibió un pago.
 - Registro individual o por lote, pegado tabular, CSV y Excel, con «Agregar» y «Cancelar» y confirmación mediante modal.
 - Evidencia, advertencias de fechas/duplicados, selección y confirmación versionada; reintentos sin duplicar filas.
 - [Plantilla Excel descargable](https://gastos-compartidos-preview.vercel.app/api/imports/template), con hoja Gastos vacía e instrucciones. CSV hasta 15 MB; Excel .xlsx hasta 4 MB.

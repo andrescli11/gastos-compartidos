@@ -19,13 +19,14 @@ export default function PaymentModal({
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
+    const returnFocus = returnFocusRef.current;
     if (!dialog) return;
     if (open && !dialog.open) dialog.showModal();
     if (!open && dialog.open) dialog.close();
     return () => {
       if (dialog.open) dialog.close();
       requestAnimationFrame(() => {
-        if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus();
+        if (returnFocus?.isConnected) returnFocus.focus();
       });
     };
   }, [open, returnFocusRef]);
