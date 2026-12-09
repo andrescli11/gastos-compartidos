@@ -392,11 +392,11 @@ begin
     (e.participant_id::text=p_command->>'senderId' and e.counterparty_id::text=p_command->>'receiverId')
     or (e.participant_id::text=p_command->>'receiverId' and e.counterparty_id::text=p_command->>'senderId'))) then
   snapshot:=app_private.settlement_positions_json(actor.trip_id);
-  select coalesce(array_agg((pos->>'expenseId')::uuid),'{}'::uuid[]) into selected_ids
-   from jsonb_array_elements(snapshot->'positions') pos
-   where pos->>'senderId'=p_command->>'senderId' and pos->>'receiverId'=p_command->>'receiverId'
-    and pos->>'currency'=p_command->>'currency'
-    and (pos->>'remainingMinor')::numeric>(pos->>'pendingMinor')::numeric;
+  select coalesce(array_agg((entry.value->>'expenseId')::uuid),'{}'::uuid[]) into selected_ids
+   from jsonb_array_elements(snapshot->'positions') as entry(value)
+   where entry.value->>'senderId'=p_command->>'senderId' and entry.value->>'receiverId'=p_command->>'receiverId'
+    and entry.value->>'currency'=p_command->>'currency'
+    and (entry.value->>'remainingMinor')::numeric>(entry.value->>'pendingMinor')::numeric;
   if cardinality(selected_ids)=0 or cardinality(selected_ids)>200 then
    raise exception using errcode='40001',message='payment_positions_conflict';
   end if;
