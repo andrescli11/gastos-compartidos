@@ -54,7 +54,7 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     await page.goto(`${base}/entrar#token=${actor.token}`);
-    await page.waitForURL(`${base}/gastos`);
+    await page.waitForURL(`${base}/pagos`);
     await page.getByRole("heading", { name: "Adiós Yacolino" }).waitFor();
     assert.equal(new URL(page.url()).hash, "");
     const cookie = (await context.cookies()).find(
@@ -88,7 +88,7 @@ try {
     assert.equal(response.status(), expectedStatus);
     if (expectedStatus === 200) {
       await page
-        .getByRole("link", { name: "Ingresar gastos", exact: true })
+        .getByRole("button", { name: "Ingresar gastos", exact: true })
         .waitFor();
       const cookie = (await page.context().cookies()).find(
         (item) => item.name === "__Host-cusco_session",
@@ -371,7 +371,7 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
     stage = "private link after PIN reset";
     const aBrowser = await enter(a, viewport);
     await aBrowser.page
-      .getByRole("link", { name: "Ingresar gastos", exact: true })
+      .getByRole("button", { name: "Ingresar gastos", exact: true })
       .click();
     const description = `Browser expense ${suffix}`;
     await aBrowser.page
@@ -469,11 +469,11 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
     stage = "payment registration";
     const bBrowser = await enter(b, viewport);
     await bBrowser.page
-      .getByRole("link", { name: "Liquidar saldos", exact: true })
+      .getByRole("link", { name: "Saldos", exact: true })
       .click();
     await bBrowser.page
       .getByRole("heading", {
-        name: /Liquidación|Liquidar saldos/,
+        name: "Saldos",
         exact: true,
       })
       .waitFor();
@@ -527,7 +527,7 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
 
       stage = "receiver confirmation";
       await aBrowser.page
-        .getByRole("link", { name: "Liquidar saldos", exact: true })
+        .getByRole("link", { name: "Saldos", exact: true })
         .click();
       const payment = aBrowser.page
         .locator("article.expense-card")

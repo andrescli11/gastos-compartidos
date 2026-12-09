@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import Image from "next/image";
 
 type LoginUser = {
   id: string;
@@ -14,6 +15,9 @@ export default function PinLogin() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!busy && error) inputRef.current?.focus();
+  }, [busy, error]);
   useEffect(() => {
     let active = true;
     void fetch("/api/access/pin/users", {
@@ -60,20 +64,24 @@ export default function PinLogin() {
         );
         return;
       }
-      window.location.replace("/");
+      window.location.replace("/pagos");
     } catch {
       setError("No se pudo conectar. Inténtalo de nuevo.");
     } finally {
       setPin("");
       setBusy(false);
-      requestAnimationFrame(() => inputRef.current?.focus());
     }
   }
   return (
     <main className="pin-login-page">
-      <div className="pin-login-logo" aria-hidden="true">
-        Logo
-      </div>
+      <Image
+        className="trip-logo"
+        src="/images/yacolino.png"
+        alt=""
+        width={72}
+        height={72}
+        priority
+      />
       <h1>Adiós Yacolino</h1>
       <section className="pin-login-card" aria-labelledby="pin-login-title">
         <h2 id="pin-login-title">Ingresa a las cuentas del viaje</h2>

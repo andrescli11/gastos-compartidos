@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import PaymentModal from "./payment-modal";
+import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import type {
   PaymentCommand,
   PaymentContext,
@@ -80,6 +81,10 @@ const dateText = (value: string | null | undefined) =>
     : "No disponible en el registro anterior";
 
 export default function PaymentWorkspace() {
+  const navigation = useTripNavigation();
+  const revision = navigation?.revision ?? 0;
+  const expireSession = navigation?.expire;
+  const loadGeneration = useRef(0);
   const modalReturnFocus = useRef<HTMLElement | null>(null);
   const [session, setSession] = useState<Session | null>(null),
     [snapshot, setSnapshot] = useState<Snapshot | null>(null),
@@ -94,61 +99,73 @@ export default function PaymentWorkspace() {
     [message, setMessage] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null),
     [ack, setAck] = useState(false);
-  const fail = useCallback((cause: unknown) => {
-    if (cause instanceof ApiError && cause.status === 401) {
-      setSession(null);
-      setSnapshot(null);
-      setReview(null);
-      setDetail(null);
-      setUncertain(false);
-      try {
-        forgetPending(sessionStorage, "payments");
-      } catch {}
-      setError("La sesión terminó. Vuelve a entrar con tu enlace privado.");
-    } else
-      setError(
-        cause instanceof ApiError
-          ? cause.message
-          : "No se pudo conectar. Inténtalo de nuevo.",
-      );
-  }, []);
-  const load = useCallback(
-    () =>
-      Promise.all([
-        api<Session>("/api/session"),
-        api<Snapshot>("/api/payments"),
-      ])
-        .then(async ([s, data]) => {
-          const pending = await recoverPending<PaymentCommand>(
-            s.csrfToken,
-            sessionStorage,
-            "payments",
-          );
-          setSession(s);
-          setSnapshot(data);
-          setParticipant((previous) =>
-            previous && s.participants.some((p) => p.id === previous)
-              ? previous
-              : (s.participantId ?? s.participants[0]?.id ?? ""),
-          );
-          if (pending) {
-            setReview(pending);
-            setUncertain(true);
-          }
-        })
-        .catch(fail)
-        .finally(() => setLoading(false)),
-    [fail],
+  const fail = useCallback(
+    (cause: unknown) => {
+      if (cause instanceof ApiError && cause.status === 401) {
+        expireSession?.();
+        setSession(null);
+        setSnapshot(null);
+        setReview(null);
+        setDetail(null);
+        setUncertain(false);
+        try {
+          forgetPending(sessionStorage, "payments");
+        } catch {}
+        setError("La sesión terminó. Vuelve a entrar con tu enlace privado.");
+      } else
+        setError(
+          cause instanceof ApiError
+            ? cause.message
+            : "No se pudo conectar. Inténtalo de nuevo.",
+        );
+    },
+    [expireSession],
   );
+  const load = useCallback(() => {
+    const generation = ++loadGeneration.current;
+    return Promise.all([
+      api<Session>("/api/session"),
+      api<Snapshot>("/api/payments"),
+    ])
+      .then(async ([s, data]) => {
+        const pending = await recoverPending<PaymentCommand>(
+          s.csrfToken,
+          sessionStorage,
+          "payments",
+        );
+        if (generation !== loadGeneration.current) return;
+        setSession(s);
+        setSnapshot(data);
+        setParticipant((previous) =>
+          previous && s.participants.some((p) => p.id === previous)
+            ? previous
+            : (s.participantId ?? s.participants[0]?.id ?? ""),
+        );
+        if (pending) {
+          setReview(pending);
+          setUncertain(true);
+        }
+      })
+      .catch((cause) => {
+        if (generation === loadGeneration.current) fail(cause);
+      })
+      .finally(() => {
+        if (generation === loadGeneration.current) setLoading(false);
+      });
+  }, [fail]);
   function reload() {
     setLoading(true);
     setSnapshot(null);
     setError("");
     void load();
   }
+  const invalidateLoad = useCallback(() => {
+    loadGeneration.current++;
+  }, []);
   useEffect(() => {
     void load();
-  }, [load]);
+    return invalidateLoad;
+  }, [load, revision, invalidateLoad]);
   useEffect(() => {
     if (!saving && !uncertain && !review) return;
     const handler = (event: BeforeUnloadEvent) => {
@@ -158,6 +175,15 @@ export default function PaymentWorkspace() {
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
   }, [saving, uncertain, review]);
+  useTripNavigationGuard(() => {
+    if (saving || uncertain || review) {
+      setError(
+        "Termina la revisión o comprueba la operación pendiente antes de salir.",
+      );
+      return false;
+    }
+    return true;
+  });
   const name = (id: string | null) =>
     session?.participants.find((p) => p.id === id)?.displayName ?? "—";
   const blocked = !!review || saving;
@@ -359,31 +385,13 @@ export default function PaymentWorkspace() {
   }
   return (
     <main>
-      <header className="payment-header settlement-page-header">
-        <Link
-          href="/"
-          onNavigate={(event) => {
-            if (saving || uncertain) {
-              event.preventDefault();
-              return;
-            }
-            if (
-              review &&
-              !window.confirm(
-                "Hay una operación sin guardar. ¿Quieres descartarla y volver al inicio?",
-              )
-            )
-              event.preventDefault();
-          }}
-        >
-          ← Volver al inicio
-        </Link>
-        <h1>Liquidación</h1>
+      <section className="settlement-view-intro">
+        <h2>Saldos</h2>
         <p>
           Revisa lo que debes y te deben con cada persona. Registra los pagos
           que ya realizaron fuera del app.
         </p>
-      </header>
+      </section>
       {error && !review && !detail ? (
         <p role="alert" className="error">
           {error}

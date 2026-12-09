@@ -82,3 +82,9 @@ Antes de migrar se generó un respaldo lógico real cifrado OpenPGP por la API a
 Supabase CLI generó inicialmente `20261209022211_bilateral_settlements.sql`; la versión aplicada por la API fue `20261209035526`. El archivo versionado se renombró a esta versión real y reproduce exactamente `db/bilateral-settlements.sql`. Los fingerprints antes/después de gastos, repartos, pagos y credenciales PIN coinciden; no se insertaron movimientos de prueba, cambiaron PIN ni invalidaron accesos. Verificación de RLS y grants del BFF, con advisors sin advertencias de seguridad, rendimiento ni salud.
 
 La publicación y sus comprobaciones HTTPS quedan registradas en el PR. No revertir esta migración borrando tablas: volver a una publicación compatible y corregir hacia adelante.
+
+## Encabezado compartido e ingreso en modal — 9 de diciembre de 2026
+
+Saldos es la vista inicial después de PIN o enlace privado; el selector Saldos/Gastos conserva URLs independientes. El encabezado fijo comparte identidad y acciones, incorpora logo circular con fondo negro y abre el formulario unificado en un diálogo adaptable con confirmación dentro del mismo diálogo. El acceso directo al formulario sigue operativo.
+
+Verificación local: build, lint sin advertencias,19 pruebas unitarias y toda la suite local de dominio/API/importaciones aprobados.164 casos de navegador aprobados en escritorio/móvil;36 casos focalizados repetidos tras los últimos ajustes también aprobados. Capturas y comparación visual en `design-qa.md`, sin desbordamiento a1440/390/320px ni errores de página. Revisión independiente resolvió expiración global, cargas antiguas y descarte de edición antes de abrir un alta. No cambian esquema, datos, PIN ni enlaces; rollback mediante la publicación anterior. Los resultados remotos de CI y el despliegue se registran en el PR de esta entrega.

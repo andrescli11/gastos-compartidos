@@ -549,7 +549,7 @@ test("cancelar el registro cancela el snapshot preparado y vuelve al dashboard",
     .click();
   page.on("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Cancelar", exact: true }).click();
-  await expect(page).toHaveURL("/");
+  await expect(page).toHaveURL("/gastos");
   expect(commands).toEqual(["create", "cancel"]);
   expect(listReads).toBe(0);
 });

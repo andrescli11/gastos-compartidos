@@ -65,14 +65,14 @@ test("el encabezado reúne identidad y acciones accesibles según el rol", async
         json: { ...context, role, participantId: role === "admin" ? null : a },
       }),
     );
-    await page.goto("/");
+    await page.goto("/gastos");
     await expect(
       page.getByRole("heading", { name: "Adiós Yacolino", exact: true }),
     ).toBeVisible();
     const header = page.locator("header");
     await expect(
       header.getByRole("link", { name: "Inicio", exact: true }),
-    ).toHaveAttribute("href", "/");
+    ).toHaveAttribute("href", "/pagos");
     await expect(
       header.getByRole("button", { name: "Cerrar sesión", exact: true }),
     ).toBeVisible();
@@ -90,10 +90,10 @@ test("el encabezado reúne identidad y acciones accesibles según el rol", async
       ).toBeVisible();
     }
     await expect(
-      page.getByRole("link", { name: "Ingresar gastos", exact: true }),
-    ).toHaveAttribute("href", "/gastos/nuevo");
+      page.getByRole("button", { name: "Ingresar gastos", exact: true }),
+    ).toBeVisible();
     await expect(
-      page.getByRole("link", { name: "Liquidar saldos", exact: true }),
+      page.getByRole("link", { name: "Saldos", exact: true }),
     ).toHaveAttribute("href", "/pagos");
     await expect(
       page.getByRole("link", { name: "Pagos y cierre", exact: true }),
@@ -141,7 +141,7 @@ test("los filtros del home usan una fecha exacta y permiten restaurar todos los 
   await page.route("**/api/expenses", (route) =>
     route.fulfill({ json: { expenses: [expense, second] } }),
   );
-  await page.goto("/");
+  await page.goto("/gastos");
   const filterToggle = page.getByLabel("Buscar y filtrar", { exact: true });
   await expect(page.getByLabel("Buscar", { exact: true })).not.toBeVisible();
   await filterToggle.click();
@@ -203,7 +203,7 @@ test("edición revisada, guardado explícito y búsqueda", async ({ page }) => {
     });
     return route.fulfill({ json: { expense: updated } });
   });
-  await page.goto("/");
+  await page.goto("/gastos");
   await page.getByRole("button", { name: "Editar", exact: true }).click();
   await page.getByLabel("Descripción", { exact: true }).fill("Cena corregida");
   await page.getByRole("button", { name: "Revisar antes de guardar" }).click();
@@ -248,7 +248,7 @@ test("edición incierta mantiene la clave incluso tras un 429", async ({
       return route.fulfill({ status: 429, json: { error: "Límite" } });
     return route.fulfill({ json: { expense: { ...expense, version: 2 } } });
   });
-  await page.goto("/");
+  await page.goto("/gastos");
   await page.getByRole("button", { name: "Editar", exact: true }).click();
   await page.getByRole("button", { name: "Revisar antes de guardar" }).click();
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
@@ -305,7 +305,7 @@ test("recarga recupera la clave pendiente sin guardar automáticamente", async (
   await page.route("**/api/session", (route) =>
     route.fulfill({ json: { ...context, csrfToken: "A".repeat(43) } }),
   );
-  await page.goto("/");
+  await page.goto("/gastos");
   await page.getByRole("button", { name: "Editar", exact: true }).click();
   await page.getByRole("button", { name: "Revisar antes de guardar" }).click();
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
@@ -338,7 +338,7 @@ test("un primer rechazo inequívoco no deja una operación incierta recuperable"
           json: { error: "Revisa los datos del gasto." },
         }),
   );
-  await page.goto("/");
+  await page.goto("/gastos");
   await page.getByRole("button", { name: "Editar", exact: true }).click();
   await page.getByRole("button", { name: "Revisar antes de guardar" }).click();
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
@@ -365,7 +365,7 @@ test("home lleva directamente al gasto inicial y no muestra la lista total en el
   await page.route("**/api/imports", (route) =>
     route.fulfill({ json: { jobs: [] } }),
   );
-  await page.goto("/");
+  await page.goto("/gastos");
   await expect(
     page.getByRole("region", { name: "Resumen por moneda" }),
   ).toBeVisible();
@@ -373,22 +373,29 @@ test("home lleva directamente al gasto inicial y no muestra la lista total en el
     page.getByRole("heading", { name: "Cena fixture", exact: true }),
   ).toBeVisible();
   await page
-    .getByRole("link", { name: "Ingresar gastos", exact: true })
+    .getByRole("button", { name: "Ingresar gastos", exact: true })
     .click();
-  await expect(page).toHaveURL(/\/gastos\/nuevo$/);
+  await expect(page).toHaveURL(/\/gastos$/);
   await expect(
     page.getByRole("heading", { name: "Ingresar gastos", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByLabel("Descripción gasto 1", { exact: true }),
   ).toBeVisible();
+  const entryModal = page.getByRole("dialog", {
+    name: "Ingresar gastos",
+    exact: true,
+  });
   await expect(
-    page.getByRole("heading", { name: "Gastos registrados", exact: true }),
+    entryModal.getByRole("heading", {
+      name: "Gastos registrados",
+      exact: true,
+    }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("heading", { name: "Cena fixture", exact: true }),
+    entryModal.getByRole("heading", { name: "Cena fixture", exact: true }),
   ).toHaveCount(0);
-  await expect(page.getByRole("table")).toHaveCount(0);
+  await expect(entryModal.getByRole("table")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Añadir otro gasto", exact: true }),
   ).toBeVisible();
@@ -414,7 +421,7 @@ test("dashboard permite editar y anular con revisión explícita", async ({
       json: { expense: { ...expense, state: "voided" } },
     });
   });
-  await page.goto("/");
+  await page.goto("/gastos");
   await page.getByRole("button", { name: "Editar", exact: true }).click();
   await expect(page.getByLabel("Descripción", { exact: true })).toHaveValue(
     expense.description,
@@ -457,7 +464,7 @@ test("salir del ingreso protege los gastos sin guardar", async ({ page }) => {
   await page
     .getByRole("link", { name: "Volver al dashboard", exact: true })
     .click();
-  await expect(page).toHaveURL("/");
+  await expect(page).toHaveURL("/gastos");
 });
 
 test("enlaces anteriores llevan al ingreso unificado", async ({ page }) => {
@@ -559,7 +566,7 @@ test("los KPI personales distinguen cobros y deudas sin signos negativos y muest
       },
     }),
   );
-  await page.goto("/");
+  await page.goto("/gastos");
   const cards = page
     .getByRole("region", { name: "Resumen por moneda", exact: true })
     .locator(".summary-card");
@@ -609,7 +616,7 @@ test("los totales del viaje quedan debajo de movimientos y no cambian al filtrar
       },
     }),
   );
-  await page.goto("/");
+  await page.goto("/gastos");
   const movements = page.getByRole("region", {
     name: "Gastos registrados",
     exact: true,
@@ -657,7 +664,7 @@ test("editar permite escribir importes personalizados y exige un reparto exacto"
     });
     return route.fulfill({ json: { expense: { ...expense, version: 2 } } });
   });
-  await page.goto("/");
+  await page.goto("/gastos");
   await page.getByRole("button", { name: "Editar", exact: true }).click();
   const mode = page.getByLabel("Tipo de reparto", { exact: true });
   const first = page.getByLabel("Parte de Fixture A", { exact: true });
@@ -770,7 +777,7 @@ test("siete importes personalizados caben y se editan en una pantalla de 320 px"
       },
     }),
   );
-  await page.goto("/");
+  await page.goto("/gastos");
   await page.getByRole("button", { name: "Editar", exact: true }).click();
   for (const person of participants) {
     const input = page.getByLabel(`Parte de ${person.displayName}`, {
