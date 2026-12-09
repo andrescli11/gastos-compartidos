@@ -620,9 +620,19 @@ test("un resultado parcial permite corregir y confirmar únicamente el gasto fal
     .getByRole("dialog", { name: "Confirmar gastos", exact: true })
     .getByRole("button", { name: "Confirmar", exact: true })
     .click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Resultado parcial:" }),
+  ).toBeVisible();
+  await expect(page.locator(".expense-confirmation-modal")).not.toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Agregar", exact: true }),
+  ).toBeFocused();
   await page
     .getByLabel("Descripción gasto 2", { exact: true })
     .fill("Taxi corregido");
+  await expect(
+    page.getByLabel("Descripción gasto 2", { exact: true }),
+  ).toHaveValue("Taxi corregido");
   await page.getByRole("button", { name: "Agregar", exact: true }).click();
   const modal = page.getByRole("dialog", {
     name: "Confirmar gasto",
