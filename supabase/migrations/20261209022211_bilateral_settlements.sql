@@ -267,9 +267,9 @@ begin
    for pos in select value from jsonb_array_elements(positions) where value->>'senderId'=target::text loop
     amount:=(pos->>'remainingMinor')::numeric;
     take:=least(left_offset,amount); left_offset:=left_offset-take;
-    if take>0 then allocations:=allocations||jsonb_build_array(jsonb_build_object('expenseId',pos->>'expenseId','senderId',pos->>'senderId,'receiverId',pos->>'receiverId','component','offset','amountMinor',take::text)); end if;
+    if take>0 then allocations:=allocations||jsonb_build_array(jsonb_build_object('expenseId',pos->>'expenseId','senderId',pos->>'senderId','receiverId',pos->>'receiverId','component','offset','amountMinor',take::text)); end if;
     if amount>take then
-     allocations:=allocations||jsonb_build_array(jsonb_build_object('expenseId',pos->>'expenseId','senderId',pos->>'senderId,'receiverId',pos->>'receiverId','component','cash','amountMinor',(amount-take)::text));
+     allocations:=allocations||jsonb_build_array(jsonb_build_object('expenseId',pos->>'expenseId','senderId',pos->>'senderId','receiverId',pos->>'receiverId','component','cash','amountMinor',(amount-take)::text));
      cash_allocations:=cash_allocations||jsonb_build_array(jsonb_build_object('expenseId',pos->>'expenseId','amountMinor',(amount-take)::text));
     end if;
    end loop;
