@@ -53,7 +53,6 @@ async function mockSession(page: import("@playwright/test").Page) {
 }
 test("el encabezado reúne identidad y acciones accesibles según el rol", async ({
   page,
-  isMobile,
 }) => {
   await mockSession(page);
   await page.route("**/api/expenses", (route) =>
@@ -98,24 +97,9 @@ test("el encabezado reúne identidad y acciones accesibles según el rol", async
     await expect(
       page.getByRole("link", { name: "Pagos y cierre", exact: true }),
     ).toHaveCount(0);
-    const cards = page
-      .getByRole("region", { name: "Resumen por moneda", exact: true })
-      .locator(".summary-card");
-    if (role === "admin") {
-      await expect(
-        page.getByRole("region", { name: "Resumen por moneda", exact: true }),
-      ).toHaveCount(0);
-    } else {
-      await expect(cards).toHaveCount(2);
-      if (isMobile) {
-        const first = await cards.nth(0).boundingBox();
-        const second = await cards.nth(1).boundingBox();
-        expect(first).not.toBeNull();
-        expect(second).not.toBeNull();
-        expect(Math.abs(first!.y - second!.y)).toBeLessThan(2);
-        expect(second!.x).toBeGreaterThan(first!.x);
-      }
-    }
+    await expect(
+      page.getByRole("region", { name: "Resumen por moneda", exact: true }),
+    ).toHaveCount(0);
     await expect(
       page.getByRole("region", { name: "Totales del viaje", exact: true }),
     ).toBeVisible();
@@ -143,9 +127,15 @@ test("los filtros del home usan una fecha exacta y permiten restaurar todos los 
   );
   await page.goto("/gastos");
   const filterToggle = page.getByLabel("Buscar y filtrar", { exact: true });
+  await expect(filterToggle.locator("svg")).toHaveCount(1);
+  await expect(filterToggle).not.toContainText("Buscar y filtrar");
   await expect(page.getByLabel("Buscar", { exact: true })).not.toBeVisible();
   await filterToggle.click();
   await expect(page.getByLabel("Buscar", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Buscar", { exact: true })).toHaveAttribute(
+    "placeholder",
+    "Buscar por descripción",
+  );
   await expect(page.getByLabel("Pagador", { exact: true })).toBeVisible();
   const date = page.getByLabel("Fecha", { exact: true });
   await expect(date).toBeVisible();
@@ -368,7 +358,7 @@ test("home lleva directamente al gasto inicial y no muestra la lista total en el
   await page.goto("/gastos");
   await expect(
     page.getByRole("region", { name: "Resumen por moneda" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Cena fixture", exact: true }),
   ).toBeVisible();
@@ -503,18 +493,22 @@ test("tabla en escritorio y tarjetas en móvil conservan reparto y acciones", as
     await expect(table).toBeVisible();
     await expect(cards).not.toBeVisible();
     await expect(table.getByRole("columnheader")).toHaveText([
+      "Reparto",
       "Descripción",
       "Fecha",
-      "Pagador",
+      "Pagado por",
       "Importe",
-      "Origen",
-      "Reparto",
       "Acciones",
     ]);
     await expect(table.getByRole("rowheader")).toHaveText("Cena fixture");
   }
   const visible = isMobile ? cards : table;
-  await visible.getByText("Ver reparto", { exact: true }).click();
+  await visible
+    .getByRole("button", {
+      name: "Mostrar reparto de Cena fixture",
+      exact: true,
+    })
+    .click();
   await expect(visible.getByText("Fixture B", { exact: true })).toBeVisible();
   await visible.getByRole("button", { name: "Editar", exact: true }).click();
   await expect(page.getByLabel("Descripción", { exact: true })).toHaveValue(
@@ -526,11 +520,184 @@ test("tabla en escritorio y tarjetas en móvil conservan reparto y acciones", as
   await expect(page.getByLabel("Descripción", { exact: true })).toHaveCount(0);
 });
 
-test("los KPI personales distinguen cobros y deudas sin signos negativos y muestran cero explícito", async ({
+test("repartos individuales y generales conservan importes, moneda y selección al filtrar", async ({
+  page,
+  isMobile,
+}) => {
+  await mockSession(page);
+  const rows = [
+    {
+      ...expense,
+      amountMinor: "1001",
+      splits: [
+        { participantId: a, amountMinor: "667" },
+        { participantId: b, amountMinor: "334" },
+      ],
+    },
+    {
+      ...expense,
+      id: "30000000-0000-4000-8000-000000000002",
+      description: "Alojamiento fixture",
+      payerId: b,
+      currency: "USD",
+      amountMinor: "12589",
+      splits: [{ participantId: b, amountMinor: "12589" }],
+    },
+  ];
+  let writes = 0;
+  await page.route("**/api/expenses", (route) => {
+    if (route.request().method() !== "GET") writes++;
+    return route.fulfill({ json: { expenses: rows } });
+  });
+  await page.goto("/gastos");
+  const surface = page.locator(
+    isMobile ? ".expense-mobile" : ".expense-table-wrap",
+  );
+  const first = surface.getByRole("button", {
+    name: /^(Mostrar|Ocultar) reparto de Cena fixture$/,
+  });
+  await expect(first).toHaveAttribute("aria-expanded", "false");
+  await expect(
+    surface.getByLabel("Reparto de Cena fixture", { exact: true }),
+  ).not.toBeVisible();
+  await first.focus();
+  await page.keyboard.press("Enter");
+  await expect(first).toHaveAttribute("aria-expanded", "true");
+  await expect(first).toHaveAccessibleName("Ocultar reparto de Cena fixture");
+  const firstParts = surface.getByLabel("Reparto de Cena fixture", {
+    exact: true,
+  });
+  await expect(firstParts).toBeVisible();
+  await expect(firstParts).toContainText("6.67");
+  await expect(firstParts).toContainText("3.34");
+  await expect(firstParts.locator('[data-self="true"]').first()).toContainText(
+    "Fixture A",
+  );
+  if (!isMobile) {
+    await expect(firstParts.locator("caption")).toHaveText("Reparto · PEN");
+    await expect(
+      firstParts.locator("xpath=ancestor::tr[1]/preceding-sibling::tr[1]"),
+    ).toContainText("Cena fixture");
+  }
+  await page
+    .getByRole("button", { name: "Mostrar repartos", exact: true })
+    .click();
+  const second = surface.getByRole("button", {
+    name: "Ocultar reparto de Alojamiento fixture",
+    exact: true,
+  });
+  await expect(second).toHaveAttribute("aria-expanded", "true");
+  const secondParts = surface.getByLabel("Reparto de Alojamiento fixture", {
+    exact: true,
+  });
+  await expect(secondParts).toContainText("125.89");
+  await expect(secondParts).toContainText("—");
+  await expect(
+    page.getByRole("button", { name: "Ocultar repartos", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Buscar y filtrar", { exact: true }).click();
+  await page.getByLabel("Buscar", { exact: true }).fill("Cena");
+  await page
+    .getByRole("button", { name: "Ocultar repartos", exact: true })
+    .click();
+  await expect(
+    surface.getByRole("button", {
+      name: "Mostrar reparto de Cena fixture",
+      exact: true,
+    }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await page.getByLabel("Buscar", { exact: true }).fill("");
+  await expect(second).toHaveAttribute("aria-expanded", "true");
+  await page
+    .getByRole("button", { name: "Mostrar repartos", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Ocultar repartos", exact: true })
+    .click();
+  await expect(surface.locator('button[aria-expanded="true"]')).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(writes).toBe(0);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("siete participantes y filtros activos caben en laptop y móvil", async ({
   page,
 }) => {
   await mockSession(page);
-  let personal = { PEN: "1234", USD: "-5678" };
+  const participants = Array.from({ length: 7 }, (_, index) => ({
+    id: index === 0 ? a : `participant-${index}`,
+    displayName: `Participante ${index + 1}`,
+  }));
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { ...context, participants } }),
+  );
+  await page.route("**/api/expenses", (route) =>
+    route.fulfill({
+      json: {
+        expenses: [
+          {
+            ...expense,
+            amountMinor: "700",
+            splits: participants.map((p) => ({
+              participantId: p.id,
+              amountMinor: "100",
+            })),
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/gastos");
+  await page
+    .getByRole("button", { name: "Mostrar repartos", exact: true })
+    .click();
+  await page.getByLabel("Buscar y filtrar", { exact: true }).click();
+  await page.getByLabel("Buscar", { exact: true }).fill("Cena");
+  await page.getByLabel("Buscar y filtrar", { exact: true }).click();
+  for (const width of [1440, 900, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const surface = page.locator(
+      width >= 900 ? ".expense-table-wrap" : ".expense-mobile",
+    );
+    const reparto = surface.getByLabel("Reparto de Cena fixture", {
+      exact: true,
+    });
+    await expect(reparto).toBeVisible();
+    await expect(reparto.locator(width >= 900 ? "thead th" : "dt")).toHaveCount(
+      7,
+    );
+    await expect(reparto.locator(width >= 900 ? "tbody td" : "dd")).toHaveText(
+      Array(7).fill("1.00"),
+    );
+    await expect(
+      page.getByRole("button", { name: "Ocultar repartos", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByLabel("Buscar y filtrar", { exact: true }),
+    ).toContainText("Filtros activos: 1");
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    const disclosure = surface.getByRole("button", {
+      name: "Ocultar reparto de Cena fixture",
+      exact: true,
+    });
+    const box = await disclosure.boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+  }
+});
+
+test("Gastos reserva los totales para el viaje y no muestra saldos personales", async ({
+  page,
+}) => {
+  await mockSession(page);
   await page.route("**/api/expenses", (route) =>
     route.fulfill({ json: { expenses: [expense] } }),
   );
@@ -539,25 +706,19 @@ test("los KPI personales distinguen cobros y deudas sin signos negativos y muest
       json: {
         summary: {
           PEN: {
-            totalMinor: "99999",
+            totalMinor: "1000",
             balances: [
-              { participantId: a, amountMinor: personal.PEN },
-              {
-                participantId: b,
-                amountMinor: (-BigInt(personal.PEN)).toString(),
-              },
+              { participantId: a, amountMinor: "500" },
+              { participantId: b, amountMinor: "-500" },
             ],
             transfers: [],
             minimumProven: true,
           },
           USD: {
-            totalMinor: "88888",
+            totalMinor: "0",
             balances: [
-              { participantId: a, amountMinor: personal.USD },
-              {
-                participantId: b,
-                amountMinor: (-BigInt(personal.USD)).toString(),
-              },
+              { participantId: a, amountMinor: "-700" },
+              { participantId: b, amountMinor: "700" },
             ],
             transfers: [],
             minimumProven: true,
@@ -567,21 +728,15 @@ test("los KPI personales distinguen cobros y deudas sin signos negativos y muest
     }),
   );
   await page.goto("/gastos");
-  const cards = page
-    .getByRole("region", { name: "Resumen por moneda", exact: true })
-    .locator(".summary-card");
-  await expect(cards.nth(0)).toContainText("Te deben");
-  await expect(cards.nth(0).locator("strong")).toHaveText("S/ 12.34");
-  await expect(cards.nth(1)).toContainText("Debes");
-  await expect(cards.nth(1).locator("strong")).toHaveText("US$ 56.78");
-  await expect(cards.nth(1)).not.toContainText("-US$");
-  personal = { PEN: "0", USD: "0" };
-  await page.reload();
-  await expect(cards).toHaveCount(2);
-  for (const card of await cards.all())
-    await expect(card).toContainText("Sin saldo pendiente");
-  await expect(cards.nth(0).locator("strong")).toHaveText("S/ 0.00");
-  await expect(cards.nth(1).locator("strong")).toHaveText("US$ 0.00");
+  await expect(
+    page.getByRole("region", { name: "Resumen por moneda", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.locator(".personal-balance-totals")).toHaveCount(0);
+  await expect(page.getByText("Te deben", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Debes", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Totales del viaje", exact: true }),
+  ).toContainText("S/ 10.00");
 });
 
 test("los totales del viaje quedan debajo de movimientos y no cambian al filtrar", async ({

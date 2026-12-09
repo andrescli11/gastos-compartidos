@@ -7,6 +7,7 @@ App privada para registrar, repartir y liquidar los gastos del único viaje a Cu
 ## Funciones disponibles
 
 - Gastos PEN/USD con reparto igual o personalizado, revisión, edición y anulación autorizadas.
+- Tabla de gastos con reparto desplegable debajo de cada fila y control «Mostrar repartos / Ocultar repartos». En móvil se conservan las tarjetas; los filtros actúan sobre descripción, pagador y una fecha exacta. Los totales del viaje aparecen al pie, sin saldos personales en esta vista.
 - Balances, liquidación bilateral por persona y moneda con compensación explícita, registro de pagos/cobros confirmados y opción del receptor para indicar que no recibió un pago.
 - Registro individual o por lote, pegado tabular, CSV y Excel, con «Agregar» y «Cancelar» y confirmación mediante modal.
 - Evidencia, advertencias de fechas/duplicados, selección y confirmación versionada; reintentos sin duplicar filas.
