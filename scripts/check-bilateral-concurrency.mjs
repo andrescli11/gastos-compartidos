@@ -216,33 +216,83 @@ assert.equal(
 // A session checked before waiting for the financial lock must be checked again
 // after that lock is acquired. No receipt may be created after its expiration.
 const staleCommand = { ...command, expectedLedgerVersion: state.ledgerVersion };
-let acquired;
-const held = new Promise((resolve) => {
+// Keep the lock in an interactive psql transaction. A multi-statement -c
+// buffers output until completion and cannot establish that a lock is held.
+let acquired, signalFailure;
+const held = new Promise((resolve, reject) => {
   acquired = resolve;
+  signalFailure = reject;
 });
-const holding = run(
-  `begin;select 1 from app_private.trip where id='${trip}' for update;select 'BILATERAL_LOCK_HELD';select pg_sleep(3);commit;`,
-  (output) => {
-    if (output.includes("BILATERAL_LOCK_HELD")) acquired();
-  },
+const lockClient = spawn(
+  "psql",
+  ["-X", "--no-password", "-qAt", "-v", "ON_ERROR_STOP=1"],
+  { stdio: ["pipe", "pipe", "pipe"] },
 );
-await Promise.race([
-  held,
-  new Promise((_, reject) =>
-    setTimeout(
-      () => reject(Error("Financial lock fixture did not signal readiness.")),
-      10000,
-    ),
-  ),
-]);
+let lockOutput = "";
+const lockTimeout = setTimeout(() => lockClient.kill("SIGTERM"), 15000);
+lockClient.stdout.on("data", (chunk) => {
+  lockOutput += chunk;
+  if (lockOutput.includes("BILATERAL_LOCK_HELD")) acquired();
+});
+lockClient.stderr.resume();
+lockClient.on("error", () =>
+  signalFailure(Error("Financial lock fixture failed.")),
+);
+const holding = new Promise((resolve) =>
+  lockClient.on("close", (code) => {
+    clearTimeout(lockTimeout);
+    resolve({ ok: code === 0 });
+  }),
+);
+lockClient.stdin.write(
+  `begin;\nselect 1 from app_private.trip where id='${trip}' for update;\nselect 'BILATERAL_LOCK_HELD';\n`,
+);
+await held;
 assert.ok(
   (
     await run(
-      `update app_private.sessions set expires_at=clock_timestamp()+interval '1 second' where token_hash='${hashA}'`,
+      `update app_private.sessions set expires_at=clock_timestamp()+interval '2 seconds' where token_hash='${hashA}'`,
     )
   ).ok,
 );
-const expired = await run(invoke(hashA, randomUUID(), staleCommand));
+const probe = "bilateral_expiry_" + randomUUID().slice(0, 8);
+const expiring = run(
+  `set application_name='${probe}';` +
+    invoke(hashA, randomUUID(), staleCommand),
+);
+const deadline = Date.now() + 8000;
+let waiting = false;
+while (Date.now() < deadline) {
+  const status = await run(
+    `select exists(select 1 from pg_stat_activity where application_name='${probe}' and wait_event_type='Lock')`,
+  );
+  if (status.ok && status.output === "t") {
+    waiting = true;
+    break;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 25));
+}
+assert.ok(
+  waiting,
+  "mutator checked its session and is waiting for the held trip lock",
+);
+let elapsed = false;
+while (Date.now() < deadline) {
+  const status = await run(
+    `select expires_at<=clock_timestamp() from app_private.sessions where token_hash='${hashA}'`,
+  );
+  if (status.ok && status.output === "t") {
+    elapsed = true;
+    break;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+}
+assert.ok(
+  elapsed,
+  "session expired while the mutation waited for the trip lock",
+);
+lockClient.stdin.end("commit;\n");
+const expired = await expiring;
 assert.equal(
   expired.ok,
   false,
