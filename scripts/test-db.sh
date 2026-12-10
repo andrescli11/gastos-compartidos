@@ -36,7 +36,7 @@ psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/receipts.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/pins.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/pin-exports.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/bilateral-settlements.sql"
-psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/group-settlements.sql"
+node "$repo_dir/scripts/check-group-sql.mjs"
 node "$repo_dir/scripts/check-db-concurrency.mjs"
 node "$repo_dir/scripts/check-payment-db-concurrency.mjs"
 

@@ -20,7 +20,7 @@ do $$ begin
  end loop;
  perform app_api.mutate_payment(pg_temp.gh(8),gen_random_uuid(),jsonb_build_object('operation','configure','mode','separate','expectedLedgerVersion',pg_temp.gs()->'ledgerVersion'));
 end $$;
-grant usage on schema pg_temp to cusco_bff;
+do $$ begin execute format('grant usage on schema %s to cusco_bff',pg_my_temp_schema()::regnamespace); end $$;
 grant execute on function pg_temp.gp(integer),pg_temp.gl(integer),pg_temp.gh(integer),pg_temp.gs(integer),pg_temp.ge(integer,integer,text,text),pg_temp.gpay(integer,integer,text,text,integer),pg_temp.gdeny(uuid,integer) to cusco_bff;
 set local role cusco_bff;
 
@@ -81,7 +81,7 @@ do $$ begin
  end loop;
  perform app_api.mutate_payment(pg_temp.gh(8),gen_random_uuid(),jsonb_build_object('operation','configure','mode','separate','expectedLedgerVersion',pg_temp.gs()->'ledgerVersion'));
 end $$;
-grant usage on schema pg_temp to cusco_bff;
+do $$ begin execute format('grant usage on schema %s to cusco_bff',pg_my_temp_schema()::regnamespace); end $$;
 grant execute on function pg_temp.gp(integer),pg_temp.gl(integer),pg_temp.gh(integer),pg_temp.gs(integer),pg_temp.ge(integer,integer,text,text),pg_temp.gpay(integer,integer,text,text,integer),pg_temp.gdeny(uuid,integer) to cusco_bff;
 set local role cusco_bff;
 
@@ -129,7 +129,7 @@ do $$ begin
  end loop;
  perform app_api.mutate_payment(pg_temp.gh(8),gen_random_uuid(),jsonb_build_object('operation','configure','mode','separate','expectedLedgerVersion',pg_temp.gs()->'ledgerVersion'));
 end $$;
-grant usage on schema pg_temp to cusco_bff;
+do $$ begin execute format('grant usage on schema %s to cusco_bff',pg_my_temp_schema()::regnamespace); end $$;
 grant execute on function pg_temp.gp(integer),pg_temp.gl(integer),pg_temp.gh(integer),pg_temp.gs(integer),pg_temp.ge(integer,integer,text,text),pg_temp.gpay(integer,integer,text,text,integer),pg_temp.gdeny(uuid,integer) to cusco_bff;
 set local role cusco_bff;
 
@@ -172,7 +172,7 @@ do $$ begin
  end loop;
  perform app_api.mutate_payment(pg_temp.gh(8),gen_random_uuid(),jsonb_build_object('operation','configure','mode','separate','expectedLedgerVersion',pg_temp.gs()->'ledgerVersion'));
 end $$;
-grant usage on schema pg_temp to cusco_bff;
+do $$ begin execute format('grant usage on schema %s to cusco_bff',pg_my_temp_schema()::regnamespace); end $$;
 grant execute on function pg_temp.gp(integer),pg_temp.gl(integer),pg_temp.gh(integer),pg_temp.gs(integer),pg_temp.ge(integer,integer,text,text),pg_temp.gpay(integer,integer,text,text,integer),pg_temp.gdeny(uuid,integer) to cusco_bff;
 set local role cusco_bff;
 
@@ -221,7 +221,7 @@ do $$ begin
  end loop;
  perform app_api.mutate_payment(pg_temp.gh(8),gen_random_uuid(),jsonb_build_object('operation','configure','mode','separate','expectedLedgerVersion',pg_temp.gs()->'ledgerVersion'));
 end $$;
-grant usage on schema pg_temp to cusco_bff;
+do $$ begin execute format('grant usage on schema %s to cusco_bff',pg_my_temp_schema()::regnamespace); end $$;
 grant execute on function pg_temp.gp(integer),pg_temp.gl(integer),pg_temp.gh(integer),pg_temp.gs(integer),pg_temp.ge(integer,integer,text,text),pg_temp.gpay(integer,integer,text,text,integer),pg_temp.gdeny(uuid,integer) to cusco_bff;
 set local role cusco_bff;
 
@@ -271,7 +271,7 @@ do $$ begin
  end loop;
  perform app_api.mutate_payment(pg_temp.gh(8),gen_random_uuid(),jsonb_build_object('operation','configure','mode','separate','expectedLedgerVersion',pg_temp.gs()->'ledgerVersion'));
 end $$;
-grant usage on schema pg_temp to cusco_bff;
+do $$ begin execute format('grant usage on schema %s to cusco_bff',pg_my_temp_schema()::regnamespace); end $$;
 grant execute on function pg_temp.gp(integer),pg_temp.gl(integer),pg_temp.gh(integer),pg_temp.gs(integer),pg_temp.ge(integer,integer,text,text),pg_temp.gpay(integer,integer,text,text,integer),pg_temp.gdeny(uuid,integer) to cusco_bff;
 set local role cusco_bff;
 
@@ -308,7 +308,7 @@ do $$ begin
  end loop;
  perform app_api.mutate_payment(pg_temp.gh(8),gen_random_uuid(),jsonb_build_object('operation','configure','mode','separate','expectedLedgerVersion',pg_temp.gs()->'ledgerVersion'));
 end $$;
-grant usage on schema pg_temp to cusco_bff;
+do $$ begin execute format('grant usage on schema %s to cusco_bff',pg_my_temp_schema()::regnamespace); end $$;
 grant execute on function pg_temp.gp(integer),pg_temp.gl(integer),pg_temp.gh(integer),pg_temp.gs(integer),pg_temp.ge(integer,integer,text,text),pg_temp.gpay(integer,integer,text,text,integer),pg_temp.gdeny(uuid,integer) to cusco_bff;
 set local role cusco_bff;
 

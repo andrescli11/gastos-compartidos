@@ -1020,7 +1020,7 @@ export default function PaymentWorkspace() {
                     </dd>
                   </div>
                 </dl>
-                <h3>Gastos de la consolidación</h3>
+                <h3>Gastos revisados</h3>
                 <ul className="group-event-sources">
                   {detailGroup.sources.map((source) => (
                     <li key={`${source.expenseId}:${source.version}`}>
