@@ -231,7 +231,8 @@ begin
   if event.amount_minor>0 then
    edges:=edges||jsonb_build_array(jsonb_build_object('kind','credit','eventId',event.id,'senderId',event.receiver_id,'receiverId',event.sender_id,'currency',event.currency,'remaining',event.amount_minor::text));
   end if;
-  starts:=case when event.kind='pair' then event.pair_participants when event.kind='payment' then array[event.sender_id,event.receiver_id]
+  starts:=case when event.kind='pair' then event.pair_participants when event.kind='payment' then
+   case when event.actor_participant_id is not null then array[event.actor_participant_id] else array[event.sender_id,event.receiver_id] end
    when event.actor_participant_id is not null then array[event.actor_participant_id] else null end;
   reduced:=app_private.group_reduce(edges,event.sources,event.currency,starts,event.pair_participants,event.id);
   edges:=reduced->'edges'; apps:=apps||(reduced->'applications');
@@ -355,7 +356,7 @@ begin
    payment_id:=gen_random_uuid();
    edges:=edges||jsonb_build_array(jsonb_build_object('kind','credit','eventId',event_id,'senderId',receiver,'receiverId',sender,'currency',v_currency,'remaining',amount::text));
   end if;
-  starts:=case when pair_ids is not null then pair_ids when amount>0 then array[sender,receiver] when actor.role='participant' then array[actor.participant_id] else null end;
+  starts:=case when pair_ids is not null then pair_ids when actor.role='participant' then array[actor.participant_id] when amount>0 then array[sender,receiver] else null end;
   reduced:=app_private.group_reduce(edges,sources,v_currency,starts,pair_ids,event_id);
   select coalesce(array_agg(distinct x order by x),'{}'::uuid[]) into involved from (select value::uuid x from jsonb_array_elements_text(reduced->'participants') union select sender where sender is not null union select receiver where receiver is not null) v;
   if cardinality(involved)=0 then raise exception using errcode='40001',message='group_positions_conflict'; end if;

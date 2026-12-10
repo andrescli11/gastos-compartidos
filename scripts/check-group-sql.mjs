@@ -16,13 +16,13 @@ const source = readFileSync(
 );
 const cases = source.split(/^begin;\s*$/m).slice(1);
 if (
-  cases.length !== 7 ||
+  cases.length !== 8 ||
   cases.some(
     (test) => !/^rollback;\s*$/m.test(test) || /^commit;\s*$/m.test(test),
   )
 )
   throw new Error(
-    "Group SQL scenarios must be seven independent rollback transactions.",
+    "Group SQL scenarios must be eight independent rollback transactions.",
   );
 let failed = false;
 for (const [index, test] of cases.entries()) {
