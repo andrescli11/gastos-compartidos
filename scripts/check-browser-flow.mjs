@@ -925,10 +925,18 @@ sys.stdout.buffer.write(out.getvalue())
         .click(),
     );
     const groupAfter = await browserJson(adminBrowser.page, "/api/payments");
-    const groupEvent = groupAfter.context.groupEvents.find(
-      (event) => event.id === groupResult.eventId,
+    const groupEvent = groupResult.context.groupEvents.find(
+      (event) =>
+        !groupBefore.context.groupEvents.some(
+          (before) => before.id === event.id,
+        ),
     );
     assert(groupEvent && groupEvent.state === "confirmed");
+    assert(
+      groupAfter.context.groupEvents.some(
+        (event) => event.id === groupEvent.id && event.state === "confirmed",
+      ),
+    );
     const groupCash = groupAfter.context.payments.find(
       (payment) => payment.id === groupEvent.paymentId,
     );
