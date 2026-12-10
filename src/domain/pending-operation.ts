@@ -105,6 +105,9 @@ export async function recoverPending<T = ExpenseCommand>(
             ? ["confirm"]
             : scope === "payments"
               ? [
+                  "group-settle",
+                  "group-consolidate",
+                  "group-deny",
                   "settle",
                   "deny",
                   "register",

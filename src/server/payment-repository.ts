@@ -35,6 +35,7 @@ export type PaymentRecord = Omit<Payment, "amountMinor"> & {
   amountMinor: string;
   expenseAllocations?: PaymentAllocation[];
   bilateralEventId?: string | null;
+  groupEventId?: string | null;
   paidOn?: string;
   createdAt?: string;
 };
@@ -62,6 +63,36 @@ export type BilateralSettlementEvent = {
   offsetMinor: string;
   allocations: BilateralAllocation[];
 };
+export type GroupCredit = {
+  eventId: string;
+  senderId: string;
+  receiverId: string;
+  currency: "PEN" | "USD";
+  amountMinor: string;
+};
+export type GroupApplication = GroupCredit & { expenseId: string };
+export type GroupSettlementEvent = {
+  id: string;
+  paymentId: string | null;
+  kind: "payment" | "consolidation" | "pair";
+  senderId: string | null;
+  receiverId: string | null;
+  currency: "PEN" | "USD";
+  amountMinor: string;
+  state: "confirmed" | "rejected";
+  version: number;
+  paidOn: string;
+  createdAt: string;
+  actorParticipantId: string | null;
+  involvedParticipants: string[];
+  allocations: GroupApplication[];
+  sources: {
+    expenseId: string;
+    version: number;
+    description: string;
+    spentOn: string;
+  }[];
+};
 export type PaymentContext = {
   actor: {
     id: string;
@@ -82,8 +113,32 @@ export type PaymentContext = {
   positions?: PaymentPosition[];
   reconciliationRequired?: SettlementReconciliation[];
   bilateralEvents?: BilateralSettlementEvent[];
+  groupEvents?: GroupSettlementEvent[];
+  groupCredits?: GroupCredit[];
+  groupApplications?: GroupApplication[];
+  groupCycles?: { currency: "PEN" | "USD"; participantIds: string[] }[];
 };
 export type PaymentCommand =
+  | {
+      operation: "group-settle";
+      senderId: string;
+      receiverId: string;
+      currency: "PEN" | "USD";
+      amountMinor: string;
+      expectedLedgerVersion: number;
+      paidOn?: string;
+    }
+  | {
+      operation: "group-consolidate";
+      currency: "PEN" | "USD";
+      expectedLedgerVersion: number;
+    }
+  | {
+      operation: "group-deny";
+      id: string;
+      expectedPaymentVersion: number;
+      expectedLedgerVersion: number;
+    }
   | {
       operation: "settle";
       participantId: string;
@@ -93,6 +148,7 @@ export type PaymentCommand =
       expenseId?: string;
       expectedLedgerVersion: number;
       paidOn?: string;
+      expectedAmountMinor?: string;
     }
   | {
       operation: "deny";
@@ -180,7 +236,42 @@ export function validatePaymentCommand(
 ): asserts v is PaymentCommand {
   if (!object(v) || !integer(v.expectedLedgerVersion)) invalid();
   let allowed: string[];
-  if (v.operation === "settle") {
+  if (v.operation === "group-settle") {
+    allowed = [
+      "operation",
+      "senderId",
+      "receiverId",
+      "currency",
+      "amountMinor",
+      "expectedLedgerVersion",
+      "paidOn",
+    ];
+    if (
+      !uuid(v.senderId) ||
+      !uuid(v.receiverId) ||
+      v.senderId.toLowerCase() === v.receiverId.toLowerCase() ||
+      !positive(v.amountMinor) ||
+      !["PEN", "USD"].includes(String(v.currency)) ||
+      (v.paidOn !== undefined && !realDate(v.paidOn))
+    )
+      invalid();
+  } else if (v.operation === "group-consolidate") {
+    allowed = ["operation", "currency", "expectedLedgerVersion"];
+    if (!["PEN", "USD"].includes(String(v.currency))) invalid();
+  } else if (v.operation === "group-deny") {
+    allowed = [
+      "operation",
+      "id",
+      "expectedPaymentVersion",
+      "expectedLedgerVersion",
+    ];
+    if (
+      !uuid(v.id) ||
+      !integer(v.expectedPaymentVersion) ||
+      v.expectedPaymentVersion < 1
+    )
+      invalid();
+  } else if (v.operation === "settle") {
     allowed = [
       "operation",
       "participantId",
@@ -189,6 +280,7 @@ export function validatePaymentCommand(
       "kind",
       "expectedLedgerVersion",
       "paidOn",
+      "expectedAmountMinor",
     ];
     if (
       !uuid(v.participantId) ||
@@ -201,8 +293,14 @@ export function validatePaymentCommand(
       invalid();
     if (v.kind === "expense") {
       allowed.push("expenseId");
-      if (!uuid(v.expenseId)) invalid();
+      if (!uuid(v.expenseId) || v.expectedAmountMinor !== undefined) invalid();
     } else if (v.expenseId !== undefined) invalid();
+    if (
+      v.expectedAmountMinor !== undefined &&
+      (typeof v.expectedAmountMinor !== "string" ||
+        !/^(0|[1-9][0-9]{0,13})$/.test(v.expectedAmountMinor))
+    )
+      invalid();
   } else if (v.operation === "deny") {
     allowed = [
       "operation",
@@ -289,9 +387,14 @@ export function validatePaymentCommand(
 export function paymentLedger(context: PaymentContext): PaymentLedger {
   const actorConfig = context.configuration;
   return {
-    hasConfirmedOffsets: (context.bilateralEvents ?? []).some(
-      (event) => event.state === "confirmed" && BigInt(event.offsetMinor) > 0n,
-    ),
+    hasConfirmedOffsets:
+      (context.groupEvents ?? []).some(
+        (event) => event.state === "confirmed",
+      ) ||
+      (context.bilateralEvents ?? []).some(
+        (event) =>
+          event.state === "confirmed" && BigInt(event.offsetMinor) > 0n,
+      ),
     version: context.ledgerVersion,
     configuration:
       actorConfig.mode === "separate"
@@ -382,6 +485,10 @@ export function parsePaymentContext(value: unknown): PaymentContext {
       (v.bilateralEventId !== undefined &&
         v.bilateralEventId !== null &&
         !uuid(v.bilateralEventId)) ||
+      (v.groupEventId !== undefined &&
+        v.groupEventId !== null &&
+        !uuid(v.groupEventId)) ||
+      (!!v.groupEventId && !!v.bilateralEventId) ||
       (v.paidOn !== undefined && !realDate(v.paidOn)) ||
       (v.createdAt !== undefined && !timestamp(v.createdAt)) ||
       [v.confirmedBy, v.rejectedBy, v.voidedBy].some(
@@ -428,6 +535,7 @@ export function parsePaymentContext(value: unknown): PaymentContext {
       ...(v.bilateralEventId === undefined
         ? {}
         : { bilateralEventId: v.bilateralEventId }),
+      ...(v.groupEventId === undefined ? {} : { groupEventId: v.groupEventId }),
       ...(v.paidOn === undefined ? {} : { paidOn: v.paidOn }),
       ...(v.createdAt === undefined ? {} : { createdAt: v.createdAt }),
       id: v.id,
@@ -643,6 +751,239 @@ export function parsePaymentContext(value: unknown): PaymentContext {
     )
       throw new PersistenceError("UNAVAILABLE");
   }
+  if (value.groupEvents !== undefined) {
+    if (!Array.isArray(value.groupEvents) || value.groupEvents.length > 20000)
+      throw new PersistenceError("UNAVAILABLE");
+    const seen = new Set<string>();
+    context.groupEvents = value.groupEvents.map((event) => {
+      if (
+        !object(event) ||
+        !uuid(event.id) ||
+        seen.has(event.id) ||
+        !["payment", "consolidation", "pair"].includes(String(event.kind)) ||
+        !["confirmed", "rejected"].includes(String(event.state)) ||
+        !["PEN", "USD"].includes(String(event.currency)) ||
+        !nonnegative(event.amountMinor) ||
+        !integer(event.version) ||
+        event.version < 1 ||
+        !realDate(event.paidOn) ||
+        !timestamp(event.createdAt) ||
+        (event.actorParticipantId !== null &&
+          (!uuid(event.actorParticipantId) ||
+            !context.participants.includes(event.actorParticipantId))) ||
+        !Array.isArray(event.involvedParticipants) ||
+        !event.involvedParticipants.length ||
+        event.involvedParticipants.some(
+          (id) => !uuid(id) || !context.participants.includes(id),
+        ) ||
+        new Set(event.involvedParticipants).size !==
+          event.involvedParticipants.length ||
+        !Array.isArray(event.sources) ||
+        event.sources.length > 20000 ||
+        !Array.isArray(event.allocations) ||
+        event.allocations.length > 140000
+      )
+        throw new PersistenceError("UNAVAILABLE");
+      seen.add(event.id);
+      if (BigInt(event.amountMinor) > 0n) {
+        if (
+          !uuid(event.paymentId) ||
+          !uuid(event.senderId) ||
+          !uuid(event.receiverId) ||
+          event.senderId === event.receiverId ||
+          !context.participants.includes(event.senderId) ||
+          !context.participants.includes(event.receiverId) ||
+          !event.involvedParticipants.includes(event.senderId) ||
+          !event.involvedParticipants.includes(event.receiverId) ||
+          event.kind === "consolidation"
+        )
+          throw new PersistenceError("UNAVAILABLE");
+      } else if (
+        event.kind === "payment" ||
+        event.paymentId !== null ||
+        event.senderId !== null ||
+        event.receiverId !== null
+      )
+        throw new PersistenceError("UNAVAILABLE");
+      const sources = new Set<string>();
+      for (const source of event.sources) {
+        if (
+          !object(source) ||
+          !uuid(source.expenseId) ||
+          sources.has(source.expenseId) ||
+          !integer(source.version) ||
+          source.version < 1 ||
+          typeof source.description !== "string" ||
+          !source.description.trim() ||
+          source.description.length > 240 ||
+          !realDate(source.spentOn)
+        )
+          throw new PersistenceError("UNAVAILABLE");
+        sources.add(source.expenseId);
+      }
+      const applications = new Set<string>();
+      for (const part of event.allocations) {
+        if (
+          !object(part) ||
+          part.eventId !== event.id ||
+          !uuid(part.expenseId) ||
+          !sources.has(part.expenseId) ||
+          !uuid(part.senderId) ||
+          !uuid(part.receiverId) ||
+          part.senderId === part.receiverId ||
+          !context.participants.includes(part.senderId) ||
+          !context.participants.includes(part.receiverId) ||
+          !event.involvedParticipants.includes(part.senderId) ||
+          !event.involvedParticipants.includes(part.receiverId) ||
+          part.currency !== event.currency ||
+          !positive(part.amountMinor, 36)
+        )
+          throw new PersistenceError("UNAVAILABLE");
+        const key = `${part.expenseId}:${part.senderId}:${part.receiverId}`;
+        if (applications.has(key)) throw new PersistenceError("UNAVAILABLE");
+        applications.add(key);
+      }
+      return event as unknown as GroupSettlementEvent;
+    });
+    for (const event of context.groupEvents) {
+      const cash = context.payments.find((p) => p.id === event.paymentId);
+      if (event.paymentId === null) {
+        if (context.payments.some((p) => p.groupEventId === event.id))
+          throw new PersistenceError("UNAVAILABLE");
+      } else if (
+        !cash ||
+        cash.groupEventId !== event.id ||
+        cash.senderId !== event.senderId ||
+        cash.receiverId !== event.receiverId ||
+        cash.amountMinor !== event.amountMinor ||
+        cash.currency !== event.currency ||
+        cash.state !== event.state ||
+        (cash.paidOn !== undefined && cash.paidOn !== event.paidOn) ||
+        (cash.expenseAllocations?.length ?? 0) !== 0
+      )
+        throw new PersistenceError("UNAVAILABLE");
+    }
+  }
+  if (
+    context.payments.some(
+      (p) =>
+        p.groupEventId &&
+        !context.groupEvents?.some(
+          (e) => e.id === p.groupEventId && e.paymentId === p.id,
+        ),
+    )
+  )
+    throw new PersistenceError("UNAVAILABLE");
+  if (value.groupCredits !== undefined) {
+    if (!Array.isArray(value.groupCredits) || value.groupCredits.length > 20000)
+      throw new PersistenceError("UNAVAILABLE");
+    const seen = new Set<string>();
+    context.groupCredits = value.groupCredits.map((part) => {
+      if (
+        !object(part) ||
+        !uuid(part.eventId) ||
+        seen.has(part.eventId) ||
+        !uuid(part.senderId) ||
+        !uuid(part.receiverId) ||
+        part.senderId === part.receiverId ||
+        !positive(part.amountMinor, 36) ||
+        !["PEN", "USD"].includes(String(part.currency))
+      )
+        throw new PersistenceError("UNAVAILABLE");
+      const event = context.groupEvents?.find((e) => e.id === part.eventId);
+      if (
+        !event ||
+        event.state !== "confirmed" ||
+        event.senderId !== part.receiverId ||
+        event.receiverId !== part.senderId ||
+        event.currency !== part.currency ||
+        BigInt(part.amountMinor) > BigInt(event.amountMinor)
+      )
+        throw new PersistenceError("UNAVAILABLE");
+      seen.add(part.eventId);
+      return part as GroupCredit;
+    });
+  }
+  if (value.groupApplications !== undefined) {
+    if (
+      !Array.isArray(value.groupApplications) ||
+      value.groupApplications.length > 140000
+    )
+      throw new PersistenceError("UNAVAILABLE");
+    const seen = new Set<string>();
+    context.groupApplications = value.groupApplications.map((part) => {
+      if (
+        !object(part) ||
+        !uuid(part.eventId) ||
+        !uuid(part.expenseId) ||
+        !uuid(part.senderId) ||
+        !uuid(part.receiverId) ||
+        part.senderId === part.receiverId ||
+        !positive(part.amountMinor, 36) ||
+        !["PEN", "USD"].includes(String(part.currency))
+      )
+        throw new PersistenceError("UNAVAILABLE");
+      const event = context.groupEvents?.find((e) => e.id === part.eventId);
+      const expense = context.expenses.find((e) => e.id === part.expenseId);
+      const position = context.positions?.find(
+        (p) =>
+          p.expenseId === part.expenseId &&
+          p.senderId === part.senderId &&
+          p.receiverId === part.receiverId &&
+          p.currency === part.currency,
+      );
+      const key = `${part.eventId}:${part.expenseId}:${part.senderId}:${part.receiverId}`;
+      if (
+        seen.has(key) ||
+        !event ||
+        event.state !== "confirmed" ||
+        event.currency !== part.currency ||
+        !expense ||
+        !event.sources.some(
+          (s) => s.expenseId === expense.id && s.version === expense.version,
+        ) ||
+        !position ||
+        BigInt(part.amountMinor) > BigInt(position.confirmedMinor)
+      )
+        throw new PersistenceError("UNAVAILABLE");
+      seen.add(key);
+      return part as GroupApplication;
+    });
+    for (const position of context.positions ?? []) {
+      const total = context.groupApplications
+        .filter(
+          (part) =>
+            part.expenseId === position.expenseId &&
+            part.senderId === position.senderId &&
+            part.receiverId === position.receiverId &&
+            part.currency === position.currency,
+        )
+        .reduce((sum, part) => sum + BigInt(part.amountMinor), 0n);
+      if (total > BigInt(position.confirmedMinor))
+        throw new PersistenceError("UNAVAILABLE");
+    }
+  }
+  if (value.groupCycles !== undefined) {
+    if (
+      !Array.isArray(value.groupCycles) ||
+      value.groupCycles.length > 140000 ||
+      value.groupCycles.some(
+        (cycle) =>
+          !object(cycle) ||
+          !["PEN", "USD"].includes(String(cycle.currency)) ||
+          !Array.isArray(cycle.participantIds) ||
+          cycle.participantIds.length < 2 ||
+          cycle.participantIds.some(
+            (id) => !uuid(id) || !context.participants.includes(id),
+          ) ||
+          new Set(cycle.participantIds).size !== cycle.participantIds.length,
+      )
+    )
+      throw new PersistenceError("UNAVAILABLE");
+    context.groupCycles = value.groupCycles as NonNullable<
+      PaymentContext["groupCycles"]
+    >;
+  }
   if (context.expenses.some((e) => e.state !== "active"))
     throw new PersistenceError("UNAVAILABLE");
   try {
@@ -668,12 +1009,20 @@ function failure(e: unknown): never {
       "bilateral_version_conflict",
       "bilateral_positions_conflict",
       "bilateral_payment_version_conflict",
+      "group_version_conflict",
+      "group_positions_conflict",
     ].includes(e.message as string)
   )
     throw new PersistenceError("STALE_VERSION");
   if (["23505", "40001", "40P01"].includes(code as string))
     throw new PersistenceError("CONFLICT");
-  if (code === "55000" && object(e) && e.message === "bilateral_event_required")
+  if (
+    code === "55000" &&
+    object(e) &&
+    ["bilateral_event_required", "group_event_required"].includes(
+      String(e.message),
+    )
+  )
     throw new PersistenceError("CONFLICT");
   if (code === "55000")
     throw new PaymentError(
@@ -722,9 +1071,13 @@ export class PaymentRepository {
       if (!uuid(key)) invalid();
       validatePaymentCommand(command);
       const result = await this.database.query(
-        command.operation === "settle" || command.operation === "deny"
-          ? "select app_api.mutate_bilateral_payment($1::text,$2::uuid,$3::jsonb) as result"
-          : "select app_api.mutate_payment($1::text,$2::uuid,$3::jsonb) as result",
+        command.operation === "group-settle" ||
+          command.operation === "group-consolidate" ||
+          command.operation === "group-deny"
+          ? "select app_api.mutate_group_payment($1::text,$2::uuid,$3::jsonb) as result"
+          : command.operation === "settle" || command.operation === "deny"
+            ? "select app_api.mutate_bilateral_payment($1::text,$2::uuid,$3::jsonb) as result"
+            : "select app_api.mutate_payment($1::text,$2::uuid,$3::jsonb) as result",
         [hash, key, JSON.stringify(command)],
       );
       return parsePaymentContext(result.rows[0]?.result);

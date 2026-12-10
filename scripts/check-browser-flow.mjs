@@ -123,12 +123,17 @@ try {
         token: randomBytes(32).toString("base64url"),
       },
       {
+        id: randomUUID(),
+        name: `Browser C ${suffix}`,
+        token: randomBytes(32).toString("base64url"),
+      },
+      {
         id: null,
         name: "Browser admin",
         token: randomBytes(32).toString("base64url"),
       },
     ];
-    const [a, b, admin] = actors;
+    const [a, b, c, admin] = actors;
     const trip = "00000000-0000-4000-8000-000000000001";
     await database.query("begin");
     for (const actor of actors) {
@@ -483,7 +488,11 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
       stage = "bilateral payment registration";
       const pair = bBrowser.page
         .locator("details.settlement-pair-card")
-        .filter({ hasText: `Liquidación con ${a.name}` });
+        .filter({
+          has: bBrowser.page
+            .locator(".settlement-pair-heading")
+            .filter({ hasText: a.name }),
+        });
       await pair.locator(".settlement-pair-heading").click();
       await pair
         .getByRole("button", { name: "Registrar pago PEN", exact: true })
@@ -746,7 +755,11 @@ sys.stdout.buffer.write(out.getvalue())
     if (bilateralUi) {
       const pair = aBrowser.page
         .locator("details.settlement-pair-card")
-        .filter({ hasText: `Liquidación con ${b.name}` });
+        .filter({
+          has: aBrowser.page
+            .locator(".settlement-pair-heading")
+            .filter({ hasText: b.name }),
+        });
       await pair.locator(".settlement-pair-heading").click();
       const row = pair
         .getByRole("row")
@@ -830,7 +843,185 @@ sys.stdout.buffer.write(out.getvalue())
     assert(updatedPosition);
     assert.equal(updatedPosition.remainingMinor, "0");
 
-    for (const opened of [adminBrowser, aBrowser, bBrowser])
+    stage = "consolidated group expense sources";
+    const cBrowser = await enter(c, viewport);
+    for (const [owner, opened, beneficiary, amountMinor] of [
+      [b, bBrowser, a, "10000"],
+      [c, cBrowser, b, "15000"],
+      [a, aBrowser, c, "8000"],
+    ]) {
+      const actorSession = await browserJson(opened.page, "/api/session");
+      await command(opened.page, "/api/expenses", () =>
+        opened.page.evaluate(
+          async (data) => {
+            await fetch("/api/expenses", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": data.csrf,
+                "Idempotency-Key": crypto.randomUUID(),
+              },
+              body: JSON.stringify(data.command),
+            });
+          },
+          {
+            csrf: actorSession.csrfToken,
+            command: {
+              operation: "create",
+              payerId: owner.id,
+              description: `Group source ${suffix} ${amountMinor}`,
+              spentOn: "2026-10-30",
+              currency: "PEN",
+              amountMinor,
+              splits: [{ participantId: beneficiary.id, amountMinor }],
+            },
+          },
+        ),
+      );
+    }
+    const balancesBeforeGroup = await browserJson(
+      adminBrowser.page,
+      "/api/summary",
+    );
+    await adminBrowser.page.goto(`${base}/pagos?vista=consolidado&moneda=PEN`);
+    await adminBrowser.page
+      .getByLabel("Participante para liquidar", { exact: true })
+      .selectOption(a.id);
+    const groupPanel = adminBrowser.page.getByRole("region", {
+      name: "Saldos consolidados",
+      exact: true,
+    });
+    await groupPanel.waitFor();
+    const groupBefore = await browserJson(adminBrowser.page, "/api/payments");
+    const groupTransfer = groupPanel
+      .getByRole("region", { name: "Pagos consolidados", exact: true })
+      .locator(".group-transfer")
+      .filter({ hasText: a.name })
+      .first();
+    stage = "consolidated group payment review";
+    await groupTransfer
+      .getByRole("button", { name: "Registrar pago", exact: true })
+      .click();
+    const groupModal = adminBrowser.page.getByRole("dialog", {
+      name: "Registrar pago consolidado",
+      exact: true,
+    });
+    await groupModal.waitFor();
+    assert.equal(
+      (await browserJson(adminBrowser.page, "/api/payments")).context.payments
+        .length,
+      groupBefore.context.payments.length,
+    );
+    await groupModal
+      .getByLabel("Fecha del pago (opcional)", { exact: true })
+      .fill("2026-11-01");
+    stage = "consolidated group payment confirmation";
+    const groupResult = await command(adminBrowser.page, "/api/payments", () =>
+      groupModal
+        .getByRole("button", {
+          name: "Confirmar pago consolidado",
+          exact: true,
+        })
+        .click(),
+    );
+    const groupAfter = await browserJson(adminBrowser.page, "/api/payments");
+    const groupEvent = groupAfter.context.groupEvents.find(
+      (event) => event.id === groupResult.eventId,
+    );
+    assert(groupEvent && groupEvent.state === "confirmed");
+    const groupCash = groupAfter.context.payments.find(
+      (payment) => payment.id === groupEvent.paymentId,
+    );
+    assert(groupCash && groupCash.state === "confirmed");
+    assert.equal(groupCash.senderId, a.id);
+    assert.equal(groupCash.groupEventId, groupEvent.id);
+    assert.equal(groupCash.paidOn, "2026-11-01");
+    assert(
+      BigInt(groupCash.amountMinor) > 0n &&
+        BigInt(groupCash.amountMinor) <= 2000n,
+    );
+    assert.equal(
+      groupAfter.context.payments.length,
+      groupBefore.context.payments.length + 1,
+    );
+    assert(groupEvent.sources.length > 0);
+    assert(
+      !groupAfter.context.reconciliationRequired.some(
+        (item) => item.senderId === a.id || item.receiverId === a.id,
+      ),
+    );
+
+    stage = "consolidated group history and denial review";
+    const groupHistory = groupPanel
+      .getByRole("region", {
+        name: "Historial de pagos consolidados",
+        exact: true,
+      })
+      .locator("li")
+      .filter({ hasText: a.name });
+    await groupHistory
+      .getByRole("button", { name: "Ver pago consolidado", exact: true })
+      .click();
+    const groupDetail = adminBrowser.page.getByRole("dialog", {
+      name: "Detalle del pago consolidado",
+      exact: true,
+    });
+    await groupDetail
+      .getByRole("button", { name: "No recibí este pago", exact: true })
+      .click();
+    const groupDeny = adminBrowser.page.getByRole("dialog", {
+      name: "Revisar pago no recibido",
+      exact: true,
+    });
+    await groupDeny.waitFor();
+    assert.equal(
+      (
+        await browserJson(adminBrowser.page, "/api/payments")
+      ).context.groupEvents.find((event) => event.id === groupEvent.id).state,
+      "confirmed",
+    );
+    stage = "consolidated group denial confirmation";
+    await command(adminBrowser.page, "/api/payments", () =>
+      groupDeny
+        .getByRole("button", {
+          name: "Confirmar pago no recibido",
+          exact: true,
+        })
+        .click(),
+    );
+    const groupRejected = await browserJson(adminBrowser.page, "/api/payments");
+    assert.equal(
+      groupRejected.context.groupEvents.find(
+        (event) => event.id === groupEvent.id,
+      ).state,
+      "rejected",
+    );
+    assert.equal(
+      groupRejected.context.payments.find(
+        (payment) => payment.id === groupCash.id,
+      ).state,
+      "rejected",
+    );
+    assert.equal(
+      groupRejected.context.payments.length,
+      groupAfter.context.payments.length,
+    );
+    const balancesAfterGroup = await browserJson(
+      adminBrowser.page,
+      "/api/summary",
+    );
+    for (const currency of ["PEN", "USD"]) {
+      const normalized = (value) =>
+        [...value[currency].balances].sort((left, right) =>
+          left.participantId.localeCompare(right.participantId),
+        );
+      assert.deepEqual(
+        normalized(balancesAfterGroup.summary),
+        normalized(balancesBeforeGroup.summary),
+      );
+    }
+
+    for (const opened of [adminBrowser, aBrowser, bBrowser, cBrowser])
       await opened.context.close();
   }
   console.log(

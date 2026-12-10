@@ -1,5 +1,17 @@
 # Registro de decisiones
 
+## ADR032 — Consolidación explícita de las cuentas del grupo
+
+**Decisión del propietario:** Saldos permite alternar «Por persona» y «Consolidado», conservando la vista y moneda al refrescar. «Consolidado» muestra por moneda los saldos pendientes por cobrar/pagar y el neto de cada persona, junto con «Pagos consolidados». Los detalles explican cada total desde sus gastos y créditos. Solo los participantes involucrados en una transferencia, o el administrador, pueden registrarla; las demás propuestas son de consulta.
+
+**Efectivo y atribución:** registrar un pago consolidado guarda únicamente el efectivo real, confirmado y con fecha opcional. Se conserva un evento con fuentes revisadas por versión y asignaciones inmutables; el cierre de las obligaciones se deriva de ciclos entre partes pendientes y créditos inversos de los pagos de grupo. Un pago válido que todavía no cierre un ciclo conserva un crédito explícito, sin inventar gastos ni conciliaciones administrativas. Rechazar un evento conserva el historial, revierte su efecto y vuelve a derivar el estado sin borrar otros pagos reales. Las fuentes editadas posteriormente no quedan cerradas por un evento que revisó una versión anterior.
+
+**Consentimiento sin efectivo:** los ciclos con neto cero requieren una consolidación explícita de una persona involucrada o del administrador; no generan pagos de importe cero. Saldo neto cero no implica que todas las obligaciones estén cerradas. La API distingue `netBalanced` del cierre completo contextual; la interfaz mantiene visibles los ciclos pendientes.
+
+**Compatibilidad y revisión:** los pagos de grupo quedan excluidos de la atribución legacy y unidos a su evento. Las APIs anteriores no pueden modificar ese efectivo por separado ni recobrar partes cerradas. Una liquidación bilateral neta con créditos de grupo requiere el importe exacto revisado (`expectedAmountMinor`) y versión vigente; un cliente anterior que omita el importe falla cerrado. Autorización de sesión, moneda, fuentes, idempotencia y versión se revalidan bajo el lock del viaje.
+
+**Recuperación:** el respaldo incluye todas las tablas y secuencias del esquema de referencia; omitir una tabla conocida o secuencia es un error, aunque las demás filas sean válidas. Los ensayos contienen efectivo confirmado, rechazado y consolidaciones sin efectivo, y comparan también el libro derivado después de restaurar. Tras el primer evento de grupo, un rollback de aplicación debe conservar una versión que entienda créditos y eventos de grupo; no se revierten tablas ni se usa una versión anterior para deshacer una consolidación.
+
 ## ADR031 — Repartos desplegables dentro de la lista de gastos
 
 **Decisión del propietario:** la primera columna de la tabla se llama «Reparto». Su control abre una subtabla a todo el ancho inmediatamente debajo del gasto, con las partes de todos los participantes en la moneda original y «—» cuando alguien no participa. La parte del usuario conectado se identifica visualmente y para lectores de pantalla. En móvil se mantienen tarjetas con un reparto desplegable en lista.

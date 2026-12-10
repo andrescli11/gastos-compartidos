@@ -78,6 +78,8 @@ begin
   end if;
 end $$;
 SQL
+# Recover nonempty group cash, denied history and explicit zero-cash effects.
+psql -X --no-password -v ON_ERROR_STOP=1 -f "$(dirname -- "${BASH_SOURCE[0]}")/../db/tests/group-recovery-fixture.sql"
 # Snapshot every private table, including future allocation/compensation tables,
 # state, idempotency and audit rows. Never print the snapshot or its SQL result.
 # Canonical row ordering avoids false differences for heap storage order changes.
@@ -100,7 +102,7 @@ pg_restore --no-password --exit-on-error --no-owner --no-acl --use-list="$scratc
   --dbname="$PGDATABASE" "$scratch_dir/synthetic.dump"
 # --no-acl deliberately strips runtime grants from an export. Reinstate only the
 # reviewed API boundary, never blanket grants on private tables or functions.
-psql -X --no-password -v ON_ERROR_STOP=1 -qc "alter default privileges revoke execute on functions from public; alter default privileges in schema app_private revoke all on tables from public; alter default privileges in schema app_private revoke execute on functions from public; alter default privileges in schema app_api revoke execute on functions from public; revoke all on schema app_private,app_api from public; revoke all on all tables in schema app_private from public,cusco_bff; revoke all on all functions in schema app_private,app_api from public,cusco_bff; grant usage on schema app_api to cusco_bff; grant execute on function app_api.mutate_expense(text,uuid,jsonb),app_api.list_expenses(text),app_api.consume_quota(text,text),app_api.exchange_link(text,text),app_api.session_context(text),app_api.logout_session(text),app_api.revoke_link(text,uuid),app_api.payment_context(text),app_api.mutate_payment(text,uuid,jsonb),app_api.list_access_links(text),app_api.rotate_access_link(text,uuid,uuid,integer,text),app_api.list_imports(text,uuid),app_api.mutate_import(text,uuid,jsonb),app_api.pin_users(),app_api.pin_verifier(uuid),app_api.exchange_pin(uuid,integer,integer,text,text),app_api.list_pin_users(text),app_api.manage_pin(text,uuid,uuid,integer,text,text),app_api.manage_pin_with_copy(text,uuid,uuid,integer,text,text,text),app_api.exchange_pin_with_copy(uuid,integer,integer,text,text,text),app_api.export_pin_credentials(text),app_api.mutate_bilateral_payment(text,uuid,jsonb) to cusco_bff;"
+psql -X --no-password -v ON_ERROR_STOP=1 -qc "alter default privileges revoke execute on functions from public; alter default privileges in schema app_private revoke all on tables from public; alter default privileges in schema app_private revoke execute on functions from public; alter default privileges in schema app_api revoke execute on functions from public; revoke all on schema app_private,app_api from public; revoke all on all tables in schema app_private from public,cusco_bff; revoke all on all functions in schema app_private,app_api from public,cusco_bff; grant usage on schema app_api to cusco_bff; grant execute on function app_api.mutate_expense(text,uuid,jsonb),app_api.list_expenses(text),app_api.consume_quota(text,text),app_api.exchange_link(text,text),app_api.session_context(text),app_api.logout_session(text),app_api.revoke_link(text,uuid),app_api.payment_context(text),app_api.mutate_payment(text,uuid,jsonb),app_api.list_access_links(text),app_api.rotate_access_link(text,uuid,uuid,integer,text),app_api.list_imports(text,uuid),app_api.mutate_import(text,uuid,jsonb),app_api.pin_users(),app_api.pin_verifier(uuid),app_api.exchange_pin(uuid,integer,integer,text,text),app_api.list_pin_users(text),app_api.manage_pin(text,uuid,uuid,integer,text,text),app_api.manage_pin_with_copy(text,uuid,uuid,integer,text,text,text),app_api.exchange_pin_with_copy(uuid,integer,integer,text,text,text),app_api.export_pin_credentials(text),app_api.mutate_bilateral_payment(text,uuid,jsonb),app_api.mutate_group_payment(text,uuid,jsonb) to cusco_bff;"
 psql -X --no-password -v ON_ERROR_STOP=1 <<'SQL'
 begin;
 create function app_api.__restore_default_acl_probe() returns boolean language sql as 'select true';
@@ -115,7 +117,7 @@ begin
   if has_function_privilege('cusco_bff','app_api.__restore_default_acl_probe()','EXECUTE') then
     raise exception 'Unreviewed future function granted to runtime';
   end if;
-  if not has_function_privilege('cusco_bff','app_api.list_expenses(text)','EXECUTE') or not has_function_privilege('cusco_bff','app_api.mutate_import(text,uuid,jsonb)','EXECUTE') or not has_function_privilege('cusco_bff','app_api.mutate_bilateral_payment(text,uuid,jsonb)','EXECUTE') then
+  if not has_function_privilege('cusco_bff','app_api.list_expenses(text)','EXECUTE') or not has_function_privilege('cusco_bff','app_api.mutate_import(text,uuid,jsonb)','EXECUTE') or not has_function_privilege('cusco_bff','app_api.mutate_bilateral_payment(text,uuid,jsonb)','EXECUTE') or not has_function_privilege('cusco_bff','app_api.mutate_group_payment(text,uuid,jsonb)','EXECUTE') then
     raise exception 'Required API permission missing';
   end if;
 end $$;
@@ -207,6 +209,31 @@ begin
     where e.state='confirmed' and p.display_name like 'Backup bilateral fixture %') then
     raise exception 'Rehearsal left active compensation effects';
   end if;
+end $$;
+SQL
+# Exercise the restored group boundary as BFF, then deny only this rehearsal's
+# active synthetic events through their public transition API.
+psql -X --no-password -v ON_ERROR_STOP=1 <<'SQL'
+do $$
+declare effect record; session_hash text; state jsonb; rejected boolean; restored_event uuid;
+begin
+ select e.id into restored_event from app_private.group_events e where e.state='confirmed' and e.amount_minor=100 and exists(select 1 from app_private.participants p where p.id=any(e.involved_participants) and p.display_name like 'Backup group fixture %') order by e.created_ledger_version limit 1;
+ if restored_event is null then raise exception 'Restored group fixture missing'; end if;
+ for effect in select e.* from app_private.group_events e where e.state='confirmed' and exists(select 1 from app_private.participants p where p.id=any(e.involved_participants) and p.display_name like 'Backup group fixture %') order by e.created_ledger_version loop
+  select s.token_hash into session_hash from app_private.sessions s where s.link_id=effect.created_by and s.revoked_at is null and s.expires_at>clock_timestamp() order by s.created_at desc limit 1;
+  if session_hash is null then raise exception 'Restored group session missing'; end if;
+  perform set_config('role','cusco_bff',true);
+  state:=app_api.payment_context(session_hash);
+  if not(state ?& array['groupEvents','groupApplications','groupCredits','groupCycles']) then raise exception 'Restored group read boundary missing'; end if;
+  if effect.payment_id is not null then
+   rejected:=false;
+   begin perform app_api.mutate_payment(session_hash,gen_random_uuid(),jsonb_build_object('operation','void','id',effect.payment_id,'expectedPaymentVersion',2,'expectedLedgerVersion',state->'ledgerVersion','reason','Synthetic group compatibility')); exception when sqlstate '55000' then rejected:=true; end;
+   if not rejected then raise exception 'Legacy API detached restored group cash'; end if;
+  end if;
+  perform app_api.mutate_group_payment(session_hash,gen_random_uuid(),jsonb_build_object('operation','group-deny','id',effect.id,'expectedPaymentVersion',effect.version,'expectedLedgerVersion',state->'ledgerVersion'));
+  perform set_config('role','none',true);
+ end loop;
+ if exists(select 1 from app_private.group_events e where e.state='confirmed' and exists(select 1 from app_private.participants p where p.id=any(e.involved_participants) and p.display_name like 'Backup group fixture %')) then raise exception 'Group recovery left active rehearsal effects'; end if;
 end $$;
 SQL
 echo 'Backup/restore rehearsal passed in the existing disposable CI database.'

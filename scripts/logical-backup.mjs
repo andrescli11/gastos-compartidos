@@ -51,6 +51,11 @@ export function validateLogicalSnapshot(
       throw new Error("Invalid private recovery table.");
     seen.add(table.name);
   }
+  if (
+    seen.size !== knownNames.length ||
+    knownNames.some((name) => !seen.has(name))
+  )
+    throw new Error("Incomplete private recovery tables.");
   if (!Array.isArray(value.sequences))
     throw new Error("Missing sequence recovery metadata.");
   const seenSequences = new Set();
@@ -65,6 +70,11 @@ export function validateLogicalSnapshot(
       throw new Error("Invalid sequence recovery metadata.");
     seenSequences.add(sequence.name);
   }
+  if (
+    seenSequences.size !== knownSequences.length ||
+    knownSequences.some((name) => !seenSequences.has(name))
+  )
+    throw new Error("Incomplete private recovery sequences.");
   if (!seen.has("trip") || !seen.has("expenses") || !seen.has("payments"))
     throw new Error("Missing financial recovery tables.");
 }
