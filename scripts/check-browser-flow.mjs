@@ -49,15 +49,36 @@ try {
   const base = env.APP_URL;
 
   async function command(page, path, click) {
-    const pending = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === path &&
-        response.request().method() === "POST",
-      { timeout: 20000 },
-    );
-    const [response] = await Promise.all([pending, click()]);
-    assert.equal(response.status(), 200);
-    return response.json();
+    const label = stage;
+    let timeout;
+    try {
+      return await Promise.race([
+        (async () => {
+          const pending = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === path &&
+              response.request().method() === "POST",
+            { timeout: 20000 },
+          );
+          const [response] = await Promise.all([pending, click()]);
+          console.log(
+            `Real browser command completed action: ${label}; HTTP ${response.status()}.`,
+          );
+          assert.equal(response.status(), 200);
+          const body = await response.json();
+          console.log(`Real browser command read response: ${label}.`);
+          return body;
+        })(),
+        new Promise((_, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error("Browser command timed out.")),
+            30000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
   }
   async function enter(actor, viewport) {
     const context = await browser.newContext({ viewport });
@@ -882,11 +903,12 @@ sys.stdout.buffer.write(out.getvalue())
       const actorSession = await browserJson(opened.page, "/api/session");
       stage = "consolidated source expense confirmation";
       console.log(`Real browser flow stage: ${stage}.`);
-      await command(opened.page, "/api/expenses", () =>
+      const created = await command(opened.page, "/api/expenses", () =>
         opened.page.evaluate(
           async (data) => {
-            await fetch("/api/expenses", {
+            const response = await fetch("/api/expenses", {
               method: "POST",
+              signal: AbortSignal.timeout(15000),
               headers: {
                 "Content-Type": "application/json",
                 "X-CSRF-Token": data.csrf,
@@ -894,6 +916,10 @@ sys.stdout.buffer.write(out.getvalue())
               },
               body: JSON.stringify(data.command),
             });
+            if (!response.ok)
+              throw new Error("Fixture expense request failed.");
+            // Drain the fetch body before Playwright independently reads its response.
+            return response.json();
           },
           {
             csrf: actorSession.csrfToken,
@@ -909,6 +935,8 @@ sys.stdout.buffer.write(out.getvalue())
           },
         ),
       );
+      assert.equal(created.expense.payerId, owner.id);
+      assert.equal(created.expense.amountMinor, amountMinor);
     }
     stage = "consolidated balances read";
     console.log(`Real browser flow stage: ${stage}.`);
