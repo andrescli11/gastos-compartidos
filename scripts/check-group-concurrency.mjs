@@ -277,6 +277,10 @@ try {
       "select id from app_private.trip where id=$1 for update",
       [trip],
     );
+    await owner.query(
+      "update app_private.sessions set expires_at=clock_timestamp()+interval '2 seconds' where token_hash=$1",
+      [hashes[0]],
+    );
     await worker.query("begin");
     await worker.query("set local role cusco_bff");
     const pid = (await worker.query("select pg_backend_pid() pid")).rows[0].pid;
@@ -312,9 +316,22 @@ try {
       blocked,
       "session was initially checked before waiting on the trip lock",
     );
-    await owner.query(
-      "update app_private.sessions set expires_at=clock_timestamp()-interval '1 second' where token_hash=$1",
-      [hashes[0]],
+    let elapsed = false;
+    const expiryDeadline = Date.now() + 5000;
+    while (Date.now() < expiryDeadline) {
+      const result = await owner.query(
+        "select expires_at<=clock_timestamp() expired from app_private.sessions where token_hash=$1",
+        [hashes[0]],
+      );
+      if (result.rows[0]?.expired) {
+        elapsed = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.ok(
+      elapsed,
+      "the session expired while the worker waited on the trip",
     );
     await guardian.query("commit");
     const expired = await waiting;

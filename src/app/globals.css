@@ -2541,3 +2541,8 @@ fieldset {
 .payment-workspace .settlement-pair-card[open] .settlement-expand-label svg {
   transform: rotate(90deg);
 }
+.payment-workspace .settlement-pair-cleared {
+  color: #526257;
+  font-size: 14px;
+  font-weight: 400;
+}

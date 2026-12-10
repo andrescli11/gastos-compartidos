@@ -613,7 +613,9 @@ export default function PaymentWorkspace() {
                       !card.reconciliationRequired.PEN &&
                       !card.reconciliationRequired.USD &&
                       !legacy.some((payment) => payment.state === "pending") ? (
-                        <span className="settlement-status-badge">Saldado</span>
+                        <span className="settlement-pair-cleared">
+                          Sin saldo pendiente
+                        </span>
                       ) : null}
                       {(["PEN", "USD"] as const).map((currency) => {
                         const net = card.totals[currency],
