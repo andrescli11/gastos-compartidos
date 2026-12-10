@@ -705,7 +705,7 @@ export default function PaymentWorkspace() {
                     {card.rows.length ? (
                       <div className="settlement-table-wrap">
                         <table className="settlement-history-table">
-                          <caption>
+                          <caption className="sr-only">
                             Gastos con {name(card.counterpartyId)}
                           </caption>
                           <thead>
@@ -869,57 +869,64 @@ export default function PaymentWorkspace() {
                       </p>
                     )}
                     {card.history.length || legacy.length ? (
-                      <section
-                        className="settlement-event-list"
-                        aria-label={`Historial de pagos con ${name(card.counterpartyId)}`}
+                      <details
+                        className="settlement-event-history"
+                        open={legacy.some(
+                          (payment) => payment.state === "pending",
+                        )}
                       >
-                        <h3>Historial de pagos</h3>
-                        {card.history
-                          .filter((event) => event.source === "bilateral")
-                          .map((event) => (
-                            <div key={event.id}>
+                        <summary>Historial de pagos</summary>
+                        <section
+                          className="settlement-event-list"
+                          aria-label={`Historial de pagos con ${name(card.counterpartyId)}`}
+                        >
+                          {card.history
+                            .filter((event) => event.source === "bilateral")
+                            .map((event) => (
+                              <div key={event.id}>
+                                <span>
+                                  {dateText(event.paidOn)} ·{" "}
+                                  {BigInt(event.amountMinor) === 0n
+                                    ? "Consolidación de gastos"
+                                    : money(
+                                        event.amountMinor,
+                                        event.currency,
+                                      )}{" "}
+                                  ·{" "}
+                                  {event.state === "rejected"
+                                    ? "Pago no recibido"
+                                    : "Registrado"}
+                                </span>
+                                <button
+                                  disabled={blocked}
+                                  onClick={() => showDetail({ event })}
+                                >
+                                  Ver pago
+                                </button>
+                              </div>
+                            ))}
+                          {legacy.map((payment) => (
+                            <div key={payment.id}>
                               <span>
-                                {dateText(event.paidOn)} ·{" "}
-                                {BigInt(event.amountMinor) === 0n
-                                  ? "Consolidación de gastos"
-                                  : money(
-                                      event.amountMinor,
-                                      event.currency,
-                                    )}{" "}
-                                ·{" "}
-                                {event.state === "rejected"
-                                  ? "Pago no recibido"
-                                  : "Registrado"}
+                                {money(payment.amountMinor, payment.currency)} ·{" "}
+                                {payment.state === "pending"
+                                  ? "Pago anterior pendiente"
+                                  : payment.state === "rejected"
+                                    ? "Pago no recibido"
+                                    : payment.state === "voided"
+                                      ? "Anulado"
+                                      : "Pagado"}
                               </span>
                               <button
                                 disabled={blocked}
-                                onClick={() => showDetail({ event })}
+                                onClick={() => showDetail({ legacy: payment })}
                               >
                                 Ver pago
                               </button>
                             </div>
                           ))}
-                        {legacy.map((payment) => (
-                          <div key={payment.id}>
-                            <span>
-                              {money(payment.amountMinor, payment.currency)} ·{" "}
-                              {payment.state === "pending"
-                                ? "Pago anterior pendiente"
-                                : payment.state === "rejected"
-                                  ? "Pago no recibido"
-                                  : payment.state === "voided"
-                                    ? "Anulado"
-                                    : "Pagado"}
-                            </span>
-                            <button
-                              disabled={blocked}
-                              onClick={() => showDetail({ legacy: payment })}
-                            >
-                              Ver pago
-                            </button>
-                          </div>
-                        ))}
-                      </section>
+                        </section>
+                      </details>
                     ) : null}
                   </div>
                 </details>

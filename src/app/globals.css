@@ -1226,12 +1226,6 @@ fieldset {
   font-size: 14px;
   font-weight: 600;
 }
-.settlement-expand-label::before {
-  content: "▸ ";
-}
-.settlement-pair-card[open] .settlement-expand-label::before {
-  content: "▾ ";
-}
 .settlement-pair-body {
   padding: 0 24px 24px;
 }
@@ -2185,7 +2179,7 @@ fieldset {
   font-weight: 400;
 }
 .payment-workspace .settlement-history-table :is(th, td) {
-  padding: 10px;
+  padding: 0 10px;
   font-weight: 400;
 }
 .payment-workspace .settlement-history-table th,
@@ -2545,4 +2539,14 @@ fieldset {
   color: #526257;
   font-size: 14px;
   font-weight: 400;
+}
+.payment-workspace .settlement-event-history > summary {
+  min-height: 44px;
+  padding: 12px 0;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 400;
+}
+.payment-workspace .settlement-event-history .settlement-event-list {
+  margin-top: 0;
 }
