@@ -5,6 +5,14 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 let browser;
 let database;
 let stage = "environment";
+// Only static stage labels are emitted; fixture identities and responses stay private.
+const progress = setInterval(() => {
+  console.log(`Real browser flow stage: ${stage}.`);
+}, 30000).unref();
+const deadline = setTimeout(() => {
+  console.error(`Real browser flow timed out at ${stage} (details withheld).`);
+  process.exit(1);
+}, 300000).unref();
 try {
   const env = process.env;
   assert(
@@ -33,6 +41,8 @@ try {
     password: env.PGPASSWORD,
     ssl: false,
     connectionTimeoutMillis: 10000,
+    statement_timeout: 30000,
+    query_timeout: 35000,
   });
   await database.connect();
   browser = await chromium.launch({ headless: true });
@@ -65,7 +75,10 @@ try {
   }
   async function browserJson(page, path) {
     return page.evaluate(async (url) => {
-      const response = await fetch(url, { cache: "no-store" });
+      const response = await fetch(url, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(15000),
+      });
       if (!response.ok) throw new Error("Browser request failed.");
       return response.json();
     }, path);
@@ -336,7 +349,7 @@ assert values[0]==["Usuario","Rol","PIN"]
 assert sorted(row[2] for row in values[1:])==["000","019"]
 `,
       ],
-      { input: Buffer.concat(chunks), maxBuffer: 1024 * 1024 },
+      { input: Buffer.concat(chunks), maxBuffer: 1024 * 1024, timeout: 15000 },
     );
     assert.equal(workbookCheck.status, 0);
     const financialAfter = await database.query(
@@ -622,7 +635,7 @@ sys.stdout.buffer.write(out.getvalue())
         importedDescription,
         viewport.width === 390 ? "1.04" : "1.03",
       ],
-      { input: await template.body(), maxBuffer: 1024 * 1024 },
+      { input: await template.body(), maxBuffer: 1024 * 1024, timeout: 15000 },
     );
     assert.equal(filled.status, 0);
     stage = "Excel source upload and review";
@@ -1050,3 +1063,6 @@ sys.stdout.buffer.write(out.getvalue())
     process.exitCode = 1;
   }
 }
+
+clearInterval(progress);
+clearTimeout(deadline);
