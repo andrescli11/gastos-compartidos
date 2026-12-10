@@ -74,14 +74,27 @@ try {
     return { context, page };
   }
   async function browserJson(page, path) {
-    return page.evaluate(async (url) => {
-      const response = await fetch(url, {
-        cache: "no-store",
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!response.ok) throw new Error("Browser request failed.");
-      return response.json();
-    }, path);
+    let timeout;
+    try {
+      return await Promise.race([
+        page.evaluate(async (url) => {
+          const response = await fetch(url, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!response.ok) throw new Error("Browser request failed.");
+          return response.json();
+        }, path),
+        new Promise((_, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error("Browser read timed out.")),
+            20000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   async function pinLogin(page, actor, pin, expectedStatus = 200) {
@@ -856,14 +869,19 @@ sys.stdout.buffer.write(out.getvalue())
     assert(updatedPosition);
     assert.equal(updatedPosition.remainingMinor, "0");
 
-    stage = "consolidated group expense sources";
+    stage = "consolidated third participant session";
+    console.log(`Real browser flow stage: ${stage}.`);
     const cBrowser = await enter(c, viewport);
     for (const [owner, opened, beneficiary, amountMinor] of [
       [b, bBrowser, a, "10000"],
       [c, cBrowser, b, "15000"],
       [a, aBrowser, c, "8000"],
     ]) {
+      stage = "consolidated source actor session";
+      console.log(`Real browser flow stage: ${stage}.`);
       const actorSession = await browserJson(opened.page, "/api/session");
+      stage = "consolidated source expense confirmation";
+      console.log(`Real browser flow stage: ${stage}.`);
       await command(opened.page, "/api/expenses", () =>
         opened.page.evaluate(
           async (data) => {
@@ -892,11 +910,17 @@ sys.stdout.buffer.write(out.getvalue())
         ),
       );
     }
+    stage = "consolidated balances read";
+    console.log(`Real browser flow stage: ${stage}.`);
     const balancesBeforeGroup = await browserJson(
       adminBrowser.page,
       "/api/summary",
     );
+    stage = "consolidated navigation";
+    console.log(`Real browser flow stage: ${stage}.`);
     await adminBrowser.page.goto(`${base}/pagos?vista=consolidado&moneda=PEN`);
+    stage = "consolidated participant selection";
+    console.log(`Real browser flow stage: ${stage}.`);
     await adminBrowser.page
       .getByLabel("Participante para liquidar", { exact: true })
       .selectOption(a.id);
@@ -904,7 +928,11 @@ sys.stdout.buffer.write(out.getvalue())
       name: "Saldos consolidados",
       exact: true,
     });
+    stage = "consolidated panel ready";
+    console.log(`Real browser flow stage: ${stage}.`);
     await groupPanel.waitFor();
+    stage = "consolidated ledger read";
+    console.log(`Real browser flow stage: ${stage}.`);
     const groupBefore = await browserJson(adminBrowser.page, "/api/payments");
     const groupTransfer = groupPanel
       .getByRole("region", { name: "Pagos consolidados", exact: true })
