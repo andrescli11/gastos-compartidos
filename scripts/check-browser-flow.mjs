@@ -97,14 +97,16 @@ try {
   async function browserJson(page, path) {
     let timeout;
     try {
-      return await Promise.race([
+      const result = await Promise.race([
         page.evaluate(async (url) => {
           const response = await fetch(url, {
             cache: "no-store",
             signal: AbortSignal.timeout(15000),
           });
-          if (!response.ok) throw new Error("Browser request failed.");
-          return response.json();
+          return {
+            status: response.status,
+            body: response.ok ? await response.json() : null,
+          };
         }, path),
         new Promise((_, reject) => {
           timeout = setTimeout(
@@ -113,6 +115,10 @@ try {
           );
         }),
       ]);
+      if (result.status !== 200)
+        console.error(`Real browser read returned HTTP ${result.status}.`);
+      assert.equal(result.status, 200);
+      return result.body;
     } finally {
       clearTimeout(timeout);
     }
@@ -157,6 +163,10 @@ try {
     { width: 390, height: 844 },
   ]) {
     stage = "fixtures";
+    // Independent viewport fixtures share this one guarded disposable database.
+    // Reset only their quota counters, rather than accumulating both full flows
+    // inside a production-sized minute. Runtime limits remain unchanged.
+    await database.query("delete from app_private.rate_limits");
     const suffix = randomUUID();
     const actors = [
       {
