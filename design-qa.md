@@ -32,6 +32,6 @@ Capturas en seis anchos sin desbordamiento del documento ni errores de página/c
 
 ## Hallazgos y límites
 
-Sin P0/P1/P2 visuales pendientes. Una edición real posterior a la referencia cambia un importe USD; la implementación refleja la consulta actual, sin fijar cantidades de la imagen. Las capturas verifican la interfaz local con lecturas interceptadas; no demuestran una escritura en producción. La publicación requiere todavía los gates remotos completos, revisión independiente y migración respaldada.
+Sin P0/P1/P2 visuales pendientes. Una edición real posterior a la referencia cambia un importe USD; la implementación refleja la consulta actual, sin fijar cantidades de la imagen. Las capturas verifican la interfaz local con lecturas interceptadas; no demuestran una escritura en producción. Los gates remotos, la revisión independiente y la migración respaldada se documentan en `docs/17-release-verification.md` y en el PR de publicación.
 
 final result: passed
