@@ -175,9 +175,19 @@ export function createApi(deps: ApiDependencies) {
             paymentId: p.id,
             codes: paymentConfirmationWarnings(ledger, p.id),
           }));
+        const summary = summarizePaymentLedger(ledger);
+        const closed =
+          summary.closed &&
+          (context.positions ?? []).every(
+            (position) => BigInt(position.remainingMinor) === 0n,
+          ) &&
+          (context.groupCredits ?? []).every(
+            (credit) => BigInt(credit.amountMinor) === 0n,
+          ) &&
+          !(context.reconciliationRequired ?? []).length;
         return jsonResponse({
           context,
-          summary: summarizePaymentLedger(ledger),
+          summary: { ...summary, netBalanced: summary.closed, closed },
           warnings,
         });
       }

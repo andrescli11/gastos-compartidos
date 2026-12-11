@@ -1,33 +1,37 @@
-# Gastos: reparto desplegable — verificación visual
+# Saldos: Por persona y Consolidado — verificación visual
 
 ## Evidencia
 
-- Fuente aprobada: `/workspace/generated_images/exec-6237f14a-992f-4ccd-8721-1735b5b67b1c.png` (1487 × 1058 px).
-- Implementación: `/workspace/exports/repartos-qa/gastos-1440.png`, ruta `/gastos`, viewport CSS 1440 × 1024, deviceScaleFactor 1, captura de página completa.
-- Comparación conjunta: `/workspace/exports/repartos-qa/comparison-final.png`. Ambas imágenes se normalizan proporcionalmente a 720 px de ancho, sin deformar ni recortar el contenido. La página implementada puede extenderse verticalmente: las acciones conservan áreas de 44 px.
-- Vistas adicionales: `gastos-900.png`, `gastos-390.png` y `gastos-320.png` en el mismo directorio, viewport de 1024 px de alto y densidad 1.
-- Estado: sesión participante, Gastos activo, filtros cerrados, diez filas, dos repartos abiertos y ocho cerrados. Las capturas privadas permanecen fuera de Git.
-- Revisión de detalle: textos, encabezados de los siete participantes y valores se inspeccionan en la captura desktop sin reducir; en móvil se comprueba la lista de reparto y los controles en la captura de 320 px.
+- Fuente Consolidado: `/workspace/generated_images/exec-9beb50b4-affd-4dc4-99dd-858dddb470b7.png`, 1586 × 992 px.
+- Fuente Por persona: `/workspace/generated_images/exec-376d1c71-e4c1-4b8e-b572-ad9610b07e20.png`, 1105 × 1424 px.
+- Implementación: `/workspace/exports/consolidado-qa/`, capturas `consolidado-1586.png` y `por-persona-abierto-1105.png`. Viewports CSS iguales a cada fuente y deviceScaleFactor 1.
+- Comparaciones conjuntas: `comparison-group-final.png` y `comparison-person-final.png`, ambas fuentes e implementación escaladas proporcionalmente al mismo ancho de presentación. Se inspeccionan también originales sin reducir.
+- Recapturas: 1440/900/390/320 px, alto 1024 px, densidad 1; 1105 y 1586 conservan el alto de su fuente. Estados cerrado y con Andrés desplegado, misma sesión participante y moneda que la referencia.
+- La consulta privada de solo lectura, versión 28, alimenta respuestas interceptadas del navegador. El capturador prohíbe escrituras. Datos, imágenes y respuestas permanecen fuera de Git; no se creó otra base.
 
 ## Historial de comparación
 
-1. Primera comparación conjunta: `comparison.png`. P2: tipografía de tabla demasiado pequeña y filas con espacio vertical adicional. Se aumentó de 14 a 16 px y se retiró el padding vertical de las celdas principales, conservando los controles de 44 px. Se trasladó la leyenda al pie y se retiró el footer anterior que no figuraba en el diseño.
-2. Comparación posterior: `comparison-final.png`, más recapturas desktop/móvil. Resueltos los desajustes de lectura y ritmo. La leyenda del pie usa texto simple, sin heredar la presentación de los totales.
+1. P2: flecha duplicada al expandir por reglas CSS antiguas; eliminados los glifos heredados, conservando el icono Phosphor.
+2. P2: historial repetido y espacio vertical excesivo en el card abierto. Se compactaron las celdas y se agrupó el historial bajo un desplegable independiente. Los pendientes anteriores mantienen ese historial abierto para su resolución.
+3. P2: «Saldado» heredaba una etiqueta de estado extensa. Se reemplazó por texto «Sin saldo pendiente», con jerarquía secundaria.
+4. Comparación final y recapturas: resueltos los hallazgos. No hay modal accidental en el estado de card abierto. Se conserva el área de interacción de 44 px.
 
 ## Superficies verificadas
 
-- **Tipografía:** Georgia regular para marca; Arial para interfaz. Tabla 16 px, título 28 px sin negrita fuerte, acciones y etiquetas de menor jerarquía. En móvil nombres de gasto de 16 px y peso 500.
-- **Espacio y estructura:** columna Reparto primero, flechas centradas, subtabla inmediatamente bajo su gasto y a todo el ancho. Selector de vistas y registro se mantienen en el encabezado fijo. Totales al pie. Las diferencias menores de altura frente a la imagen generada mantienen las áreas de interacción accesibles.
-- **Color:** fondo crema, texto verde oscuro, divisores suaves y fondo claro de reparto. Columna propia resaltada; identificación adicional «tú» para lectores de pantalla.
-- **Imagen:** se conserva el retrato suministrado de la app, con fondo negro y máscara circular. La aproximación del retrato en el mock no sustituye el archivo aprobado. Iconos Phosphor, sin imitaciones CSS ni glifos.
-- **Contenido:** Mostrar repartos/Ocultar repartos, Reparto, Pagado por, monedas originales y guion de no participación. Sin Origen, KPI personales ni modal de reparto. Buscar por descripción dentro del campo; filtros cerrados al entrar.
+- **Tipografía:** Georgia regular para la marca; Arial 14–16 px para interfaz, título 28 px y pesos 400/500 para evitar competencia visual. Importes y nombres no usan negritas pesadas. Los diseños generados tenían algunos pesos mayores; prevalece la petición de reducir el peso visual.
+- **Estructura:** cards completos por persona; detalle firmado y gastos pagados tachados; totales personales al pie. Consolidado sitúa tabla y Pagos consolidados en paralelo en laptop, apilados en móvil. La tabla tiene desplazamiento interno en pantallas estrechas; el documento no se desborda. Header fijo, vistas y registro separados.
+- **Color:** crema, verde oscuro y bordes suaves; identificación propia, pendiente y pagado con texto adicional, sin depender solo del color.
+- **Activos:** retrato original aprobado, fondo negro y recorte circular; iconos Phosphor. No se sustituye el logo por la aproximación generada de las referencias.
+- **Contenido:** Por persona / Consolidado, Resumen de saldos, Saldos pendientes antes de consolidar, Por cobrar / Por pagar / Saldo final y Pagos consolidados. Dos controles de detalle por fila cuando existen importes. Sin sección duplicada de cuentas originales. Fecha de pago opcional y detalle de fuentes revisadas.
 
 ## Comprobaciones funcionales
 
-Expansión individual por teclado, control general en estado mixto/abierto/cerrado, conservación de selección al filtrar, siete participantes, PEN/USD y céntimos exactos, área de toque mínima de 44 px, acciones autorizadas y ausencia de escritura al consultar reparto. Recorrido de edición y modal de alta conservados. Capturas a 1440/900/390/320 px: sin desbordamiento del documento ni errores de página. La subtabla puede desplazarse dentro de su región en laptops estrechas.
+202 casos Playwright de escritorio/móvil aprobados tras los ajustes: navegación y URL, autorización de CTA, desglose accesible por teclado, monedas, revisión antes de escribir, registro y rechazo, ciclos sin efectivo, recuperación incierta e interacción de gastos/repartos. Las pruebas HTTP y PostgreSQL reales y la revisión financiera independiente mantienen su gate separado antes de producción.
 
-## Hallazgos y limitaciones
+Capturas en seis anchos sin desbordamiento del documento ni errores de página/consola. En móvil los gastos del card se adaptan a filas etiquetadas y el resumen consolidado se desplaza dentro de su región. El historial plegado mantiene acceso a pagos anteriores sin duplicar el bloque principal.
 
-Sin P0/P1/P2 pendientes en la tabla. La evidencia local utiliza respuestas privadas interceptadas; no requiere otra base ni escribe movimientos en Supabase. El despliegue mantiene sus gates de CI y revisión independiente. Esta entrega no incluye la consolidación financiera del grupo en curso.
+## Hallazgos y límites
+
+Sin P0/P1/P2 visuales pendientes. Una edición real posterior a la referencia cambia un importe USD; la implementación refleja la consulta actual, sin fijar cantidades de la imagen. Las capturas verifican la interfaz local con lecturas interceptadas; no demuestran una escritura en producción. Los gates remotos, la revisión independiente y la migración respaldada se documentan en `docs/17-release-verification.md` y en el PR de publicación.
 
 final result: passed

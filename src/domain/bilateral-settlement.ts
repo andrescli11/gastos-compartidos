@@ -29,7 +29,7 @@ export type BilateralHistory = {
 };
 export type BilateralRow = {
   id: string;
-  kind: "expense" | "reconciliation";
+  kind: "expense" | "reconciliation" | "group-credit";
   expenseId: string | null;
   description: string;
   spentOn: string | null;
@@ -40,6 +40,7 @@ export type BilateralRow = {
   state: "pending" | "paid";
   rejected: boolean;
   eventId: string | null;
+  groupEventId: string | null;
   paymentId: string | null;
   paidOn: string | null;
 };
@@ -93,6 +94,7 @@ function history(context: PaymentContext): BilateralHistory[] {
   );
   for (const p of context.payments) {
     if (
+      p.groupEventId ||
       linked.has(p.id) ||
       (p.bilateralEventId && result.some((e) => e.id === p.bilateralEventId))
     )
@@ -197,7 +199,7 @@ export function bilateralCards(
   const reconciliation =
     context.reconciliationRequired ??
     context.payments.flatMap((p) => {
-      if (p.state !== "confirmed") return [];
+      if (p.state !== "confirmed" || p.groupEventId) return [];
       const allocated = (p.expenseAllocations ?? []).reduce(
         (sum, a) => sum + BigInt(a.amountMinor),
         0n,
@@ -246,6 +248,43 @@ export function bilateralCards(
         const confirming = paid
           ? (related.find((e) => e.state === "confirmed") ?? null)
           : null;
+        const currentVersion = context.expenses.find(
+          (e) => e.id === p.expenseId,
+        )?.version;
+        const groupRelated = [...(context.groupEvents ?? [])]
+          .reverse()
+          .filter(
+            (event) =>
+              event.currency === p.currency &&
+              event.sources.some(
+                (source) =>
+                  source.expenseId === p.expenseId &&
+                  source.version === currentVersion,
+              ) &&
+              event.allocations.some(
+                (allocation) =>
+                  allocation.expenseId === p.expenseId &&
+                  allocation.senderId === p.senderId &&
+                  allocation.receiverId === p.receiverId,
+              ),
+          );
+        const applicationIds = new Set(
+          (context.groupApplications ?? [])
+            .filter(
+              (application) =>
+                application.expenseId === p.expenseId &&
+                application.senderId === p.senderId &&
+                application.receiverId === p.receiverId &&
+                application.currency === p.currency,
+            )
+            .map((application) => application.eventId),
+        );
+        const currentGroup = paid
+          ? [...(context.groupEvents ?? [])]
+              .reverse()
+              .find((event) => applicationIds.has(event.id))
+          : undefined;
+        const latestGroup = currentGroup ?? groupRelated[0];
         card.rows.push({
           id: `expense:${p.expenseId}:${p.senderId}`,
           kind: "expense",
@@ -256,12 +295,44 @@ export function bilateralCards(
           amountMinor: BigInt(p.amountMinor) * sign,
           remainingMinor: remaining,
           state: paid ? "paid" : "pending",
-          rejected: !paid && latest?.state === "rejected",
+          rejected:
+            !paid &&
+            (latestGroup
+              ? latestGroup.state === "rejected"
+              : latest?.state === "rejected"),
           eventId: (confirming ?? latest)?.id ?? null,
+          groupEventId: latestGroup?.id ?? null,
           paymentId: (confirming ?? latest)?.paymentId ?? null,
-          paidOn: confirming?.paidOn ?? null,
+          paidOn: currentGroup?.paidOn ?? confirming?.paidOn ?? null,
         });
         card.totals[p.currency] += remaining;
+      }
+      for (const credit of (context.groupCredits ?? []).filter((credit) =>
+        pair(credit.senderId, credit.receiverId),
+      )) {
+        const amount =
+          BigInt(credit.amountMinor) *
+          (credit.receiverId === participantId ? 1n : -1n);
+        const event = context.groupEvents?.find(
+          (event) => event.id === credit.eventId,
+        );
+        card.rows.push({
+          id: `group-credit:${credit.eventId}`,
+          kind: "group-credit",
+          expenseId: null,
+          description: "Crédito por pago consolidado",
+          spentOn: null,
+          currency: credit.currency,
+          amountMinor: amount,
+          remainingMinor: amount,
+          state: "pending",
+          rejected: false,
+          eventId: null,
+          groupEventId: credit.eventId,
+          paymentId: event?.paymentId ?? null,
+          paidOn: event?.paidOn ?? null,
+        });
+        card.totals[credit.currency] += amount;
       }
       for (const [index, p] of reconciliation
         .filter((p) => pair(p.senderId, p.receiverId))
@@ -283,6 +354,7 @@ export function bilateralCards(
           state: "pending",
           rejected: false,
           eventId: null,
+          groupEventId: null,
           paymentId: null,
           paidOn: null,
         });

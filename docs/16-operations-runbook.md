@@ -1,5 +1,13 @@
 # Operación y recuperación
 
+## Recuperación de saldos consolidados del grupo
+
+Los eventos de grupo, sus fuentes versionadas, asignaciones y efectivo vinculado se recuperan juntos. La validación del respaldo exige exactamente las tablas y secuencias conocidas para su commit de esquema; una copia incompleta se rechaza antes de sustituir datos. El ensayo lógico compara además `payment_ledger_json` antes/después con efectivo de grupo confirmado, rechazado y un evento sin efectivo.
+
+Después del primer evento de grupo no usar como rollback una publicación que desconozca `groupCredits`, `groupApplications` y la recuperación de eventos. El contrato v1 protege las escrituras incompatibles, pero una interfaz antigua no explica los créditos residuales. Conservar una publicación compatible y corregir hacia adelante. «No recibí este pago» o «Revertir consolidación» revierten el evento desde la API autorizada, conservando los demás pagos; borrar tablas o editar gastos no es un procedimiento de reversión.
+
+Los fixtures de restauración y sus denegaciones de limpieza se ejecutan únicamente en la instancia efímera existente de CI. No usar estos scripts ni sus sesiones sintéticas en Supabase real.
+
 ## Entorno y límites
 
 Un único Supabase real contiene el viaje. El proyecto Vercel con nombre histórico

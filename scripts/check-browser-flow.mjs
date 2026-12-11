@@ -5,6 +5,14 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 let browser;
 let database;
 let stage = "environment";
+// Only static stage labels are emitted; fixture identities and responses stay private.
+const progress = setInterval(() => {
+  console.log(`Real browser flow stage: ${stage}.`);
+}, 30000).unref();
+const deadline = setTimeout(() => {
+  console.error(`Real browser flow timed out at ${stage} (details withheld).`);
+  process.exit(1);
+}, 300000).unref();
 try {
   const env = process.env;
   assert(
@@ -33,21 +41,44 @@ try {
     password: env.PGPASSWORD,
     ssl: false,
     connectionTimeoutMillis: 10000,
+    statement_timeout: 30000,
+    query_timeout: 35000,
   });
   await database.connect();
   browser = await chromium.launch({ headless: true });
   const base = env.APP_URL;
 
   async function command(page, path, click) {
-    const pending = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === path &&
-        response.request().method() === "POST",
-      { timeout: 20000 },
-    );
-    const [response] = await Promise.all([pending, click()]);
-    assert.equal(response.status(), 200);
-    return response.json();
+    const label = stage;
+    let timeout;
+    try {
+      return await Promise.race([
+        (async () => {
+          const pending = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === path &&
+              response.request().method() === "POST",
+            { timeout: 20000 },
+          );
+          const [response] = await Promise.all([pending, click()]);
+          console.log(
+            `Real browser command completed action: ${label}; HTTP ${response.status()}.`,
+          );
+          assert.equal(response.status(), 200);
+          const body = await response.json();
+          console.log(`Real browser command read response: ${label}.`);
+          return body;
+        })(),
+        new Promise((_, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error("Browser command timed out.")),
+            30000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
   }
   async function enter(actor, viewport) {
     const context = await browser.newContext({ viewport });
@@ -64,11 +95,33 @@ try {
     return { context, page };
   }
   async function browserJson(page, path) {
-    return page.evaluate(async (url) => {
-      const response = await fetch(url, { cache: "no-store" });
-      if (!response.ok) throw new Error("Browser request failed.");
-      return response.json();
-    }, path);
+    let timeout;
+    try {
+      const result = await Promise.race([
+        page.evaluate(async (url) => {
+          const response = await fetch(url, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(15000),
+          });
+          return {
+            status: response.status,
+            body: response.ok ? await response.json() : null,
+          };
+        }, path),
+        new Promise((_, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error("Browser read timed out.")),
+            20000,
+          );
+        }),
+      ]);
+      if (result.status !== 200)
+        console.error(`Real browser read returned HTTP ${result.status}.`);
+      assert.equal(result.status, 200);
+      return result.body;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   async function pinLogin(page, actor, pin, expectedStatus = 200) {
@@ -110,6 +163,10 @@ try {
     { width: 390, height: 844 },
   ]) {
     stage = "fixtures";
+    // Independent viewport fixtures share this one guarded disposable database.
+    // Reset only their quota counters, rather than accumulating both full flows
+    // inside a production-sized minute. Runtime limits remain unchanged.
+    await database.query("delete from app_private.rate_limits");
     const suffix = randomUUID();
     const actors = [
       {
@@ -123,12 +180,17 @@ try {
         token: randomBytes(32).toString("base64url"),
       },
       {
+        id: randomUUID(),
+        name: `Browser C ${suffix}`,
+        token: randomBytes(32).toString("base64url"),
+      },
+      {
         id: null,
         name: "Browser admin",
         token: randomBytes(32).toString("base64url"),
       },
     ];
-    const [a, b, admin] = actors;
+    const [a, b, c, admin] = actors;
     const trip = "00000000-0000-4000-8000-000000000001";
     await database.query("begin");
     for (const actor of actors) {
@@ -331,7 +393,7 @@ assert values[0]==["Usuario","Rol","PIN"]
 assert sorted(row[2] for row in values[1:])==["000","019"]
 `,
       ],
-      { input: Buffer.concat(chunks), maxBuffer: 1024 * 1024 },
+      { input: Buffer.concat(chunks), maxBuffer: 1024 * 1024, timeout: 15000 },
     );
     assert.equal(workbookCheck.status, 0);
     const financialAfter = await database.query(
@@ -483,7 +545,11 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
       stage = "bilateral payment registration";
       const pair = bBrowser.page
         .locator("details.settlement-pair-card")
-        .filter({ hasText: `Liquidación con ${a.name}` });
+        .filter({
+          has: bBrowser.page
+            .locator(".settlement-pair-heading")
+            .filter({ hasText: a.name }),
+        });
       await pair.locator(".settlement-pair-heading").click();
       await pair
         .getByRole("button", { name: "Registrar pago PEN", exact: true })
@@ -613,7 +679,7 @@ sys.stdout.buffer.write(out.getvalue())
         importedDescription,
         viewport.width === 390 ? "1.04" : "1.03",
       ],
-      { input: await template.body(), maxBuffer: 1024 * 1024 },
+      { input: await template.body(), maxBuffer: 1024 * 1024, timeout: 15000 },
     );
     assert.equal(filled.status, 0);
     stage = "Excel source upload and review";
@@ -746,7 +812,11 @@ sys.stdout.buffer.write(out.getvalue())
     if (bilateralUi) {
       const pair = aBrowser.page
         .locator("details.settlement-pair-card")
-        .filter({ hasText: `Liquidación con ${b.name}` });
+        .filter({
+          has: aBrowser.page
+            .locator(".settlement-pair-heading")
+            .filter({ hasText: b.name }),
+        });
       await pair.locator(".settlement-pair-heading").click();
       const row = pair
         .getByRole("row")
@@ -830,7 +900,210 @@ sys.stdout.buffer.write(out.getvalue())
     assert(updatedPosition);
     assert.equal(updatedPosition.remainingMinor, "0");
 
-    for (const opened of [adminBrowser, aBrowser, bBrowser])
+    stage = "consolidated third participant session";
+    console.log(`Real browser flow stage: ${stage}.`);
+    const cBrowser = await enter(c, viewport);
+    for (const [owner, opened, beneficiary, amountMinor] of [
+      [b, bBrowser, a, "10000"],
+      [c, cBrowser, b, "15000"],
+      [a, aBrowser, c, "8000"],
+    ]) {
+      stage = "consolidated source actor session";
+      console.log(`Real browser flow stage: ${stage}.`);
+      const actorSession = await browserJson(opened.page, "/api/session");
+      stage = "consolidated source expense confirmation";
+      console.log(`Real browser flow stage: ${stage}.`);
+      const created = await command(opened.page, "/api/expenses", () =>
+        opened.page.evaluate(
+          async (data) => {
+            const response = await fetch("/api/expenses", {
+              method: "POST",
+              signal: AbortSignal.timeout(15000),
+              headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": data.csrf,
+                "Idempotency-Key": crypto.randomUUID(),
+              },
+              body: JSON.stringify(data.command),
+            });
+            if (!response.ok)
+              throw new Error("Fixture expense request failed.");
+            // Drain the fetch body before Playwright independently reads its response.
+            return response.json();
+          },
+          {
+            csrf: actorSession.csrfToken,
+            command: {
+              operation: "create",
+              payerId: owner.id,
+              description: `Group source ${suffix} ${amountMinor}`,
+              spentOn: "2026-10-30",
+              currency: "PEN",
+              amountMinor,
+              splits: [{ participantId: beneficiary.id, amountMinor }],
+            },
+          },
+        ),
+      );
+      assert.equal(created.expense.payerId, owner.id);
+      assert.equal(created.expense.amountMinor, amountMinor);
+    }
+    stage = "consolidated balances read";
+    console.log(`Real browser flow stage: ${stage}.`);
+    const balancesBeforeGroup = await browserJson(
+      adminBrowser.page,
+      "/api/summary",
+    );
+    stage = "consolidated navigation";
+    console.log(`Real browser flow stage: ${stage}.`);
+    await adminBrowser.page.goto(`${base}/pagos?vista=consolidado&moneda=PEN`);
+    const groupPanel = adminBrowser.page.getByRole("region", {
+      name: "Saldos consolidados",
+      exact: true,
+    });
+    stage = "consolidated panel ready";
+    console.log(`Real browser flow stage: ${stage}.`);
+    await groupPanel.waitFor();
+    stage = "consolidated ledger read";
+    console.log(`Real browser flow stage: ${stage}.`);
+    const groupBefore = await browserJson(adminBrowser.page, "/api/payments");
+    const groupTransfer = groupPanel
+      .getByRole("region", { name: "Pagos consolidados", exact: true })
+      .locator(".group-transfer")
+      .filter({ hasText: a.name })
+      .first();
+    stage = "consolidated group payment review";
+    await groupTransfer
+      .getByRole("button", { name: "Registrar pago", exact: true })
+      .click();
+    const groupModal = adminBrowser.page.getByRole("dialog", {
+      name: "Registrar pago consolidado",
+      exact: true,
+    });
+    await groupModal.waitFor();
+    assert.equal(
+      (await browserJson(adminBrowser.page, "/api/payments")).context.payments
+        .length,
+      groupBefore.context.payments.length,
+    );
+    await groupModal
+      .getByLabel("Fecha del pago (opcional)", { exact: true })
+      .fill("2026-11-01");
+    stage = "consolidated group payment confirmation";
+    const groupResult = await command(adminBrowser.page, "/api/payments", () =>
+      groupModal
+        .getByRole("button", {
+          name: "Confirmar pago consolidado",
+          exact: true,
+        })
+        .click(),
+    );
+    const groupAfter = await browserJson(adminBrowser.page, "/api/payments");
+    const groupEvent = groupResult.context.groupEvents.find(
+      (event) =>
+        !groupBefore.context.groupEvents.some(
+          (before) => before.id === event.id,
+        ),
+    );
+    assert(groupEvent && groupEvent.state === "confirmed");
+    assert(
+      groupAfter.context.groupEvents.some(
+        (event) => event.id === groupEvent.id && event.state === "confirmed",
+      ),
+    );
+    const groupCash = groupAfter.context.payments.find(
+      (payment) => payment.id === groupEvent.paymentId,
+    );
+    assert(groupCash && groupCash.state === "confirmed");
+    assert.equal(groupCash.senderId, a.id);
+    assert.equal(groupCash.groupEventId, groupEvent.id);
+    assert.equal(groupCash.paidOn, "2026-11-01");
+    assert(
+      BigInt(groupCash.amountMinor) > 0n &&
+        BigInt(groupCash.amountMinor) <= 2000n,
+    );
+    assert.equal(
+      groupAfter.context.payments.length,
+      groupBefore.context.payments.length + 1,
+    );
+    assert(groupEvent.sources.length > 0);
+    assert(
+      !groupAfter.context.reconciliationRequired.some(
+        (item) => item.senderId === a.id || item.receiverId === a.id,
+      ),
+    );
+
+    stage = "consolidated group history and denial review";
+    const groupHistory = groupPanel
+      .getByRole("region", {
+        name: "Historial de pagos consolidados",
+        exact: true,
+      })
+      .locator("li")
+      .filter({ hasText: a.name });
+    await groupHistory
+      .getByRole("button", { name: "Ver pago consolidado", exact: true })
+      .click();
+    const groupDetail = adminBrowser.page.getByRole("dialog", {
+      name: "Detalle del pago consolidado",
+      exact: true,
+    });
+    await groupDetail
+      .getByRole("button", { name: "No recibí este pago", exact: true })
+      .click();
+    const groupDeny = adminBrowser.page.getByRole("dialog", {
+      name: "Revisar pago no recibido",
+      exact: true,
+    });
+    await groupDeny.waitFor();
+    assert.equal(
+      (
+        await browserJson(adminBrowser.page, "/api/payments")
+      ).context.groupEvents.find((event) => event.id === groupEvent.id).state,
+      "confirmed",
+    );
+    stage = "consolidated group denial confirmation";
+    await command(adminBrowser.page, "/api/payments", () =>
+      groupDeny
+        .getByRole("button", {
+          name: "Confirmar pago no recibido",
+          exact: true,
+        })
+        .click(),
+    );
+    const groupRejected = await browserJson(adminBrowser.page, "/api/payments");
+    assert.equal(
+      groupRejected.context.groupEvents.find(
+        (event) => event.id === groupEvent.id,
+      ).state,
+      "rejected",
+    );
+    assert.equal(
+      groupRejected.context.payments.find(
+        (payment) => payment.id === groupCash.id,
+      ).state,
+      "rejected",
+    );
+    assert.equal(
+      groupRejected.context.payments.length,
+      groupAfter.context.payments.length,
+    );
+    const balancesAfterGroup = await browserJson(
+      adminBrowser.page,
+      "/api/summary",
+    );
+    for (const currency of ["PEN", "USD"]) {
+      const normalized = (value) =>
+        [...value[currency].balances].sort((left, right) =>
+          left.participantId.localeCompare(right.participantId),
+        );
+      assert.deepEqual(
+        normalized(balancesAfterGroup.summary),
+        normalized(balancesBeforeGroup.summary),
+      );
+    }
+
+    for (const opened of [adminBrowser, aBrowser, bBrowser, cBrowser])
       await opened.context.close();
   }
   console.log(
@@ -851,3 +1124,6 @@ sys.stdout.buffer.write(out.getvalue())
     process.exitCode = 1;
   }
 }
+
+clearInterval(progress);
+clearTimeout(deadline);
