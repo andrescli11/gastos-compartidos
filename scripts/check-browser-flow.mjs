@@ -947,11 +947,6 @@ sys.stdout.buffer.write(out.getvalue())
     stage = "consolidated navigation";
     console.log(`Real browser flow stage: ${stage}.`);
     await adminBrowser.page.goto(`${base}/pagos?vista=consolidado&moneda=PEN`);
-    stage = "consolidated participant selection";
-    console.log(`Real browser flow stage: ${stage}.`);
-    await adminBrowser.page
-      .getByLabel("Participante para liquidar", { exact: true })
-      .selectOption(a.id);
     const groupPanel = adminBrowser.page.getByRole("region", {
       name: "Saldos consolidados",
       exact: true,
