@@ -261,3 +261,11 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 **Deudas de terceros:** la segunda revisión independiente mostró que una corrección entre dos personas podía ser absorbida por un pago de grupo anterior y cambiar a quién le debe una tercera, sin alterar el neto de nadie. Cada pago de grupo guarda ahora en `reviewed_credits` los saldos por corrección que existían al registrarse y solo puede usar esos. Los pagos de grupo anteriores a la migración no usan ninguno. Se conserva el comportamiento previo cuando lo corregido es un gasto cubierto por el propio pago de grupo.
 
 **Consentimiento para unirse a un espacio:** el propietario lo dejó en el backlog. Riesgo aceptado mientras el administrador sea el único que crea usuarios: quien crea un espacio puede agregar a cualquier persona con acceso y compensar con un gasto propio lo que le debe en otro. Debe implementarse antes de abrir la app a personas que no se conocen.
+
+## ADR035 — Ruta de navegación e imagen de cada espacio
+
+**Decisión del propietario:** dentro de un espacio se muestra la ruta «Inicio › espacio › vista», con un enlace directo al inicio en todas las vistas. Respeta las mismas protecciones de cambios sin guardar que el resto de la navegación. En móvil se omite el nombre del espacio, que ya es el título. Cada espacio puede tener una imagen como la de Adiós Yacolino; sin ella se muestra su inicial.
+
+**Imagen:** el navegador recorta el centro y la reduce a un JPEG de 256 píxeles, lo que descarta los metadatos de la foto, como la ubicación. PostgreSQL la guarda en `space_images`, limita su tamaño a 64 KB y solo admite JPEG. No se usa un almacenamiento externo ni direcciones públicas. Solo quien creó el espacio puede cambiarla o quitarla; solo sus miembros pueden leerla. La imagen de Adiós Yacolino sigue siendo la aprobada en ADR030, porque ese espacio no tiene dueño.
+
+**Migración y rollback:** `20261226000006_space_images.sql` es aditiva y debe aplicarse antes de publicar. La app anterior ignora la versión de imagen que añade el inicio.

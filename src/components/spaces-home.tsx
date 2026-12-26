@@ -19,6 +19,7 @@ import {
   type PendingOperation,
 } from "@/domain/pending-operation";
 import AccountControls from "./account-controls";
+import { reduceImage, SpaceImage } from "./space-image";
 import { currentMonth } from "./space-client";
 import styles from "./spaces-home.module.css";
 
@@ -27,6 +28,8 @@ export type Space = {
   name: string;
   kind: "personal" | "shared";
   owner: boolean;
+  /** Version of the current image. */
+  image?: string | null;
 };
 type Expense = {
   id: string;
@@ -73,6 +76,7 @@ type Panel =
   | { kind: "detail" }
   | { kind: "add" }
   | { kind: "create" }
+  | { kind: "created"; id: string }
   | { kind: "balance"; person: Balance; currency: Currency };
 
 const currencies = ["PEN", "USD"] as const;
@@ -306,10 +310,13 @@ function DashboardLists({
               href={`/espacios/${space.id}`}
               hidden={index >= limits.spaces && !expanded.spaces}
             >
-              <strong title={space.name}>{space.name}</strong>
-              <small>
-                {space.kind === "personal" ? "Privado" : "Compartido"}
-              </small>
+              <SpaceImage space={space} />
+              <span>
+                <strong title={space.name}>{space.name}</strong>
+                <small>
+                  {space.kind === "personal" ? "Privado" : "Compartido"}
+                </small>
+              </span>
             </Link>
           ))}
         </div>
@@ -470,10 +477,25 @@ export default function SpacesHome() {
     setBusy(true);
     setError("");
     try {
+      const file = fields.get("image");
+      const data =
+        file instanceof File && file.size ? await reduceImage(file) : null;
       const result = await spaceCommand<{ id: string }>(state.csrfToken, key, {
         operation: "create",
         name: fields.get("name"),
       });
+      if (data)
+        try {
+          await spaceCommand(state.csrfToken, crypto.randomUUID(), {
+            operation: "image",
+            space: result.id,
+            data,
+          });
+        } catch {
+          // The space already exists: never offer to create it again.
+          setPanel({ kind: "created", id: result.id });
+          return;
+        }
       router.push(`/espacios/${result.id}`);
     } catch (cause) {
       setError((cause as Error).message);
@@ -659,7 +681,9 @@ export default function SpacesHome() {
                 ? "Elige el espacio del gasto"
                 : panel.kind === "create"
                   ? "Crear espacio"
-                  : panel.person.name
+                  : panel.kind === "created"
+                    ? "Espacio creado"
+                    : panel.person.name
           }
           onClose={() => {
             setPanel(null);
@@ -739,10 +763,24 @@ export default function SpacesHome() {
                   }}
                 />
               </label>
+              <label>
+                Imagen (opcional){" "}
+                <input name="image" type="file" accept="image/*" />
+              </label>
               <button className={styles.primary} disabled={busy}>
                 Crear espacio
               </button>
             </form>
+          )}
+          {panel.kind === "created" && (
+            <>
+              <p role="alert">
+                No se pudo guardar la imagen. Puedes agregarla desde el espacio.
+              </p>
+              <Link className={styles.link} href={`/espacios/${panel.id}`}>
+                Abrir espacio
+              </Link>
+            </>
           )}
           {panel.kind === "balance" && (
             <>

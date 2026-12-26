@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const spaces = Array.from({ length: 11 }, (_, index) => ({
   id: "10000000-0000-4000-8000-" + String(index).padStart(12, "0"),
@@ -279,4 +279,134 @@ test("quien creó el espacio agrega personas y registra sus gastos, no los de ot
     "disabled",
     "",
   );
+});
+
+async function openSpace(page: Page, over: object = {}) {
+  let image: string | null = null;
+  const commands: Record<string, unknown>[] = [];
+  await page.route("**/api/spaces**", (route) => {
+    if (route.request().method() === "POST") {
+      const command = route.request().postDataJSON();
+      commands.push(command);
+      image = command.data ? "50000000-0000-4000-8000-000000000001" : null;
+      return route.fulfill({ json: { image } });
+    }
+    if (new URL(route.request().url()).searchParams.has("image"))
+      return route.fulfill({
+        contentType: "image/jpeg",
+        path: "public/images/yacolino-256.jpg",
+      });
+    return route.fulfill({
+      json: home({ spaces: [{ ...spaces[2], image, ...over }] }),
+    });
+  });
+  await page.route("**/api/session", (route) =>
+    route.fulfill({
+      json: {
+        role: "participant",
+        participantId: own,
+        csrfToken: csrf,
+        participants: [{ id: own, displayName: "Dueña" }],
+      },
+    }),
+  );
+  await page.route("**/api/expenses", (route) =>
+    route.fulfill({ json: { expenses: [] } }),
+  );
+  await page.route("**/api/imports**", (route) =>
+    route.fulfill({ json: { jobs: [] } }),
+  );
+  await page.goto("/espacios/" + spaces[2].id);
+  return commands;
+}
+
+test("la ruta del espacio regresa al inicio y protege los cambios sin guardar", async ({
+  page,
+}) => {
+  await openSpace(page, { name: "Un espacio con un nombre largo ".repeat(2) });
+  const trail = page.getByRole("navigation", { name: "Ruta" });
+  await expect(trail.locator("[aria-current=page]")).toHaveText("Gastos");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.goto("/espacios/" + spaces[2].id + "/nuevo");
+  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Cena");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await trail.getByRole("link", { name: "Inicio", exact: true }).click();
+  await expect(page).toHaveURL(/nuevo$/);
+  page.once("dialog", (dialog) => dialog.accept());
+  await trail.getByRole("link", { name: "Inicio", exact: true }).click();
+  await expect(page).toHaveURL("/");
+});
+
+test("quien creó el espacio cambia su imagen, reducida en el dispositivo", async ({
+  page,
+}) => {
+  const commands = await openSpace(page);
+  const logo = page.locator(".trip-logo");
+  await expect(logo).toHaveText("C");
+  await expect(page.getByLabel("Imagen del espacio")).toBeHidden();
+  await page
+    .getByLabel("Imagen del espacio")
+    .setInputFiles("public/images/yacolino.png");
+  await expect(page.getByText("Imagen guardada.")).toBeVisible();
+  const sent = Buffer.from(commands[0].data as string, "base64");
+  expect(sent.subarray(0, 3).toString("hex")).toBe("ffd8ff");
+  expect(sent.length).toBeLessThan(65536);
+  await expect(logo).toHaveAttribute("src", /image=.*&v=5/);
+  expect(
+    await logo.evaluate((item: HTMLImageElement) => item.naturalWidth),
+  ).toBe(256);
+  await page.getByLabel("Imagen del espacio").setInputFiles({
+    name: "foto.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("no es una imagen"),
+  });
+  await expect(page.getByText(/No se pudo leer la imagen/)).toBeVisible();
+  expect(commands).toHaveLength(1);
+  await page.getByRole("button", { name: "Quitar imagen" }).click();
+  await expect(logo).toHaveText("C");
+  expect(commands[1]).toEqual({
+    operation: "image",
+    space: spaces[2].id,
+    data: null,
+  });
+});
+
+test("un miembro que no creó el espacio no ve controles de imagen", async ({
+  page,
+}) => {
+  await openSpace(page, { owner: false });
+  await expect(page.locator(".trip-logo")).toBeVisible();
+  await expect(page.getByRole("button", { name: /imagen/i })).toHaveCount(0);
+});
+
+test("si falla la imagen al crear, el espacio no se vuelve a crear", async ({
+  page,
+}) => {
+  const operations: string[] = [];
+  await page.route("**/api/spaces**", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: home() });
+    const { operation } = route.request().postDataJSON();
+    operations.push(operation);
+    return operation === "create"
+      ? route.fulfill({ json: { id: spaces[2].id } })
+      : route.fulfill({ status: 503, json: { error: "Falla" } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "+ Crear espacio" }).click();
+  await page.getByLabel("Nombre").fill("Oficina");
+  await page
+    .getByLabel("Imagen (opcional)")
+    .setInputFiles("public/images/yacolino.png");
+  await page
+    .getByRole("button", { name: "Crear espacio", exact: true })
+    .click();
+  await expect(
+    page.getByRole("link", { name: "Abrir espacio" }),
+  ).toHaveAttribute("href", "/espacios/" + spaces[2].id);
+  expect(operations).toEqual(["create", "image"]);
 });

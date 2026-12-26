@@ -6,6 +6,7 @@ import {
   errorResponse,
   HttpError,
   jsonResponse,
+  privateHeaders,
   readJson,
   requireOrigin,
 } from "./http";
@@ -32,6 +33,12 @@ const command = z.discriminatedUnion("operation", [
     space: id,
     person: id,
     guest: z.string().trim().min(1).max(100).optional(),
+  }),
+  z.strictObject({
+    operation: z.literal("image"),
+    space: id,
+    /** Reduced JPEG, or null to remove it. PostgreSQL enforces the byte limit. */
+    data: z.base64().max(87384).nullable(),
   }),
   z.strictObject({
     operation: z.literal("account"),
@@ -98,6 +105,21 @@ export async function spacesApi(request: Request) {
             id.parse(query.get("space")),
           ]),
         });
+      if (query.has("image")) {
+        const image = (await rpc(
+          "select app_api.space_image($1,$2) as result",
+          [hash, id.parse(query.get("image"))],
+        )) as Buffer | null;
+        if (!image) throw new HttpError(404, "Este espacio no tiene imagen.");
+        // The address carries the version, so a new image is a new address.
+        return new Response(new Uint8Array(image), {
+          headers: {
+            ...privateHeaders,
+            "Content-Type": "image/jpeg",
+            "Cache-Control": "private, max-age=604800, immutable",
+          },
+        });
+      }
       if (query.has("person"))
         return jsonResponse({
           review: await rpc(
@@ -133,6 +155,14 @@ export async function spacesApi(request: Request) {
           input.space,
           input.person,
           input.guest ?? null,
+        ]),
+      );
+    if (input.operation === "image")
+      return jsonResponse(
+        await rpc("select app_api.space_image_set($1,$2,$3) as result", [
+          hash,
+          input.space,
+          input.data === null ? null : Buffer.from(input.data, "base64"),
         ]),
       );
     if (input.operation === "account") {
