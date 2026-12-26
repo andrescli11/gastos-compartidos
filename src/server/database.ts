@@ -9,7 +9,7 @@ import { PaymentRepository } from "./payment-repository";
 import { AccessRepository } from "./access-repository";
 let pool: Pool | undefined;
 /** Solo servidor. Login dedicado con membresía cusco_bff, nunca postgres/service_role. */
-export function sqlExecutor(): SqlExecutor {
+export function sqlExecutor(space?: string): SqlExecutor {
   if (!pool) {
     let url: URL;
     try {
@@ -70,6 +70,10 @@ export function sqlExecutor(): SqlExecutor {
         await client.query("begin");
         // Rol fijo, sin interpolación. Cada llamada usa una conexión reservada.
         await client.query("set local role cusco_bff");
+        if (space)
+          await client.query("select set_config('app.space_id',$1,true)", [
+            space,
+          ]);
         const result = await client.query<{ result: unknown }>(text, [
           ...values,
         ]);
@@ -90,13 +94,13 @@ export function sqlExecutor(): SqlExecutor {
   return database;
 }
 
-export function expenseRepository() {
-  return new ExpenseRepository(sqlExecutor());
+export function expenseRepository(space?: string) {
+  return new ExpenseRepository(sqlExecutor(space));
 }
-export function accessRepository() {
-  return new AccessRepository(sqlExecutor());
+export function accessRepository(space?: string) {
+  return new AccessRepository(sqlExecutor(space));
 }
 
-export function paymentRepository() {
-  return new PaymentRepository(sqlExecutor());
+export function paymentRepository(space?: string) {
+  return new PaymentRepository(sqlExecutor(space));
 }

@@ -2550,3 +2550,20 @@ fieldset {
 .payment-workspace .settlement-event-history .settlement-event-list {
   margin-top: 0;
 }
+
+.space-navigation,
+.space-people {
+  max-width: 1060px;
+  width: calc(100% - 48px);
+  margin: 16px auto;
+}
+.space-navigation,
+.space-people form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.space-people form + form {
+  margin-top: 12px;
+}

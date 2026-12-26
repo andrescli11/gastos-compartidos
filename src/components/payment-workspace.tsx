@@ -1,4 +1,5 @@
 "use client";
+import { useSpaceApi } from "./space-client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CaretRightIcon } from "@phosphor-icons/react";
@@ -49,7 +50,7 @@ class ApiError extends Error {
     super(message);
   }
 }
-async function api<T>(url: string, init?: RequestInit): Promise<T> {
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
     credentials: "same-origin",
@@ -106,7 +107,17 @@ function writeView(
     `${url.pathname}${url.search}${url.hash}`,
   );
 }
-export default function PaymentWorkspace() {
+export default function PaymentWorkspace({
+  spaceId,
+}: { spaceId?: string } = {}) {
+  const scopedRequest = useSpaceApi(spaceId);
+  const api = useCallback(
+    <T,>(url: string, init?: RequestInit) =>
+      scopedRequest(request<T>, url, init),
+    [scopedRequest],
+  );
+  const pendingScope = spaceId ? (`payments:${spaceId}` as const) : "payments";
+
   const navigation = useTripNavigation();
   const revision = navigation?.revision ?? 0;
   const expireSession = navigation?.expire;
@@ -160,7 +171,7 @@ export default function PaymentWorkspace() {
         setDetail(null);
         setUncertain(false);
         try {
-          forgetPending(sessionStorage, "payments");
+          forgetPending(sessionStorage, pendingScope);
         } catch {}
         setError("La sesión terminó. Vuelve a entrar con tu enlace privado.");
       } else
@@ -170,7 +181,7 @@ export default function PaymentWorkspace() {
             : "No se pudo conectar. Inténtalo de nuevo.",
         );
     },
-    [expireSession],
+    [expireSession, pendingScope],
   );
   const load = useCallback(() => {
     const generation = ++loadGeneration.current;
@@ -182,7 +193,7 @@ export default function PaymentWorkspace() {
         const pending = await recoverPending<PaymentCommand>(
           s.csrfToken,
           sessionStorage,
-          "payments",
+          pendingScope,
         );
         if (generation !== loadGeneration.current) return;
         setSession(s);
@@ -214,7 +225,7 @@ export default function PaymentWorkspace() {
       .finally(() => {
         if (generation === loadGeneration.current) setLoading(false);
       });
-  }, [fail]);
+  }, [api, fail, pendingScope]);
   function reload() {
     setLoading(true);
     setSnapshot(null);
@@ -277,7 +288,7 @@ export default function PaymentWorkspace() {
         review,
         session.csrfToken,
         sessionStorage,
-        "payments",
+        pendingScope,
       );
       sent = true;
       await api("/api/payments", {
@@ -291,7 +302,7 @@ export default function PaymentWorkspace() {
       });
       committed = true;
       try {
-        forgetPending(sessionStorage, "payments");
+        forgetPending(sessionStorage, pendingScope);
       } catch {
         /* El servidor confirmó el resultado. */
       }
@@ -319,7 +330,7 @@ export default function PaymentWorkspace() {
         cause.code === "STALE_VERSION"
       ) {
         try {
-          forgetPending(sessionStorage, "payments");
+          forgetPending(sessionStorage, pendingScope);
         } catch {}
         setReview(null);
         setDetail(null);
@@ -342,7 +353,7 @@ export default function PaymentWorkspace() {
       } else {
         if (!wasUncertain) {
           try {
-            forgetPending(sessionStorage, "payments");
+            forgetPending(sessionStorage, pendingScope);
           } catch {}
           setReview(null);
         }
@@ -370,6 +381,13 @@ export default function PaymentWorkspace() {
       </main>
     );
   const { context, summary } = snapshot;
+  const crossSpaceHistory = (context.crossSpaceMovements ?? []).filter(
+    (movement) =>
+      session.role === "admin" ||
+      session.participantId === movement.senderId ||
+      session.participantId === movement.receiverId,
+  );
+
   const admin = session.role === "admin",
     currentParticipant = admin ? participant : (session.participantId ?? "");
   const cards = bilateralCards(context, currentParticipant);
@@ -957,6 +975,22 @@ export default function PaymentWorkspace() {
             })}
           </section>
         </>
+      )}
+      {crossSpaceHistory.length > 0 && (
+        <section className="settlement">
+          <h2>Liquidaciones entre espacios</h2>
+          <ul>
+            {crossSpaceHistory.map((movement) => (
+              <li
+                key={`${movement.receiptId}:${movement.senderId}:${movement.currency}`}
+              >
+                {name(movement.senderId)} → {name(movement.receiverId)} ·{" "}
+                {formatMoney(BigInt(movement.amountMinor), movement.currency)} ·{" "}
+                {movement.appliedOn}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       <PaymentModal
         open={!!review || !!detail}

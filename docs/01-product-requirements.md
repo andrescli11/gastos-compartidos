@@ -1,5 +1,7 @@
 # Requisitos de producto
 
+La ampliación a espacios personales y compartidos, acceso por PIN y liquidación conjunta está definida en [ADR033](decisions.md#adr033--espacios-personales-y-compartidos). Las secciones siguientes describen el origen y los recorridos del libro del viaje.
+
 ## 1. Contexto y objetivo
 
 Un grupo fijo regresó de un viaje a Cusco por la despedida de solteros de Yácole. Varias personas pagaron gastos diferentes y cada gasto puede corresponder a un subconjunto distinto del grupo.

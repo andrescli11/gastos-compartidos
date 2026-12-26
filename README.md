@@ -4,6 +4,8 @@ App privada para registrar, repartir y liquidar los gastos del único viaje a Cu
 
 **MVP operativo:** [abrir la app](https://gastos-compartidos-preview.vercel.app). Los participantes y el administrador pueden elegir su usuario e introducir su PIN de tres dígitos; los enlaces privados siguen disponibles durante la transición. El inicio abre Saldos. El encabezado compartido permite alternar Saldos y Gastos, y «Ingresar gastos» abre un modal para registro individual, por lote y desde Excel/CSV. Las URLs `/pagos` y `/gastos` conservan la vista al refrescar; `/gastos/nuevo` sigue disponible como acceso directo al formulario. El simulador independiente sigue disponible en `/simulador` y no guarda movimientos.
 
+La versión multi-espacio incorpora «Mis gastos», espacios personales y compartidos y un saldo por persona y moneda. Adiós Yacolino conserva su libro y las liquidaciones bilaterales y de grupo. La configuración y el alta de usuarios continúan mediante PIN.
+
 ## Funciones disponibles
 
 - Gastos PEN/USD con reparto igual o personalizado, revisión, edición y anulación autorizadas.

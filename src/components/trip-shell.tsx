@@ -18,8 +18,22 @@ import ImportWorkspace from "./import-workspace";
 import PinLogin from "./pin-login";
 import { recoverPending } from "@/domain/pending-operation";
 
-export default function TripShell({ children }: { children: ReactNode }) {
+export default function TripShell({
+  children,
+  spaceId,
+  spaceName,
+  personal = false,
+}: {
+  children: ReactNode;
+  spaceId?: string;
+  spaceName?: string;
+  personal?: boolean;
+}) {
   const pathname = usePathname();
+  const expensesPath = spaceId ? `/espacios/${spaceId}` : "/gastos";
+  const paymentsPath = spaceId ? `/espacios/${spaceId}/pagos` : "/pagos";
+  const entryPath = spaceId ? `/espacios/${spaceId}/nuevo` : "/gastos/nuevo";
+  const pendingScope = spaceId ? (`imports:${spaceId}` as const) : "imports";
   const [session, setSession] = useState<
     (SessionContext & { csrfToken: string }) | null
   >(null);
@@ -42,9 +56,7 @@ export default function TripShell({ children }: { children: ReactNode }) {
     setSession(null);
     setEntryOpen(false);
     setUnauthorized(true);
-    setError(
-      "La sesión terminó. Vuelve a ingresar con tu PIN o enlace privado.",
-    );
+    setError("La sesión terminó. Vuelve a ingresar con tu PIN.");
   }, []);
   const navigation = useMemo(
     () => ({ revision, register, expire }),
@@ -53,6 +65,7 @@ export default function TripShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     void fetch("/api/session", {
+      ...(spaceId ? { headers: { "X-Space-Id": spaceId } } : {}),
       credentials: "same-origin",
       cache: "no-store",
     })
@@ -72,9 +85,9 @@ export default function TripShell({ children }: { children: ReactNode }) {
           const pending = await recoverPending(
             data.csrfToken,
             sessionStorage,
-            "imports",
+            pendingScope,
           );
-          if (active && pending && window.location.pathname !== "/gastos/nuevo")
+          if (active && pending && window.location.pathname !== entryPath)
             setEntryOpen(true);
         }
       })
@@ -90,7 +103,7 @@ export default function TripShell({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [entryPath, pendingScope, spaceId]);
   const canLeave = () => [...guards.current].every((guard) => guard());
   async function logout() {
     if (!session || loggingOut || !canLeave()) return;
@@ -138,29 +151,31 @@ export default function TripShell({ children }: { children: ReactNode }) {
       ? "Administrador"
       : session.participants.find((p) => p.id === session.participantId)
           ?.displayName;
-  const entryRoute = pathname === "/gastos/nuevo";
+  const entryRoute = pathname === entryPath;
   return (
     <TripNavigation.Provider value={navigation}>
       <div className="trip-shell">
         <header className="trip-header">
           <div className="trip-header-inner">
             <Link
-              href="/pagos"
+              href="/"
               className="trip-brand"
               aria-label="Inicio"
               onNavigate={(event) => {
                 if (!canLeave()) event.preventDefault();
               }}
             >
-              <Image
-                src="/images/yacolino.png"
-                alt=""
-                width={72}
-                height={72}
-                className="trip-logo"
-                priority
-              />
-              <h1>Adiós Yacolino</h1>
+              {(!spaceId || spaceName === "Adiós Yacolino") && (
+                <Image
+                  src="/images/yacolino.png"
+                  alt=""
+                  width={72}
+                  height={72}
+                  className="trip-logo"
+                  priority
+                />
+              )}
+              <h1>{spaceName ?? "Adiós Yacolino"}</h1>
             </Link>
             <div className="trip-account">
               <span className="trip-account-name" title={name}>
@@ -191,19 +206,25 @@ export default function TripShell({ children }: { children: ReactNode }) {
             </div>
             <div className="trip-actions">
               <nav className="trip-view-selector" aria-label="Vistas del viaje">
+                {!personal && (
+                  <Link
+                    href={paymentsPath}
+                    aria-current={
+                      pathname === paymentsPath ? "page" : undefined
+                    }
+                    onNavigate={(event) => {
+                      if (!canLeave()) event.preventDefault();
+                    }}
+                  >
+                    Saldos
+                  </Link>
+                )}
                 <Link
-                  href="/pagos"
-                  aria-current={pathname === "/pagos" ? "page" : undefined}
-                  onNavigate={(event) => {
-                    if (!canLeave()) event.preventDefault();
-                  }}
-                >
-                  Saldos
-                </Link>
-                <Link
-                  href="/gastos"
+                  href={expensesPath}
                   aria-current={
-                    pathname.startsWith("/gastos") ? "page" : undefined
+                    pathname === expensesPath || pathname === entryPath
+                      ? "page"
+                      : undefined
                   }
                   onNavigate={(event) => {
                     if (!canLeave()) event.preventDefault();
@@ -239,6 +260,9 @@ export default function TripShell({ children }: { children: ReactNode }) {
         {children}
         {entryOpen ? (
           <ImportWorkspace
+            spaceId={spaceId}
+            spaceName={spaceName}
+            personal={personal}
             modal
             returnFocusRef={entryTrigger}
             onClose={() => setEntryOpen(false)}

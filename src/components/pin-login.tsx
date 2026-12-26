@@ -64,7 +64,7 @@ export default function PinLogin() {
         );
         return;
       }
-      window.location.replace("/pagos");
+      window.location.replace("/");
     } catch {
       setError("No se pudo conectar. Inténtalo de nuevo.");
     } finally {
@@ -82,9 +82,9 @@ export default function PinLogin() {
         height={72}
         priority
       />
-      <h1>Adiós Yacolino</h1>
+      <h1>Gastos compartidos</h1>
       <section className="pin-login-card" aria-labelledby="pin-login-title">
-        <h2 id="pin-login-title">Ingresa a las cuentas del viaje</h2>
+        <h2 id="pin-login-title">Ingresa a tus espacios</h2>
         {loading ? <p role="status">Cargando usuarios…</p> : null}
         {error ? (
           <p role="alert" id="pin-login-error" className="error">
@@ -92,10 +92,7 @@ export default function PinLogin() {
           </p>
         ) : null}
         {!loading && !error && !users.length ? (
-          <p>
-            El administrador todavía no ha configurado los PIN. Puedes seguir
-            entrando con tu enlace privado.
-          </p>
+          <p>El administrador todavía no ha configurado los PIN.</p>
         ) : null}
         <form onSubmit={submit}>
           <fieldset disabled={loading || busy || !users.length}>

@@ -1,0 +1,846 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import { formatMoney, type Currency } from "@/domain/money";
+import {
+  forgetPending,
+  recoverPending,
+  rememberPending,
+  type PendingOperation,
+} from "@/domain/pending-operation";
+import { currentMonth } from "./space-client";
+import styles from "./spaces-home.module.css";
+
+export type Space = {
+  id: string;
+  name: string;
+  kind: "personal" | "shared";
+  owner: boolean;
+};
+type Expense = {
+  id: string;
+  spaceId: string;
+  spaceName: string;
+  description: string;
+  date: string;
+  currency: Currency;
+  amountMinor: string;
+  shareMinor: string;
+};
+type Balance = {
+  id: string;
+  name: string;
+  PEN: string;
+  USD: string;
+  spaceCount: number;
+  spaceName: string;
+};
+type Dashboard = {
+  displayName: string;
+  admin: boolean;
+  spaces: Space[];
+  expenses: Expense[];
+  balances: Balance[];
+};
+type State = { dashboard: Dashboard; csrfToken: string };
+type Review = {
+  currency: Currency;
+  otherId: string;
+  netMinor: string;
+  blocked: boolean;
+  spaces: { id: string; name: string; amountMinor: string }[];
+};
+type Settlement = {
+  operation: "settle";
+  person: string;
+  currency: Currency;
+  review: Review;
+};
+type Panel =
+  | { kind: "detail" }
+  | { kind: "add" }
+  | { kind: "create" }
+  | { kind: "account" }
+  | { kind: "balance"; person: Balance; currency: Currency };
+
+const currencies = ["PEN", "USD"] as const;
+const monthFormat = new Intl.DateTimeFormat("es-PE", {
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const currentYear = Number(currentMonth().slice(0, 4));
+const monthOptions = Array.from({ length: currentYear - 1998 }, (_, offset) => {
+  const year = currentYear + 1 - offset;
+  return {
+    year,
+    months: Array.from({ length: 12 }, (_, index) => {
+      const label = monthFormat.format(new Date(Date.UTC(year, index, 1)));
+      return {
+        value: `${year}-${String(index + 1).padStart(2, "0")}`,
+        label: label.charAt(0).toUpperCase() + label.slice(1),
+      };
+    }),
+  };
+});
+const scope = "cross-space" as const;
+const detail = (value: string, currency: Currency) => {
+  const amount = BigInt(value);
+  return (
+    (amount < 0n ? "Le debes " : "Te debe ") +
+    formatMoney(amount < 0n ? -amount : amount, currency)
+  );
+};
+
+export class SpaceError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function spaceApi<T>(
+  query = "",
+  options?: RequestInit,
+): Promise<T> {
+  const response = await fetch("/api/spaces" + query, {
+    cache: "no-store",
+    ...options,
+  });
+  const data = await response.json();
+  if (!response.ok)
+    throw new SpaceError(
+      data.error ?? "No se pudo completar la operación.",
+      response.status,
+      data.code,
+    );
+  return data;
+}
+
+export function spaceCommand<T>(
+  csrfToken: string,
+  key: string,
+  command: object,
+) {
+  return spaceApi<T>("", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": csrfToken,
+      "Idempotency-Key": key,
+    },
+    body: JSON.stringify(command),
+  });
+}
+
+function Modal({
+  title,
+  children,
+  onClose,
+  locked = false,
+}: {
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+  locked?: boolean;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const target = dialog.current;
+    target?.showModal();
+    return () => target?.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className={styles.modal}
+      aria-labelledby="spaces-dialog-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!locked) onClose();
+      }}
+    >
+      <div className={styles.heading}>
+        <h2 id="spaces-dialog-title">{title}</h2>
+        <button className={styles.link} onClick={onClose} disabled={locked}>
+          Cerrar
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+function DashboardLists({
+  spaces,
+  balances,
+  onChoose,
+  onCreate,
+}: {
+  spaces: Space[];
+  balances: Balance[];
+  onChoose: (balance: Balance, currency: Currency) => void;
+  onCreate: () => void;
+}) {
+  const page = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const balanceList = useRef<HTMLUListElement>(null);
+  const [limits, setLimits] = useState({ spaces: 0, balances: 0 });
+  const [expanded, setExpanded] = useState({ spaces: false, balances: false });
+
+  useLayoutEffect(() => {
+    const root = page.current?.parentElement;
+    const cards = Array.from(grid.current?.children ?? []) as HTMLElement[];
+    const rows = Array.from(
+      balanceList.current?.children ?? [],
+    ) as HTMLElement[];
+    if (!root || !grid.current) return;
+    const container = grid.current;
+    function measure() {
+      // Try complete rows using the actual rendered heights. The heading and
+      // controls remain in flow, including when text wraps at larger zoom.
+      const saved = [...cards, ...rows].map((item) => item.hidden);
+      const show = (items: HTMLElement[], count: number) =>
+        items.forEach((item, index) => {
+          item.hidden = index >= count;
+        });
+      const fits = () =>
+        root!.getBoundingClientRect().bottom + window.scrollY <=
+        document.documentElement.clientHeight;
+      const columns = Math.max(
+        1,
+        getComputedStyle(container).gridTemplateColumns.split(" ").length,
+      );
+      const firstRow = Math.min(cards.length, columns);
+      show(rows, 0);
+      show(cards, firstRow);
+      let visibleSpaces = fits() ? firstRow : 0;
+      show(cards, visibleSpaces);
+      let visibleBalances = 0;
+      for (let count = 1; count <= Math.min(3, rows.length); count++) {
+        show(rows, count);
+        if (!fits()) break;
+        visibleBalances = count;
+      }
+      show(rows, visibleBalances);
+      for (
+        let count = visibleSpaces + columns;
+        visibleSpaces > 0 && visibleSpaces < cards.length;
+        count += columns
+      ) {
+        show(cards, Math.min(count, cards.length));
+        if (!fits()) break;
+        visibleSpaces = Math.min(count, cards.length);
+      }
+      [...cards, ...rows].forEach((item, index) => {
+        item.hidden = saved[index];
+      });
+      setLimits((old) =>
+        old.spaces === visibleSpaces && old.balances === visibleBalances
+          ? old
+          : { spaces: visibleSpaces, balances: visibleBalances },
+      );
+    }
+    let frame = requestAnimationFrame(measure);
+    const resize = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+    window.addEventListener("resize", resize);
+    return () => {
+      window.removeEventListener("resize", resize);
+      cancelAnimationFrame(frame);
+    };
+  }, [spaces, balances]);
+
+  const moreSpaces = limits.spaces < spaces.length,
+    moreBalances = limits.balances < balances.length;
+  return (
+    <div ref={page}>
+      <section className={styles.section} aria-labelledby="spaces-title">
+        <div className={styles.heading}>
+          <div className={styles.headingActions}>
+            <h2 id="spaces-title">Tus espacios</h2>
+            {moreSpaces && (
+              <button
+                type="button"
+                className={styles.link}
+                aria-controls="dashboard-spaces"
+                aria-expanded={expanded.spaces}
+                onClick={() =>
+                  setExpanded({ ...expanded, spaces: !expanded.spaces })
+                }
+              >
+                {expanded.spaces
+                  ? "Mostrar menos espacios"
+                  : limits.spaces
+                    ? "Mostrar más espacios"
+                    : "Mostrar espacios"}
+              </button>
+            )}
+          </div>
+          <button type="button" className={styles.secondary} onClick={onCreate}>
+            + Crear espacio
+          </button>
+        </div>
+        <div ref={grid} id="dashboard-spaces" className={styles.grid}>
+          {spaces.map((space, index) => (
+            <Link
+              key={space.id}
+              className={styles.card}
+              href={`/espacios/${space.id}`}
+              hidden={index >= limits.spaces && !expanded.spaces}
+            >
+              <strong title={space.name}>{space.name}</strong>
+              <small>
+                {space.kind === "personal" ? "Privado" : "Compartido"}
+              </small>
+            </Link>
+          ))}
+        </div>
+      </section>
+      <section className={styles.section} aria-labelledby="balances-title">
+        <div className={styles.headingActions}>
+          <h2 id="balances-title">Saldos</h2>
+          {moreBalances && (
+            <button
+              type="button"
+              className={styles.link}
+              aria-controls="dashboard-balances"
+              aria-expanded={expanded.balances}
+              onClick={() =>
+                setExpanded({ ...expanded, balances: !expanded.balances })
+              }
+            >
+              {expanded.balances
+                ? "Mostrar menos saldos"
+                : limits.balances
+                  ? "Mostrar más saldos"
+                  : "Mostrar saldos"}
+            </button>
+          )}
+        </div>
+        <p className={styles.caption}>
+          {balances.length
+            ? "Pendientes al día de hoy"
+            : "No tienes saldos pendientes."}
+        </p>
+        <ul
+          ref={balanceList}
+          id="dashboard-balances"
+          className={styles.balances}
+        >
+          {balances.map((balance, index) => (
+            <li
+              key={balance.id}
+              hidden={index >= limits.balances && !expanded.balances}
+            >
+              <span>
+                <strong>{balance.name}</strong>{" "}
+                <small>
+                  {balance.spaceCount === 1
+                    ? balance.spaceName
+                    : `${balance.spaceCount} espacios`}
+                </small>
+              </span>
+              <div className={styles.balanceActions}>
+                {currencies
+                  .filter((currency) => balance[currency] !== "0")
+                  .map((currency) => (
+                    <button
+                      key={currency}
+                      type="button"
+                      className={styles.link}
+                      onClick={() => onChoose(balance, currency)}
+                    >
+                      {detail(balance[currency], currency)}
+                    </button>
+                  ))}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+export default function SpacesHome() {
+  const router = useRouter();
+  const [month, setMonth] = useState(currentMonth);
+  const [state, setState] = useState<State | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [review, setReview] = useState<Review | null>(null);
+  const [pending, setPending] = useState<PendingOperation<Settlement> | null>(
+    null,
+  );
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const requestKey = useRef<string | null>(null);
+
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const fresh = await spaceApi<State>("?month=" + month, { signal });
+        if (!signal?.aborted) setState(fresh);
+      } catch (cause) {
+        if (signal?.aborted) return;
+        if (cause instanceof SpaceError && cause.status === 401) {
+          window.location.replace("/entrar");
+          return;
+        }
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "No se pudo cargar el inicio.",
+        );
+      }
+    },
+    [month],
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.resolve().then(() => load(controller.signal));
+    return () => controller.abort();
+  }, [load]);
+  useEffect(() => {
+    if (!state?.csrfToken) return;
+    let active = true;
+    void recoverPending<Settlement>(
+      state.csrfToken,
+      sessionStorage,
+      scope,
+    ).then((saved) => {
+      if (active && saved) setPending(saved);
+    });
+    return () => {
+      active = false;
+    };
+  }, [state?.csrfToken]);
+
+  function open(value: Panel) {
+    requestKey.current = null;
+    setError("");
+    setMessage("");
+    setPanel(value);
+  }
+  async function selectBalance(person: Balance, currency: Currency) {
+    if (pending) {
+      setError("Resuelve la liquidación pendiente antes de iniciar otra.");
+      return;
+    }
+    open({ kind: "balance", person, currency });
+    setReview(null);
+    setBusy(true);
+    try {
+      setReview(
+        (
+          await spaceApi<{ review: Review }>(
+            `?person=${person.id}&currency=${currency}`,
+          )
+        ).review,
+      );
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function submitForm(
+    event: FormEvent<HTMLFormElement>,
+    operation: "create" | "account",
+  ) {
+    event.preventDefault();
+    if (!state || busy) return;
+    const fields = new FormData(event.currentTarget);
+    const key = (requestKey.current ??= crypto.randomUUID());
+    setBusy(true);
+    setError("");
+    try {
+      const result = await spaceCommand<{ id: string }>(state.csrfToken, key, {
+        operation,
+        name: fields.get("name"),
+        ...(operation === "account" ? { pin: fields.get("pin") } : {}),
+      });
+      if (operation === "create") {
+        router.push(`/espacios/${result.id}`);
+        return;
+      }
+      setPanel(null);
+      setMessage("Usuario creado.");
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function settle(plan?: Review) {
+    if (!state || busy || (!plan && !pending)) return;
+    const operation = pending ?? {
+      key: crypto.randomUUID(),
+      command: {
+        operation: "settle" as const,
+        person: plan!.otherId,
+        currency: plan!.currency,
+        review: plan!,
+      },
+    };
+    setBusy(true);
+    setError("");
+    try {
+      // Keep the exact reviewed plan and idempotency key if the request outcome is unknown.
+      await rememberPending(operation, state.csrfToken, sessionStorage, scope);
+      setPending(operation);
+      await spaceCommand(state.csrfToken, operation.key, operation.command);
+      forgetPending(sessionStorage, scope);
+      setPending(null);
+      setPanel(null);
+      setMessage("Liquidación registrada.");
+      await load();
+    } catch (cause) {
+      if (
+        cause instanceof SpaceError &&
+        (cause.code === "STALE_VERSION" || [400, 403].includes(cause.status))
+      ) {
+        forgetPending(sessionStorage, scope);
+        setPending(null);
+        setReview(null);
+      }
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function logout() {
+    if (!state) return;
+    try {
+      const response = await fetch("/api/access/logout", {
+        method: "POST",
+        headers: { "X-CSRF-Token": state.csrfToken },
+      });
+      if (!response.ok) throw new Error("No se pudo cerrar la sesión.");
+      window.location.replace("/entrar");
+    } catch (cause) {
+      setError((cause as Error).message);
+    }
+  }
+
+  const data = state?.dashboard;
+  const totals = data?.expenses.reduce(
+    (acc, expense) => {
+      acc[expense.currency] += BigInt(expense.shareMinor);
+      return acc;
+    },
+    { PEN: 0n, USD: 0n },
+  );
+  const currentReview = pending?.command.review ?? review;
+  return (
+    <div className={styles.page}>
+      <div className={styles.top}>
+        <div className={styles.wrap}>
+          <span className={styles.brand}>Gastos compartidos</span>
+          {data && (
+            <div className={styles.headingActions}>
+              {data.admin && (
+                <button
+                  className={styles.link}
+                  onClick={() => open({ kind: "account" })}
+                >
+                  Crear usuario
+                </button>
+              )}
+              {data.admin && (
+                <Link className={styles.link} href="/administrar/pines">
+                  Gestionar PIN
+                </Link>
+              )}
+              <button className={styles.link} onClick={() => void logout()}>
+                Cerrar sesión
+              </button>
+              <button
+                className={styles.primary}
+                onClick={() => open({ kind: "add" })}
+              >
+                + Agregar gasto
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+      <main className={styles.wrap}>
+        <section aria-labelledby="my-expenses">
+          <div className={styles.heading}>
+            <div className={styles.headingActions}>
+              <h1 id="my-expenses">Mis gastos</h1>
+              {data && (
+                <button
+                  className={styles.link}
+                  onClick={() => open({ kind: "detail" })}
+                >
+                  Ver detalle de gastos
+                </button>
+              )}
+            </div>
+            <select
+              aria-label="Mes de gastos"
+              value={month}
+              onChange={(event) => setMonth(event.target.value)}
+            >
+              {monthOptions.map(({ year, months }) => (
+                <optgroup key={year} label={String(year)}>
+                  {months.map(({ value, label }) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+          {totals && (
+            <>
+              <p className={styles.amountLabel}>Tu gasto del mes</p>
+              <div className={styles.amounts}>
+                {currencies.map((currency) => (
+                  <span key={currency}>
+                    {formatMoney(totals[currency], currency)}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+        {!data && !error && <p role="status">Cargando tus espacios…</p>}
+        {data && (
+          <DashboardLists
+            spaces={data.spaces}
+            balances={data.balances}
+            onCreate={() => open({ kind: "create" })}
+            onChoose={(person, currency) =>
+              void selectBalance(person, currency)
+            }
+          />
+        )}
+        {!panel && error && (
+          <p role="alert">
+            {error}{" "}
+            <button className={styles.link} onClick={() => void load()}>
+              Reintentar
+            </button>
+          </p>
+        )}
+        {message && <p role="status">{message}</p>}
+        {!panel && pending && (
+          <p>
+            <button
+              className={styles.link}
+              onClick={() =>
+                setPanel({
+                  kind: "balance",
+                  person: {
+                    id: pending.command.person,
+                    name: "Liquidación pendiente",
+                    PEN: "0",
+                    USD: "0",
+                    spaceCount: 0,
+                    spaceName: "",
+                  },
+                  currency: pending.command.currency,
+                })
+              }
+            >
+              Recuperar liquidación
+            </button>
+          </p>
+        )}
+      </main>
+      {panel && (
+        <Modal
+          title={
+            panel.kind === "detail"
+              ? "Detalle de gastos"
+              : panel.kind === "add"
+                ? "Elige el espacio del gasto"
+                : panel.kind === "create"
+                  ? "Crear espacio"
+                  : panel.kind === "account"
+                    ? "Crear usuario"
+                    : panel.person.name
+          }
+          onClose={() => {
+            setPanel(null);
+            setError("");
+          }}
+          locked={busy}
+        >
+          {error && <p role="alert">{error}</p>}
+          {panel.kind === "detail" &&
+            (data?.expenses.length ? (
+              <ul className={styles.detailList}>
+                {data.expenses.map((expense) => (
+                  <li key={expense.id}>
+                    <details>
+                      <summary>
+                        {expense.description} ·{" "}
+                        {formatMoney(
+                          BigInt(expense.shareMinor),
+                          expense.currency,
+                        )}
+                      </summary>
+                      <p>
+                        {expense.date} · {expense.spaceName}
+                      </p>
+                      <p>
+                        Importe total{" "}
+                        {formatMoney(
+                          BigInt(expense.amountMinor),
+                          expense.currency,
+                        )}{" "}
+                        · Tu parte{" "}
+                        {formatMoney(
+                          BigInt(expense.shareMinor),
+                          expense.currency,
+                        )}
+                      </p>
+                      <Link
+                        className={styles.link}
+                        href={`/espacios/${expense.spaceId}`}
+                      >
+                        Abrir espacio
+                      </Link>
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>Sin gastos en este mes.</p>
+            ))}
+          {panel.kind === "add" && (
+            <ul className={styles.detailList}>
+              {data?.spaces.map((space) => (
+                <li key={space.id}>
+                  <Link
+                    className={styles.link}
+                    href={`/espacios/${space.id}/nuevo`}
+                  >
+                    {space.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {(panel.kind === "create" || panel.kind === "account") && (
+            <form
+              className={styles.form}
+              onSubmit={(event) =>
+                void submitForm(
+                  event,
+                  panel.kind === "create" ? "create" : "account",
+                )
+              }
+            >
+              <label>
+                Nombre{" "}
+                <input
+                  name="name"
+                  required
+                  maxLength={panel.kind === "create" ? 80 : 100}
+                  onChange={() => {
+                    requestKey.current = null;
+                  }}
+                />
+              </label>
+              {panel.kind === "account" && (
+                <label>
+                  PIN{" "}
+                  <input
+                    name="pin"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="new-password"
+                    pattern="[0-9]{3}"
+                    required
+                    maxLength={3}
+                    onChange={() => {
+                      requestKey.current = null;
+                    }}
+                  />
+                </label>
+              )}
+              <button className={styles.primary} disabled={busy}>
+                {panel.kind === "create" ? "Crear espacio" : "Crear usuario"}
+              </button>
+            </form>
+          )}
+          {panel.kind === "balance" && (
+            <>
+              {busy && !currentReview && (
+                <p role="status">Cargando desglose…</p>
+              )}
+              {currentReview && (
+                <>
+                  <ul className={styles.detailList}>
+                    {currentReview.spaces.map((part) => (
+                      <li key={part.id}>
+                        <strong>{part.name}</strong> ·{" "}
+                        {part.amountMinor === "0"
+                          ? "Saldo neto cero"
+                          : detail(part.amountMinor, currentReview.currency)}
+                      </li>
+                    ))}
+                  </ul>
+                  <p>
+                    <strong>
+                      {detail(currentReview.netMinor, currentReview.currency)}
+                    </strong>
+                  </p>
+                  {currentReview.blocked ? (
+                    <p>
+                      Revisa los pagos pendientes o la configuración de los
+                      espacios antes de liquidar.
+                    </p>
+                  ) : BigInt(currentReview.netMinor) > 0n ? (
+                    <>
+                      <p>
+                        Confirma cuando hayas recibido la transferencia fuera de
+                        la app.
+                      </p>
+                      <button
+                        className={styles.primary}
+                        disabled={busy}
+                        onClick={() => void settle(currentReview)}
+                      >
+                        {pending
+                          ? "Reintentar liquidación"
+                          : "Confirmar recepción"}
+                      </button>
+                    </>
+                  ) : (
+                    <p>
+                      La persona que reciba la transferencia confirmará la
+                      liquidación.
+                    </p>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </Modal>
+      )}
+    </div>
+  );
+}

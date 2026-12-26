@@ -115,6 +115,14 @@ export type PaymentContext = {
   bilateralEvents?: BilateralSettlementEvent[];
   groupEvents?: GroupSettlementEvent[];
   groupCredits?: GroupCredit[];
+  crossSpaceMovements?: {
+    receiptId: string;
+    appliedOn: string;
+    senderId: string;
+    receiverId: string;
+    currency: "PEN" | "USD";
+    amountMinor: string;
+  }[];
   groupApplications?: GroupApplication[];
   groupCycles?: { currency: "PEN" | "USD"; participantIds: string[] }[];
 };
@@ -387,7 +395,12 @@ export function validatePaymentCommand(
 export function paymentLedger(context: PaymentContext): PaymentLedger {
   const actorConfig = context.configuration;
   return {
+    crossSpaceMovements: context.crossSpaceMovements?.map((movement) => ({
+      ...movement,
+      amountMinor: BigInt(movement.amountMinor),
+    })),
     hasConfirmedOffsets:
+      !!context.crossSpaceMovements?.length ||
       (context.groupEvents ?? []).some(
         (event) => event.state === "confirmed",
       ) ||
@@ -874,6 +887,33 @@ export function parsePaymentContext(value: unknown): PaymentContext {
     )
   )
     throw new PersistenceError("UNAVAILABLE");
+  if (value.crossSpaceMovements !== undefined) {
+    if (!Array.isArray(value.crossSpaceMovements))
+      throw new PersistenceError("UNAVAILABLE");
+    context.crossSpaceMovements = value.crossSpaceMovements.map((part) => {
+      if (
+        !object(part) ||
+        !uuid(part.receiptId) ||
+        !realDate(part.appliedOn) ||
+        !uuid(part.senderId) ||
+        !uuid(part.receiverId) ||
+        part.senderId === part.receiverId ||
+        !context.participants.includes(part.senderId) ||
+        !context.participants.includes(part.receiverId) ||
+        (part.currency !== "PEN" && part.currency !== "USD") ||
+        !positive(part.amountMinor, 36)
+      )
+        throw new PersistenceError("UNAVAILABLE");
+      return {
+        receiptId: part.receiptId,
+        appliedOn: part.appliedOn,
+        senderId: part.senderId,
+        receiverId: part.receiverId,
+        currency: part.currency,
+        amountMinor: part.amountMinor,
+      };
+    });
+  }
   if (value.groupCredits !== undefined) {
     if (!Array.isArray(value.groupCredits) || value.groupCredits.length > 20000)
       throw new PersistenceError("UNAVAILABLE");

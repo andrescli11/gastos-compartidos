@@ -38,6 +38,10 @@ export type PaymentAudit = {
 };
 export type PaymentLedger = {
   hasConfirmedOffsets?: boolean;
+  crossSpaceMovements?: readonly Pick<
+    Payment,
+    "senderId" | "receiverId" | "currency" | "amountMinor"
+  >[];
   version: number;
   configuration: SettlementConfiguration;
   configurationChosenBy: string | null;
@@ -244,6 +248,17 @@ export function paymentBalances(
     const book = books[p.currency];
     book.set(p.senderId, (book.get(p.senderId) ?? 0n) + p.amountMinor);
     book.set(p.receiverId, (book.get(p.receiverId) ?? 0n) - p.amountMinor);
+  }
+  for (const movement of ledger.crossSpaceMovements ?? []) {
+    const book = books[movement.currency];
+    book.set(
+      movement.senderId,
+      (book.get(movement.senderId) ?? 0n) + movement.amountMinor,
+    );
+    book.set(
+      movement.receiverId,
+      (book.get(movement.receiverId) ?? 0n) - movement.amountMinor,
+    );
   }
   return books;
 }

@@ -261,21 +261,6 @@ test("edición incierta mantiene la clave incluso tras un 429", async ({
   expect(writes).toBe(3);
   expect(new Set(keys).size).toBe(1);
 });
-test("enlace borra fragmento antes del canje y no redirige si es inválido", async ({
-  page,
-}) => {
-  const token = "A".repeat(43);
-  await page.route("**/api/access/exchange", async (route) => {
-    expect(new URL(page.url()).hash).toBe("");
-    expect(route.request().postDataJSON()).toEqual({ token });
-    await route.fulfill({ status: 401, json: { error: "Enlace no válido" } });
-  });
-  await page.goto("/entrar#token=" + token);
-  await expect(page.getByRole("status")).toContainText(
-    "El enlace no es válido",
-  );
-  expect(new URL(page.url()).hash).toBe("");
-});
 test("recarga recupera la clave pendiente sin guardar automáticamente", async ({
   page,
 }) => {

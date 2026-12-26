@@ -4,15 +4,15 @@ Lee `README.md` y todos los documentos de `docs/` antes de implementar. Si exist
 
 ## Misión
 
-Construir un MVP web para un único viaje fijo a Cusco. El sistema permite que un grupo fijo registre gastos en PEN y USD, los reparta entre subconjuntos de participantes y liquide deudas por gasto o de forma neta.
+Mantener el libro del viaje Adiós Yacolino y la aplicación multi-espacio de gastos personales y compartidos en PEN y USD según ADR033.
 
 ## Límites innegociables
 
-- No implementar creación de viajes, registro de usuarios, recuperación de contraseñas ni funciones comerciales.
+- El alta directa de usuarios por un administrador y la creación de espacios están permitidas por ADR033. El registro público, la recuperación de contraseñas y las funciones comerciales quedan fuera del alcance.
 - Se pueden persistir borradores privados y candidatos temporales para recuperación. No convertirlos en gastos financieros definitivos sin revisión y confirmación explícita.
 - No usar números flotantes para dinero.
 - No exponer secretos, tokens privados, imágenes bancarias ni datos personales en logs, telemetría o respuestas de error.
-- Un participante puede leer todos los gastos, pero solo crear, editar o eliminar gastos donde él es el pagador. El administrador puede gestionar todo.
+- Un participante puede leer los gastos de sus espacios compartidos y solo gestionar gastos donde él es el pagador. El administrador del viaje puede gestionar Adiós Yacolino. El espacio Personal es accesible únicamente por su propietario.
 - Toda autorización se valida en el servidor; ocultar botones en la interfaz no es un control de seguridad.
 - No cambiar el modo de liquidación ni el tipo de cambio después del primer pago confirmado, salvo que el administrador anule antes todos los pagos confirmados.
 - No realizar cambios destructivos en producción ni ampliar el alcance sin una decisión registrada.

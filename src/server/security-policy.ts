@@ -26,6 +26,8 @@ export function contentSecurityPolicy(
 export function isPrivatePage(pathname: string) {
   return (
     pathname === "/" ||
-    /^\/(?:entrar|gastos|pagos|importar|administrar|api)(?:\/|$)/.test(pathname)
+    /^\/(?:entrar|espacios|gastos|pagos|importar|administrar|api)(?:\/|$)/.test(
+      pathname,
+    )
   );
 }

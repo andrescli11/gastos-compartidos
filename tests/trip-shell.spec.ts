@@ -116,11 +116,11 @@ function mockImports(page: Page, interrupted = false) {
   return { confirmations, operations };
 }
 
-test("Saldos es inicial, las URLs conservan la vista y el encabezado persiste", async ({
+test("Las URLs del viaje conservan la vista y el encabezado persiste", async ({
   page,
 }) => {
   await mock(page);
-  await page.goto("/");
+  await page.goto("/pagos");
   await expect(page).toHaveURL(/\/pagos$/);
   const nav = page.getByRole("navigation", { name: "Vistas del viaje" });
   await expect(nav.getByRole("link")).toHaveText(["Saldos", "Gastos"]);
@@ -356,7 +356,7 @@ test("una sesión vencida en el modal retira también el contenido subyacente", 
   ).toHaveCount(0);
   await expect(
     page.getByRole("heading", {
-      name: "Ingresa a las cuentas del viaje",
+      name: "Ingresa a tus espacios",
       exact: true,
     }),
   ).toBeVisible();

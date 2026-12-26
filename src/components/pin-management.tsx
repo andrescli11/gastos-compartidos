@@ -194,7 +194,7 @@ export default function PinManagement() {
       setOwnAcknowledged(false);
       if (result.ownSessionRevoked) {
         setSnapshot(null);
-        window.location.replace("/");
+        window.location.replace("/entrar");
         return;
       }
       setMessage(
@@ -216,7 +216,7 @@ export default function PinManagement() {
         setError(
           cause.status === 403
             ? "Solo el administrador puede gestionar los PIN."
-            : "La sesión terminó. Si cambiaste tu propio PIN, entra con el nuevo PIN o con tu enlace administrativo.",
+            : "La sesión terminó. Si cambiaste tu propio PIN, entra con el nuevo PIN.",
         );
       } else if (
         cause instanceof PinRequestError &&
@@ -259,8 +259,8 @@ export default function PinManagement() {
   return (
     <main>
       <header className="payment-header">
-        <Link href="/administrar" onNavigate={guardNavigation}>
-          ← Administración
+        <Link href="/" onNavigate={guardNavigation}>
+          ← Mis gastos
         </Link>
         <h1>Gestionar PIN</h1>
       </header>
@@ -313,10 +313,6 @@ export default function PinManagement() {
               </>
             ) : null}
           </section>
-          <p>
-            Los enlaces privados actuales siguen disponibles durante la
-            transición.
-          </p>
           <form
             className="editor expense-fields"
             onSubmit={(event) => prepare("set", event)}
@@ -388,7 +384,7 @@ export default function PinManagement() {
               <p>
                 {review.command.operation === "set"
                   ? "Se guardará el nuevo PIN y se cerrarán las sesiones anteriores de este acceso."
-                  : "Se desactivará el acceso mediante PIN y se cerrarán sus sesiones. El enlace privado seguirá disponible."}
+                  : "Se desactivará el acceso mediante PIN y se cerrarán sus sesiones. "}
               </p>
               {review.target.own ? (
                 <>
@@ -396,7 +392,7 @@ export default function PinManagement() {
                     Este cambio cerrará tu sesión actual.{" "}
                     {review.command.operation === "set"
                       ? "Vuelve a entrar con tu nuevo PIN."
-                      : "Necesitarás tu enlace administrativo para volver a entrar."}
+                      : "Pide a otro administrador que reactive tu acceso."}
                   </p>
                   <label className="person">
                     <span>Entiendo que este cambio cerrará mi sesión.</span>
@@ -415,7 +411,7 @@ export default function PinManagement() {
                 <p>
                   El cambio permanece únicamente en memoria mientras se
                   comprueba. Si la sesión terminó, entra de nuevo con el nuevo
-                  PIN o con tu enlace administrativo.
+                  PIN.
                 </p>
               ) : null}
               <button

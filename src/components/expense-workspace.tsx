@@ -1,4 +1,5 @@
 "use client";
+import { useSpaceApi } from "./space-client";
 import Link from "next/link";
 import {
   CaretDownIcon,
@@ -14,7 +15,14 @@ import {
   recoverPending,
   forgetPending,
 } from "@/domain/pending-operation";
-import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   equalSplit,
   formatMoney,
@@ -44,7 +52,7 @@ class ApiError extends Error {
     this.code = code;
   }
 }
-async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(url, {
     ...options,
     credentials: "same-origin",
@@ -67,9 +75,21 @@ const decimal = (value: string) => {
 };
 export default function ExpenseWorkspace({
   entry = false,
+  spaceId,
+  spaceName,
 }: {
   entry?: boolean;
+  spaceId?: string;
+  spaceName?: string;
 }) {
+  const scopedRequest = useSpaceApi(spaceId);
+  const api = useCallback(
+    <T,>(url: string, init?: RequestInit) =>
+      scopedRequest(request<T>, url, init),
+    [scopedRequest],
+  );
+  const pendingScope = spaceId ? (`expenses:${spaceId}` as const) : "expenses";
+
   const navigation = useTripNavigation();
   const revision = navigation?.revision ?? 0;
   const expireSession = navigation?.expire;
@@ -157,7 +177,7 @@ export default function ExpenseWorkspace({
       .then(async (ctx) => {
         const [data, pending] = await Promise.all([
           api<{ expenses: ExpenseRecord[] }>("/api/expenses"),
-          recoverPending(ctx.csrfToken, window.sessionStorage),
+          recoverPending(ctx.csrfToken, window.sessionStorage, pendingScope),
         ]);
         if (!active) return;
         setContext(ctx);
@@ -215,7 +235,7 @@ export default function ExpenseWorkspace({
     return () => {
       active = false;
     };
-  }, [revision, expireSession]);
+  }, [api, pendingScope, revision, expireSession]);
   useEffect(() => {
     if (!uncertain && !saving && !hasDraft) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -363,6 +383,7 @@ export default function ExpenseWorkspace({
         { key: operationKey.current, command: review },
         context.csrfToken,
         window.sessionStorage,
+        pendingScope,
       );
       attempted = true;
       const result = await api<{ expense: ExpenseRecord }>("/api/expenses", {
@@ -383,7 +404,7 @@ export default function ExpenseWorkspace({
             ],
       );
       try {
-        forgetPending(window.sessionStorage);
+        forgetPending(window.sessionStorage, pendingScope);
       } catch {}
       setSummary(null);
       resetForm();
@@ -408,7 +429,7 @@ export default function ExpenseWorkspace({
       } else {
         if (!uncertain || error.code === "STALE_VERSION") {
           try {
-            forgetPending(window.sessionStorage);
+            forgetPending(window.sessionStorage, pendingScope);
           } catch {}
           if (error.code === "STALE_VERSION") {
             setUncertain(false);
@@ -480,7 +501,7 @@ export default function ExpenseWorkspace({
   if (loading)
     return (
       <main>
-        <h1>Gastos del viaje</h1>
+        <h1>{spaceName ?? "Gastos del viaje"}</h1>
         <p role="status">Cargando tu sesión…</p>
       </main>
     );
@@ -489,10 +510,8 @@ export default function ExpenseWorkspace({
     return (
       <main>
         <h1>Acceso privado</h1>
-        <p role="alert">{fatal || "Abre tu enlace privado para entrar."}</p>
-        <p>
-          Abre tu enlace privado para consultar el dashboard e ingresar gastos.
-        </p>
+        <p role="alert">{fatal || "Ingresa con tu PIN."}</p>
+        <p>Ingresa con tu PIN para consultar e ingresar gastos.</p>
         <Link href="/simulador">Probar el simulador de reparto</Link>
       </main>
     );
@@ -800,7 +819,7 @@ export default function ExpenseWorkspace({
                     setReview(null);
                     operationKey.current = null;
                     try {
-                      forgetPending(window.sessionStorage);
+                      forgetPending(window.sessionStorage, pendingScope);
                     } catch {}
                   }}
                   disabled={saving || uncertain}
