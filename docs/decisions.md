@@ -251,3 +251,5 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 **Interfaz:** el inicio y los espacios comparten nombre, engranaje para el administrador y cierre de sesión. El engranaje abre Administración, que reúne crear usuarios, gestionar PIN y configurar la liquidación del viaje.
 
 **Migración y rollback:** `20261226000002_guest_delegation.sql` es aditiva y amplía solo los predicados de autoría de las funciones existentes; si una definición desplegada no coincide con la revisada, aborta sin cambios. La app anterior ignora el indicador `managed`.
+
+**Correcciones de la revisión independiente:** `20261226000003_review_fixes.sql` completa la cuenta de un participante migrado sin acceso cuando se le activa un PIN; permite que todos los accesos vigentes de una misma persona abran su cuenta; exige un espacio explícito a las cuentas ajenas al viaje; evita un interbloqueo entre confirmaciones simultáneas; y atribuye los pagos generales a gastos aún abiertos después de una liquidación conjunta.

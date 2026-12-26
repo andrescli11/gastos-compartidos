@@ -76,6 +76,11 @@ export default function TripShell({
             if (active) setUnauthorized(true);
             return;
           }
+          // Accounts outside the trip have no default ledger; their home lists theirs.
+          if (response.status === 403 && !spaceId) {
+            window.location.replace("/");
+            return;
+          }
           throw new Error(
             "No se pudo cargar tu sesión. Recarga la página para reintentar.",
           );

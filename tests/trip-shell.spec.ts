@@ -452,3 +452,36 @@ test("una lectura anterior no sobrescribe los gastos recargados después de guar
   ).toBeVisible();
   expect(state.confirmations).toHaveLength(1);
 });
+
+test("una cuenta ajena al viaje vuelve a su inicio en vez de abrir otro libro", async ({
+  page,
+}) => {
+  await page.route("**/api/session", (route) => {
+    expect(route.request().headers()["x-space-id"]).toBeUndefined();
+    return route.fulfill({ status: 403, json: { error: "Sin permiso" } });
+  });
+  await page.route("**/api/{expenses,payments}", (route) =>
+    route.fulfill({ status: 403, json: { error: "Sin permiso" } }),
+  );
+  await page.route("**/api/spaces?month=*", (route) =>
+    route.fulfill({
+      json: {
+        dashboard: {
+          spaces: [],
+          balances: [],
+          expenses: [],
+          admin: false,
+          displayName: "Fixture",
+        },
+        csrfToken: "a".repeat(43),
+      },
+    }),
+  );
+  for (const path of ["/gastos", "/pagos"]) {
+    await page.goto(path);
+    await expect(page).toHaveURL("/");
+    await expect(
+      page.getByRole("heading", { name: "Mis gastos", exact: true }),
+    ).toBeVisible();
+  }
+});
