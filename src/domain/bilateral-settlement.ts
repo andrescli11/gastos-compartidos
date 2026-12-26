@@ -317,10 +317,12 @@ export function bilateralCards(
           (event) => event.id === credit.eventId,
         );
         card.rows.push({
-          id: `group-credit:${credit.eventId}`,
+          id: `group-credit:${credit.eventId}:${credit.senderId}`,
           kind: "group-credit",
           expenseId: null,
-          description: "Crédito por pago consolidado",
+          description: event
+            ? "Crédito por pago consolidado"
+            : "Corrección de un gasto ya liquidado",
           spentOn: null,
           currency: credit.currency,
           amountMinor: amount,
@@ -328,7 +330,7 @@ export function bilateralCards(
           state: "pending",
           rejected: false,
           eventId: null,
-          groupEventId: credit.eventId,
+          groupEventId: event?.id ?? null,
           paymentId: event?.paymentId ?? null,
           paidOn: event?.paidOn ?? null,
         });

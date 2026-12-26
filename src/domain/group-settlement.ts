@@ -77,6 +77,16 @@ function sourceBalances(
     book.set(payment.senderId, (book.get(payment.senderId) ?? 0n) + amount);
     book.set(payment.receiverId, (book.get(payment.receiverId) ?? 0n) - amount);
   }
+  // Settlements made across spaces also reduce what is owed in this one.
+  for (const movement of context.crossSpaceMovements ?? []) {
+    const book = balances[movement.currency];
+    const amount = BigInt(movement.amountMinor);
+    book.set(movement.senderId, (book.get(movement.senderId) ?? 0n) + amount);
+    book.set(
+      movement.receiverId,
+      (book.get(movement.receiverId) ?? 0n) - amount,
+    );
+  }
   return balances;
 }
 
@@ -190,7 +200,11 @@ export function groupSettlementBooks(
         id: `credit:${credit.eventId}:${index}`,
         kind: "credit",
         expenseId: null,
-        description: "Crédito por pago consolidado",
+        description: context.crossSpaceMovements?.some(
+          (movement) => movement.receiptId === credit.eventId,
+        )
+          ? "Corrección de un gasto ya liquidado"
+          : "Crédito por pago consolidado",
         spentOn:
           context.groupEvents?.find((event) => event.id === credit.eventId)
             ?.paidOn ?? null,

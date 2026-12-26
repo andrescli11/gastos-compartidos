@@ -789,7 +789,8 @@ export default function PaymentWorkspace({
                                     >
                                       {row.rejected
                                         ? "Pago no recibido"
-                                        : row.kind === "group-credit"
+                                        : row.kind === "group-credit" &&
+                                            row.groupEventId
                                           ? "Crédito por pago consolidado"
                                           : paid
                                             ? "Pagado"
@@ -801,6 +802,9 @@ export default function PaymentWorkspace({
                                   <td data-label="Acción">
                                     {row.kind === "reconciliation" ? (
                                       <span>Conciliación administrativa</span>
+                                    ) : row.kind === "group-credit" &&
+                                      !row.groupEventId ? (
+                                      <span>Se incluye al liquidar</span>
                                     ) : row.groupEventId ? (
                                       <button
                                         disabled={blocked}

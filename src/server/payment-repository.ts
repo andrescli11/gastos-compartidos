@@ -922,8 +922,8 @@ export function parsePaymentContext(value: unknown): PaymentContext {
       if (
         !object(part) ||
         !uuid(part.eventId) ||
-        seen.has(part.eventId) ||
         !uuid(part.senderId) ||
+        seen.has(`${part.eventId}:${part.senderId}`) ||
         !uuid(part.receiverId) ||
         part.senderId === part.receiverId ||
         !positive(part.amountMinor, 36) ||
@@ -931,16 +931,24 @@ export function parsePaymentContext(value: unknown): PaymentContext {
       )
         throw new PersistenceError("UNAVAILABLE");
       const event = context.groupEvents?.find((e) => e.id === part.eventId);
+      // An excess left by a joint settlement belongs to its receipt instead.
+      const origin = event
+        ? event.state === "confirmed" && event
+        : context.crossSpaceMovements?.find(
+            (movement) =>
+              movement.receiptId === part.eventId &&
+              movement.senderId === part.receiverId &&
+              movement.currency === part.currency,
+          );
       if (
-        !event ||
-        event.state !== "confirmed" ||
-        event.senderId !== part.receiverId ||
-        event.receiverId !== part.senderId ||
-        event.currency !== part.currency ||
-        BigInt(part.amountMinor) > BigInt(event.amountMinor)
+        !origin ||
+        origin.senderId !== part.receiverId ||
+        origin.receiverId !== part.senderId ||
+        origin.currency !== part.currency ||
+        BigInt(part.amountMinor) > BigInt(origin.amountMinor)
       )
         throw new PersistenceError("UNAVAILABLE");
-      seen.add(part.eventId);
+      seen.add(`${part.eventId}:${part.senderId}`);
       return part as GroupCredit;
     });
   }
