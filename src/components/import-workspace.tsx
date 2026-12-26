@@ -1,4 +1,5 @@
 "use client";
+import { canActFor, useSpaceApi } from "./space-client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -37,7 +38,7 @@ import type { ImportJob, ImportRow } from "@/server/import-contract";
 type Session = {
   role: "participant" | "admin";
   participantId: string | null;
-  participants: { id: string; displayName: string }[];
+  participants: { id: string; displayName: string; managed?: boolean }[];
   csrfToken: string;
 };
 type ConfirmCommand = {
@@ -61,7 +62,7 @@ class ApiError extends Error {
     super(message);
   }
 }
-async function api<T>(url: string, init?: RequestInit): Promise<T> {
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
     credentials: "same-origin",
@@ -221,15 +222,29 @@ function needsAcknowledgement(row: EditableRow, sourceType: string) {
 }
 export default function ImportWorkspace({
   modal = false,
+  spaceId,
+  spaceName,
+  personal = false,
   onClose,
   onSaved,
   returnFocusRef,
 }: {
   modal?: boolean;
+  spaceId?: string;
+  spaceName?: string;
+  personal?: boolean;
   onClose?: () => void;
   onSaved?: () => void;
   returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
+  const scopedRequest = useSpaceApi(spaceId);
+  const api = useCallback(
+    <T,>(url: string, init?: RequestInit) =>
+      scopedRequest(request<T>, url, init),
+    [scopedRequest],
+  );
+  const pendingScope = spaceId ? (`imports:${spaceId}` as const) : "imports";
+
   const expireSession = useTripNavigation()?.expire;
   const router = useRouter();
   const [session, setSession] = useState<Session | null>(null);
@@ -272,9 +287,9 @@ export default function ImportWorkspace({
         setPending(null);
         setUncertain(false);
         try {
-          forgetPending(sessionStorage, "imports");
+          forgetPending(sessionStorage, pendingScope);
         } catch {}
-        setError("La sesión terminó. Vuelve a entrar con tu enlace privado.");
+        setError("La sesión terminó. Vuelve a ingresar con tu PIN.");
       } else
         setError(
           cause instanceof ApiError
@@ -282,7 +297,7 @@ export default function ImportWorkspace({
             : "No se pudo conectar. Inténtalo de nuevo.",
         );
     },
-    [expireSession],
+    [expireSession, pendingScope],
   );
   const acceptJob = useCallback((value: ImportJob) => {
     setJob(value);
@@ -297,7 +312,7 @@ export default function ImportWorkspace({
         const saved = await recoverPending<ConfirmCommand>(
           s.csrfToken,
           sessionStorage,
-          "imports",
+          pendingScope,
         );
         if (!active) return;
         setSession(s);
@@ -317,7 +332,7 @@ export default function ImportWorkspace({
     return () => {
       active = false;
     };
-  }, [acceptJob, fail]);
+  }, [acceptJob, api, fail, pendingScope]);
   const hasUnsaved = dirty || job?.state === "preview";
   useEffect(() => {
     if (!hasUnsaved && !busy && !uncertain && !review) return;
@@ -715,7 +730,7 @@ export default function ImportWorkspace({
         operation,
         session.csrfToken,
         sessionStorage,
-        "imports",
+        pendingScope,
       );
       setPending(operation);
       const response = await api<{ job: ImportJob }>("/api/imports", {
@@ -724,7 +739,7 @@ export default function ImportWorkspace({
         body: JSON.stringify(operation.command),
       });
       acceptJob(response.job);
-      forgetPending(sessionStorage, "imports");
+      forgetPending(sessionStorage, pendingScope);
       setPending(null);
       setUncertain(false);
       setReview(false);
@@ -748,7 +763,7 @@ export default function ImportWorkspace({
         cause.status !== 429 &&
         (!wasUncertain || cause.code === "STALE_VERSION")
       ) {
-        forgetPending(sessionStorage, "imports");
+        forgetPending(sessionStorage, pendingScope);
         setPending(null);
         setUncertain(false);
         setReview(false);
@@ -763,7 +778,7 @@ export default function ImportWorkspace({
     if (!job) {
       leaving.current = true;
       if (modal) onClose?.();
-      else router.replace("/gastos");
+      else router.replace(spaceId ? `/espacios/${spaceId}` : "/gastos");
       return;
     }
     setBusy(true);
@@ -784,7 +799,7 @@ export default function ImportWorkspace({
       );
       leaving.current = true;
       if (modal) onClose?.();
-      else router.replace("/gastos");
+      else router.replace(spaceId ? `/espacios/${spaceId}` : "/gastos");
     } catch (cause) {
       fail(cause);
     } finally {
@@ -805,7 +820,7 @@ export default function ImportWorkspace({
       >
         {!modal ? (
           <Link
-            href="/gastos"
+            href={spaceId ? `/espacios/${spaceId}` : "/gastos"}
             onNavigate={(event) => {
               if (
                 busy ||
@@ -822,7 +837,7 @@ export default function ImportWorkspace({
             Volver al dashboard
           </Link>
         ) : null}
-        <p className="eyebrow">CUENTAS DEL VIAJE</p>
+        <p className="eyebrow">{spaceName ?? "CUENTAS DEL VIAJE"}</p>
         <h2 id="expense-entry-title" tabIndex={-1}>
           Ingresar gastos
         </h2>
@@ -840,7 +855,10 @@ export default function ImportWorkspace({
       {message ? <p role="status">{message}</p> : null}
       {job?.state === "persisted" ? (
         <p>
-          <Link className="primary-link" href="/gastos">
+          <Link
+            className="primary-link"
+            href={spaceId ? `/espacios/${spaceId}` : "/gastos"}
+          >
             Ver gastos en el dashboard
           </Link>
           <button disabled={busy || uncertain} onClick={reset}>
@@ -849,7 +867,7 @@ export default function ImportWorkspace({
         </p>
       ) : null}
       {!loading && !session ? (
-        <p>Abre tu enlace privado para registrar gastos.</p>
+        <p>Ingresa con tu PIN para registrar gastos.</p>
       ) : null}
       {session ? (
         <>
@@ -915,14 +933,22 @@ export default function ImportWorkspace({
                           <select
                             id={`payer-${row.id}`}
                             aria-label={`Pagado por gasto ${index + 1}`}
-                            disabled={session.role !== "admin"}
+                            disabled={
+                              session.participants.filter((person) =>
+                                canActFor(session, person.id),
+                              ).length < 2
+                            }
                             value={row.payerId}
                             onChange={(e) =>
                               change(row.id, { payerId: e.target.value })
                             }
                           >
                             {session.participants.map((person) => (
-                              <option key={person.id} value={person.id}>
+                              <option
+                                key={person.id}
+                                value={person.id}
+                                disabled={!canActFor(session, person.id)}
+                              >
                                 {person.displayName}
                               </option>
                             ))}
@@ -1024,6 +1050,7 @@ export default function ImportWorkspace({
                     <>
                       <label
                         className="entry-split-mode"
+                        hidden={personal}
                         htmlFor={`split-mode-${row.id}`}
                       >
                         Tipo de reparto
@@ -1053,7 +1080,10 @@ export default function ImportWorkspace({
                         </select>
                       </label>
                       {!row.custom ? (
-                        <details className="entry-people-picker">
+                        <details
+                          className="entry-people-picker"
+                          hidden={personal}
+                        >
                           <summary
                             aria-label={`Repartir entre gasto ${index + 1}`}
                           >
@@ -1106,7 +1136,7 @@ export default function ImportWorkspace({
                           ))}
                         </details>
                       ) : null}
-                      <fieldset className="entry-shares">
+                      <fieldset className="entry-shares" hidden={personal}>
                         <legend>
                           {row.custom
                             ? "Repartir entre"
@@ -1582,7 +1612,7 @@ export default function ImportWorkspace({
           ) : null}
         </>
       ) : null}
-      <footer>CUSCO · REGISTRO DE GASTOS</footer>
+      <footer>REGISTRO DE GASTOS</footer>
     </ExpenseEntrySurface>
   );
 }

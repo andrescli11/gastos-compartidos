@@ -130,3 +130,9 @@ Se agruparán en un único checkpoint antes de producción:
 - Aceptación de costes y políticas aplicables de OpenAI, Supabase y Vercel.
 
 El desarrollo local hasta la integración real puede avanzar sin esos datos usando fixtures sintéticos.
+
+## Acceso posterior a ADR033
+
+- Inicio de sesión con correo y contraseña.
+- Invitaciones vinculadas a participantes existentes.
+- Confirmación de la persona antes de incorporarla a un espacio: invitación pendiente, aceptar o rechazar, y tratamiento de los gastos registrados mientras espera. Los miembros actuales quedan aceptados. Requisito previo a abrir la app a personas que no se conocen.

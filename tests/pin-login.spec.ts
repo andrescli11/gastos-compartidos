@@ -11,35 +11,26 @@ const administrator = {
   role: "admin",
 };
 const publicUsers = [participant, administrator];
-const sessionFor = (user: (typeof publicUsers)[number]) => ({
-  role: user.role,
-  participantId: user.role === "participant" ? participant.id : null,
-  participants: [{ id: participant.id, displayName: participant.displayName }],
-  csrfToken: "A".repeat(43),
-});
-async function mockDashboard(page: Page) {
-  await page.route("**/api/expenses", (route) =>
-    route.fulfill({ json: { expenses: [] } }),
-  );
-  await page.route("**/api/summary", (route) =>
-    route.fulfill({
-      json: {
-        summary: {
-          PEN: {
-            totalMinor: "0",
-            balances: [],
-            transfers: [],
-            minimumProven: true,
+async function mockDashboard(
+  page: Page,
+  user = participant,
+  authenticated = () => false,
+) {
+  await page.route("**/api/spaces?month=*", (route) =>
+    authenticated()
+      ? route.fulfill({
+          json: {
+            dashboard: {
+              displayName: user.displayName,
+              admin: user.role === "admin",
+              spaces: [],
+              expenses: [],
+              balances: [],
+            },
+            csrfToken: "A".repeat(43),
           },
-          USD: {
-            totalMinor: "0",
-            balances: [],
-            transfers: [],
-            minimumProven: true,
-          },
-        },
-      },
-    }),
+        })
+      : route.fulfill({ status: 401, json: { error: "Acceso privado" } }),
   );
   await page.route("**/api/access/pin/users", (route) =>
     route.fulfill({ json: { users: publicUsers } }),
@@ -56,14 +47,9 @@ for (const user of publicUsers) {
   test(`el acceso por PIN conserva ceros iniciales para ${user.role}`, async ({
     page,
   }) => {
-    await mockDashboard(page);
     let authenticated = false;
+    await mockDashboard(page, user, () => authenticated);
     const attempts: { id: string; pin: string }[] = [];
-    await page.route("**/api/session", (route) =>
-      authenticated
-        ? route.fulfill({ json: sessionFor(user) })
-        : route.fulfill({ status: 401, json: { error: "Acceso privado" } }),
-    );
     await page.route("**/api/access/pin", (route) => {
       attempts.push(route.request().postDataJSON());
       authenticated = true;
@@ -72,7 +58,7 @@ for (const user of publicUsers) {
     await page.goto("/");
     await expect(
       page.getByRole("heading", {
-        name: "Ingresa a las cuentas del viaje",
+        name: "Ingresa a tus espacios",
         exact: true,
       }),
     ).toBeVisible();
@@ -84,9 +70,9 @@ for (const user of publicUsers) {
     expect(await browserStorage(page)).toEqual({ local: {}, session: {} });
     await page.getByRole("button", { name: "Ingresar", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Ingresar gastos", exact: true }),
+      page.getByRole("heading", { name: "Mis gastos", exact: true }),
     ).toBeVisible();
-    await expect(page).toHaveURL(/\/pagos$/);
+    await expect(page).toHaveURL(/\/$/);
     expect(attempts).toEqual([{ id: user.id, pin: "007" }]);
     await expect(
       page.getByRole("link", { name: "AdministraciÃ³n", exact: true }),
@@ -99,9 +85,6 @@ test("el formulario no envÃ­a PIN incompletos ni caracteres ajenos a los tres dÃ
   page,
 }) => {
   await mockDashboard(page);
-  await page.route("**/api/session", (route) =>
-    route.fulfill({ status: 401, json: {} }),
-  );
   let posts = 0;
   await page.route("**/api/access/pin", (route) => {
     posts++;
@@ -128,13 +111,8 @@ test("el formulario no envÃ­a PIN incompletos ni caracteres ajenos a los tres dÃ
 test("un PIN incorrecto se limpia y permite reintentar sin bloqueo ni almacenamiento", async ({
   page,
 }) => {
-  await mockDashboard(page);
   let authenticated = false;
-  await page.route("**/api/session", (route) =>
-    authenticated
-      ? route.fulfill({ json: sessionFor(participant) })
-      : route.fulfill({ status: 401, json: {} }),
-  );
+  await mockDashboard(page, participant, () => authenticated);
   let posts = 0;
   await page.route("**/api/access/pin", (route) => {
     posts++;
@@ -167,35 +145,19 @@ test("un PIN incorrecto se limpia y permite reintentar sin bloqueo ni almacenami
   await expect(submit).toBeEnabled();
   await submit.click();
   await expect(
-    page.getByRole("button", { name: "Ingresar gastos", exact: true }),
+    page.getByRole("heading", { name: "Mis gastos", exact: true }),
   ).toBeVisible();
   expect(posts).toBe(5);
 });
 
-test("entrar sin fragmento muestra PIN y los enlaces privados conservan su intercambio", async ({
+test("un enlace anterior lleva al PIN sin canjear el fragmento", async ({
   page,
 }) => {
   await mockDashboard(page);
-  await page.route("**/api/session", (route) =>
-    route.fulfill({ json: sessionFor(participant) }),
-  );
-  await page.goto("/entrar");
-  await expect(page.getByLabel("PIN de acceso", { exact: true })).toBeVisible();
-  let exchanged = false;
-  const syntheticToken = "T".repeat(43);
-  await page.route("**/api/access/exchange", (route) => {
-    exchanged = true;
-    expect(route.request().postDataJSON()).toEqual({ token: syntheticToken });
-    return route.fulfill({ json: { ok: true } });
+  await page.route("**/api/access/exchange", () => {
+    throw new Error("El fragmento ya no se canjea.");
   });
-  await page.goto(`/entrar#token=${syntheticToken}`);
-  await expect(page).toHaveURL(/\/pagos$/);
-  await expect(
-    page.getByRole("button", { name: "Ingresar gastos", exact: true }),
-  ).toBeVisible();
-  expect(exchanged).toBe(true);
-  expect(new URL(page.url()).hash).toBe("");
-  expect(JSON.stringify(await browserStorage(page))).not.toContain(
-    syntheticToken,
-  );
+  await page.goto("/entrar#token=" + "A".repeat(43));
+  await expect(page.getByLabel("PIN de acceso", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL("/entrar");
 });

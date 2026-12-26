@@ -52,6 +52,18 @@ export type BilateralCard = {
   reconciliation: Record<Currency, bigint>;
   reconciliationRequired: Record<Currency, boolean>;
 };
+/** Explains where a balance without its own expense comes from. */
+export function creditDescription(
+  context: PaymentContext,
+  eventId: string,
+): string {
+  if (context.groupEvents?.some((event) => event.id === eventId))
+    return "Crédito por pago consolidado";
+  const payment = context.payments.find((payment) => payment.id === eventId);
+  return payment && !payment.expenseAllocations?.length
+    ? "Saldo a favor por un pago anterior"
+    : "Corrección de un gasto ya liquidado";
+}
 /** Historical dates must never silently become today's date. */
 export function bilateralPaymentDate(
   paidOn?: string,
@@ -317,10 +329,10 @@ export function bilateralCards(
           (event) => event.id === credit.eventId,
         );
         card.rows.push({
-          id: `group-credit:${credit.eventId}`,
+          id: `group-credit:${credit.eventId}:${credit.senderId}`,
           kind: "group-credit",
           expenseId: null,
-          description: "Crédito por pago consolidado",
+          description: creditDescription(context, credit.eventId),
           spentOn: null,
           currency: credit.currency,
           amountMinor: amount,
@@ -328,7 +340,7 @@ export function bilateralCards(
           state: "pending",
           rejected: false,
           eventId: null,
-          groupEventId: credit.eventId,
+          groupEventId: event?.id ?? null,
           paymentId: event?.paymentId ?? null,
           paidOn: event?.paidOn ?? null,
         });

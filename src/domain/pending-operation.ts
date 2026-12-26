@@ -1,15 +1,12 @@
 import type { ExpenseCommand } from "../server/expense-repository.ts";
 export type PendingOperation<T = ExpenseCommand> = { key: string; command: T };
-export type PendingScope = "expenses" | "payments" | "imports" | "access";
+type PendingKind =
+  "expenses" | "payments" | "imports" | "access" | "cross-space";
+export type PendingScope = PendingKind | `${PendingKind}:${string}`;
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 function storageName(scope: PendingScope) {
-  return scope === "access"
-    ? "cusco.pending.access.v1"
-    : scope === "imports"
-      ? "cusco.pending.imports.v1"
-      : scope === "payments"
-        ? "cusco.pending.payments.v1"
-        : "cusco.pending.v1";
+  if (scope === "expenses") return "cusco.pending.v1";
+  return `cusco.pending.${scope}.v1`;
 }
 const encoder = new TextEncoder();
 function encode(bytes: Uint8Array) {
@@ -88,6 +85,7 @@ export async function recoverPending<T = ExpenseCommand>(
       await encryptionKey(csrf),
       decode(envelope.ciphertext),
     );
+    const kind = scope.split(":")[0];
     const value = JSON.parse(
       new TextDecoder("utf-8", { fatal: true }).decode(plaintext),
     );
@@ -99,11 +97,11 @@ export async function recoverPending<T = ExpenseCommand>(
       value.key.length !== 36 ||
       !value.command ||
       !(
-        scope === "access"
+        kind === "access"
           ? ["rotate", "revoke"]
-          : scope === "imports"
+          : kind === "imports"
             ? ["confirm"]
-            : scope === "payments"
+            : kind === "payments"
               ? [
                   "group-settle",
                   "group-consolidate",
@@ -117,7 +115,9 @@ export async function recoverPending<T = ExpenseCommand>(
                   "void",
                   "configure",
                 ]
-              : ["create", "update", "void"]
+              : kind === "cross-space"
+                ? ["settle"]
+                : ["create", "update", "void"]
       ).includes(value.command.operation)
     )
       throw new Error();

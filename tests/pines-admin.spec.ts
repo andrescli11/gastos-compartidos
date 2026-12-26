@@ -161,7 +161,7 @@ test("cambiar el PIN propio avisa que cerrará la sesión y exige reconocimiento
     .check();
   await confirm.click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText(
-    "entra con el nuevo PIN o con tu enlace administrativo",
+    "entra con el nuevo PIN",
   );
   await expect(page.getByLabel("Nuevo PIN", { exact: true })).toHaveCount(0);
   expect(writes).toBe(1);
@@ -182,7 +182,7 @@ test("desactivar el PIN requiere confirmación y no envía un código", async ({
     .click();
   expect(commands).toHaveLength(0);
   await expect(
-    page.getByText("El enlace privado seguirá disponible.", { exact: false }),
+    page.getByText("Se desactivará el acceso mediante PIN", { exact: false }),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Confirmar desactivación", exact: true })
@@ -236,7 +236,7 @@ test("un cambio propio confirmado vuelve a la pantalla de acceso", async ({
   await page
     .getByRole("button", { name: "Confirmar PIN", exact: true })
     .click();
-  await expect(page).toHaveURL("/pagos");
+  await expect(page).toHaveURL("/entrar");
 });
 
 const exportLabel = "Descargar PIN vigentes";

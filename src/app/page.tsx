@@ -1,5 +1,7 @@
-import { redirect } from "next/navigation";
+import SpacesHome from "@/components/spaces-home";
+
 export const dynamic = "force-dynamic";
+
 export default function Home() {
-  redirect("/pagos");
+  return <SpacesHome />;
 }

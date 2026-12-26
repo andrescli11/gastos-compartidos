@@ -116,11 +116,11 @@ function mockImports(page: Page, interrupted = false) {
   return { confirmations, operations };
 }
 
-test("Saldos es inicial, las URLs conservan la vista y el encabezado persiste", async ({
+test("Las URLs del viaje conservan la vista y el encabezado persiste", async ({
   page,
 }) => {
   await mock(page);
-  await page.goto("/");
+  await page.goto("/pagos");
   await expect(page).toHaveURL(/\/pagos$/);
   const nav = page.getByRole("navigation", { name: "Vistas del viaje" });
   await expect(nav.getByRole("link")).toHaveText(["Saldos", "Gastos"]);
@@ -356,7 +356,7 @@ test("una sesión vencida en el modal retira también el contenido subyacente", 
   ).toHaveCount(0);
   await expect(
     page.getByRole("heading", {
-      name: "Ingresa a las cuentas del viaje",
+      name: "Ingresa a tus espacios",
       exact: true,
     }),
   ).toBeVisible();
@@ -451,4 +451,37 @@ test("una lectura anterior no sobrescribe los gastos recargados después de guar
     page.getByRole("heading", { name: "Gasto actualizado", exact: true }),
   ).toBeVisible();
   expect(state.confirmations).toHaveLength(1);
+});
+
+test("una cuenta ajena al viaje vuelve a su inicio en vez de abrir otro libro", async ({
+  page,
+}) => {
+  await page.route("**/api/session", (route) => {
+    expect(route.request().headers()["x-space-id"]).toBeUndefined();
+    return route.fulfill({ status: 403, json: { error: "Sin permiso" } });
+  });
+  await page.route("**/api/{expenses,payments}", (route) =>
+    route.fulfill({ status: 403, json: { error: "Sin permiso" } }),
+  );
+  await page.route("**/api/spaces?month=*", (route) =>
+    route.fulfill({
+      json: {
+        dashboard: {
+          spaces: [],
+          balances: [],
+          expenses: [],
+          admin: false,
+          displayName: "Fixture",
+        },
+        csrfToken: "a".repeat(43),
+      },
+    }),
+  );
+  for (const path of ["/gastos", "/pagos"]) {
+    await page.goto(path);
+    await expect(page).toHaveURL("/");
+    await expect(
+      page.getByRole("heading", { name: "Mis gastos", exact: true }),
+    ).toBeVisible();
+  }
 });

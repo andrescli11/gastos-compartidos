@@ -1,0 +1,282 @@
+import { expect, test } from "@playwright/test";
+
+const spaces = Array.from({ length: 11 }, (_, index) => ({
+  id: "10000000-0000-4000-8000-" + String(index).padStart(12, "0"),
+  name: ["Personal", "Adiós Yacolino", "Casa"][index] ?? "Espacio " + index,
+  kind: index === 0 ? "personal" : "shared",
+  owner: true,
+}));
+const balances = Array.from({ length: 6 }, (_, index) => ({
+  id: "30000000-0000-4000-8000-" + String(index).padStart(12, "0"),
+  name: "Persona " + (index + 1),
+  PEN: "6000",
+  USD: "0",
+  spaceCount: 2,
+  spaceName: "Adiós Yacolino",
+}));
+
+test("el inicio mide el espacio disponible y expande ambas listas en la misma página", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "La comprobación de área visible corresponde a laptop.");
+  await page.setViewportSize({ width: 1366, height: 650 });
+  await page.route("**/api/spaces?month=*", (route) =>
+    route.fulfill({
+      json: {
+        dashboard: {
+          spaces,
+          balances,
+          admin: false,
+          displayName: "Fixture",
+          expenses: [],
+        },
+        csrfToken: "a".repeat(43),
+      },
+    }),
+  );
+  await page.goto("/");
+  await expect(
+    page.getByRole("link", { name: "Adiós Yacolino Compartido" }),
+  ).toBeVisible();
+  const summary = page.getByRole("button", { name: "Ver detalle de gastos" });
+  const expandSpaces = page.getByRole("button", {
+    name: "Mostrar más espacios",
+  });
+  const expandBalances = page.getByRole("button", {
+    name: "Mostrar más saldos",
+  });
+  const baseHeight = () =>
+    page.evaluate(() => document.documentElement.scrollHeight);
+  expect(await baseHeight()).toBe(650);
+  for (const [title, button] of [
+    ["Mis gastos", summary],
+    ["Tus espacios", expandSpaces],
+    ["Saldos", expandBalances],
+  ] as const) {
+    const heading = page.getByRole("heading", { name: title, exact: true });
+    const bounds = await heading.boundingBox(),
+      action = await button.boundingBox();
+    expect(action!.x - bounds!.x - bounds!.width).toBeLessThan(24);
+  }
+  await summary.click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Sin gastos en este mes.",
+  );
+  await page.getByRole("button", { name: "Cerrar", exact: true }).click();
+  await expandSpaces.click();
+  await expandBalances.click();
+  await expect(
+    page.getByRole("link", { name: "Espacio 10 Compartido" }),
+  ).toBeVisible();
+  await expect(page.getByText("Persona 6", { exact: true })).toBeVisible();
+  expect(await baseHeight()).toBeGreaterThan(650);
+  await expect(page).toHaveURL("/");
+  await page.getByRole("button", { name: "Mostrar menos saldos" }).click();
+  await page.getByRole("button", { name: "Mostrar menos espacios" }).click();
+  expect(await baseHeight()).toBe(650);
+});
+
+test("las listas cortas no necesitan controles de expansión", async ({
+  page,
+}) => {
+  await page.route("**/api/spaces?month=*", (route) =>
+    route.fulfill({
+      json: {
+        dashboard: {
+          spaces: spaces.slice(0, 1),
+          balances: balances.slice(0, 1),
+          admin: false,
+          displayName: "Fixture",
+          expenses: [],
+        },
+        csrfToken: "a".repeat(43),
+      },
+    }),
+  );
+  await page.goto("/");
+  await expect(
+    page.getByRole("link", { name: "Personal Privado" }),
+  ).toBeVisible();
+  await expect(page.getByText("Persona 1", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Mostrar.*(espacios|saldos)/ }),
+  ).toHaveCount(0);
+});
+
+const own = "40000000-0000-4000-8000-000000000001";
+const guest = "40000000-0000-4000-8000-000000000002";
+const friend = "40000000-0000-4000-8000-000000000003";
+const csrf = "a".repeat(43);
+const home = (over: object = {}) => ({
+  dashboard: {
+    spaces: spaces.slice(0, 3),
+    balances: [],
+    admin: false,
+    displayName: "Fixture",
+    expenses: [],
+    ...over,
+  },
+  csrfToken: csrf,
+});
+
+for (const admin of [false, true])
+  test(`el inicio conserva nombre, sesión y engranaje solo para administrador (${admin})`, async ({
+    page,
+  }) => {
+    await page.route("**/api/spaces?month=*", (route) =>
+      route.fulfill({ json: home({ admin }) }),
+    );
+    let logouts = 0;
+    await page.route("**/api/access/logout", (route) => {
+      logouts++;
+      expect(route.request().headers()["x-csrf-token"]).toBe(csrf);
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route("**/api/access/pin/users", (route) =>
+      route.fulfill({ json: { users: [] } }),
+    );
+    await page.goto("/");
+    await expect(page.getByText("Fixture", { exact: true })).toBeVisible();
+    const gear = page.getByRole("link", {
+      name: "Administración",
+      exact: true,
+    });
+    if (admin) await expect(gear).toHaveAttribute("href", "/administrar");
+    else await expect(gear).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Cerrar sesión", exact: true })
+      .click();
+    await expect(page).toHaveURL("/entrar");
+    expect(logouts).toBe(1);
+  });
+
+test("crear un espacio abre el libro nuevo", async ({ page }) => {
+  await page.route("**/api/spaces**", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: home() });
+    expect(route.request().postDataJSON()).toEqual({
+      operation: "create",
+      name: "Oficina",
+    });
+    return route.fulfill({ json: { id: spaces[2].id } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "+ Crear espacio" }).click();
+  await page.getByLabel("Nombre").fill("Oficina");
+  await page
+    .getByRole("button", { name: "Crear espacio", exact: true })
+    .click();
+  await expect(page).toHaveURL("/espacios/" + spaces[2].id);
+});
+
+for (const managed of [false, true])
+  test(`una deuda propia solo se confirma por alguien sin acceso (${managed})`, async ({
+    page,
+  }) => {
+    const review = {
+      currency: "PEN",
+      otherId: balances[0].id,
+      netMinor: "-5000",
+      blocked: false,
+      revision: "r",
+      spaces: [{ id: spaces[2].id, name: "Casa", amountMinor: "-5000" }],
+    };
+    const writes: unknown[] = [];
+    await page.route("**/api/spaces**", (route) => {
+      if (route.request().method() === "POST") {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({ json: { id: "ok" } });
+      }
+      return route.fulfill({
+        json: new URL(route.request().url()).searchParams.has("person")
+          ? { review }
+          : home({
+              balances: writes.length
+                ? []
+                : [{ ...balances[0], PEN: "-5000", managed }],
+            }),
+      });
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: /^Le debes/ }).click();
+    const confirm = page.getByRole("button", { name: "Confirmar recepción" });
+    if (!managed) {
+      await expect(page.getByRole("dialog")).toContainText(
+        "la registra quien creó el espacio",
+      );
+      await expect(confirm).toHaveCount(0);
+      return;
+    }
+    await expect(page.getByRole("dialog")).toContainText(
+      "Confirma en su nombre",
+    );
+    await confirm.click();
+    await expect(page.getByText("Liquidación registrada.")).toBeVisible();
+    expect(writes).toEqual([
+      { operation: "settle", person: balances[0].id, currency: "PEN", review },
+    ]);
+  });
+
+test("quien creó el espacio agrega personas y registra sus gastos, no los de otros", async ({
+  page,
+}) => {
+  const commands: Record<string, unknown>[] = [];
+  await page.route("**/api/spaces**", (route) => {
+    if (route.request().method() === "POST") {
+      commands.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true } });
+    }
+    return route.fulfill({
+      json: new URL(route.request().url()).searchParams.has("space")
+        ? { people: [] }
+        : home(),
+    });
+  });
+  await page.route("**/api/session", (route) => {
+    expect(route.request().headers()["x-space-id"]).toBe(spaces[2].id);
+    return route.fulfill({
+      json: {
+        role: "participant",
+        participantId: own,
+        csrfToken: csrf,
+        participants: [
+          { id: own, displayName: "Dueña" },
+          { id: guest, displayName: "Invitada", managed: true },
+          { id: friend, displayName: "Amigo" },
+        ],
+      },
+    });
+  });
+  await page.route("**/api/expenses", (route) =>
+    route.fulfill({ json: { expenses: [] } }),
+  );
+  await page.route("**/api/imports**", (route) =>
+    route.fulfill({ json: { jobs: [] } }),
+  );
+  await page.goto("/espacios/" + spaces[2].id);
+  await page
+    .getByRole("button", { name: "Participantes", exact: true })
+    .click();
+  await page.getByLabel("Participante sin acceso").fill("Invitada dos");
+  await page
+    .getByRole("button", { name: "Agregar participante", exact: true })
+    .click();
+  await expect(page.getByText("Participante agregado.")).toBeVisible();
+  expect(commands[0]).toMatchObject({
+    operation: "member",
+    space: spaces[2].id,
+    guest: "Invitada dos",
+  });
+  await page
+    .getByRole("button", { name: "Ingresar gastos", exact: true })
+    .click();
+  const payer = page.getByLabel("Pagado por gasto 1");
+  await expect(payer).toBeEnabled();
+  await payer.selectOption(guest);
+  await expect(payer).toHaveValue(guest);
+  await expect(payer.locator("option", { hasText: "Amigo" })).toHaveAttribute(
+    "disabled",
+    "",
+  );
+});

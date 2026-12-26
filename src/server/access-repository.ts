@@ -3,7 +3,8 @@ import { hashToken } from "./tokens.ts";
 export type SessionContext = {
   role: "participant" | "admin";
   participantId: string | null;
-  participants: { id: string; displayName: string }[];
+  /** managed: no access of their own; the space owner acts on their behalf. */
+  participants: { id: string; displayName: string; managed?: boolean }[];
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function isUuid(v: unknown): v is string {
@@ -88,7 +89,11 @@ export class AccessRepository {
           p.displayName.length > 100
         )
           throw new PersistenceError("UNAVAILABLE");
-        return { id: p.id, displayName: p.displayName };
+        return {
+          id: p.id,
+          displayName: p.displayName,
+          ...(p.managed === true ? { managed: true } : {}),
+        };
       });
       if (
         new Set(participants.map((p) => p.id.toLowerCase())).size !==

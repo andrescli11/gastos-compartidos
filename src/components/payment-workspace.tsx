@@ -1,4 +1,5 @@
 "use client";
+import { canActFor, useSpaceApi } from "./space-client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CaretRightIcon } from "@phosphor-icons/react";
@@ -25,7 +26,7 @@ import {
 type Session = {
   role: "participant" | "admin";
   participantId: string | null;
-  participants: { id: string; displayName: string }[];
+  participants: { id: string; displayName: string; managed?: boolean }[];
   csrfToken: string;
 };
 type Snapshot = {
@@ -49,7 +50,7 @@ class ApiError extends Error {
     super(message);
   }
 }
-async function api<T>(url: string, init?: RequestInit): Promise<T> {
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
     credentials: "same-origin",
@@ -106,7 +107,17 @@ function writeView(
     `${url.pathname}${url.search}${url.hash}`,
   );
 }
-export default function PaymentWorkspace() {
+export default function PaymentWorkspace({
+  spaceId,
+}: { spaceId?: string } = {}) {
+  const scopedRequest = useSpaceApi(spaceId);
+  const api = useCallback(
+    <T,>(url: string, init?: RequestInit) =>
+      scopedRequest(request<T>, url, init),
+    [scopedRequest],
+  );
+  const pendingScope = spaceId ? (`payments:${spaceId}` as const) : "payments";
+
   const navigation = useTripNavigation();
   const revision = navigation?.revision ?? 0;
   const expireSession = navigation?.expire;
@@ -160,9 +171,9 @@ export default function PaymentWorkspace() {
         setDetail(null);
         setUncertain(false);
         try {
-          forgetPending(sessionStorage, "payments");
+          forgetPending(sessionStorage, pendingScope);
         } catch {}
-        setError("La sesión terminó. Vuelve a entrar con tu enlace privado.");
+        setError("La sesión terminó. Vuelve a ingresar con tu PIN.");
       } else
         setError(
           cause instanceof ApiError
@@ -170,7 +181,7 @@ export default function PaymentWorkspace() {
             : "No se pudo conectar. Inténtalo de nuevo.",
         );
     },
-    [expireSession],
+    [expireSession, pendingScope],
   );
   const load = useCallback(() => {
     const generation = ++loadGeneration.current;
@@ -182,7 +193,7 @@ export default function PaymentWorkspace() {
         const pending = await recoverPending<PaymentCommand>(
           s.csrfToken,
           sessionStorage,
-          "payments",
+          pendingScope,
         );
         if (generation !== loadGeneration.current) return;
         setSession(s);
@@ -214,7 +225,7 @@ export default function PaymentWorkspace() {
       .finally(() => {
         if (generation === loadGeneration.current) setLoading(false);
       });
-  }, [fail]);
+  }, [api, fail, pendingScope]);
   function reload() {
     setLoading(true);
     setSnapshot(null);
@@ -277,7 +288,7 @@ export default function PaymentWorkspace() {
         review,
         session.csrfToken,
         sessionStorage,
-        "payments",
+        pendingScope,
       );
       sent = true;
       await api("/api/payments", {
@@ -291,7 +302,7 @@ export default function PaymentWorkspace() {
       });
       committed = true;
       try {
-        forgetPending(sessionStorage, "payments");
+        forgetPending(sessionStorage, pendingScope);
       } catch {
         /* El servidor confirmó el resultado. */
       }
@@ -319,7 +330,7 @@ export default function PaymentWorkspace() {
         cause.code === "STALE_VERSION"
       ) {
         try {
-          forgetPending(sessionStorage, "payments");
+          forgetPending(sessionStorage, pendingScope);
         } catch {}
         setReview(null);
         setDetail(null);
@@ -342,7 +353,7 @@ export default function PaymentWorkspace() {
       } else {
         if (!wasUncertain) {
           try {
-            forgetPending(sessionStorage, "payments");
+            forgetPending(sessionStorage, pendingScope);
           } catch {}
           setReview(null);
         }
@@ -370,8 +381,17 @@ export default function PaymentWorkspace() {
       </main>
     );
   const { context, summary } = snapshot;
+  const crossSpaceHistory = (context.crossSpaceMovements ?? []).filter(
+    (movement) =>
+      canActFor(session, movement.senderId) ||
+      canActFor(session, movement.receiverId),
+  );
+
   const admin = session.role === "admin",
-    currentParticipant = admin ? participant : (session.participantId ?? "");
+    selectable = session.participants.filter((p) => canActFor(session, p.id)),
+    currentParticipant = selectable.some((p) => p.id === participant)
+      ? participant
+      : (session.participantId ?? "");
   const cards = bilateralCards(context, currentParticipant);
   const settle = review?.command.operation === "settle" ? review.command : null;
   const groupSettle =
@@ -394,9 +414,9 @@ export default function PaymentWorkspace() {
     detailGroup?.state === "confirmed" &&
     (admin ||
       (BigInt(detailGroup.amountMinor) > 0n
-        ? detailGroup.receiverId === session.participantId
-        : detailGroup.involvedParticipants.includes(
-            session.participantId ?? "",
+        ? canActFor(session, detailGroup.receiverId)
+        : detailGroup.involvedParticipants.some((id) =>
+            canActFor(session, id),
           )));
   const reviewCard = settle
     ? cards.find((c) => c.counterpartyId === settle.counterpartyId)
@@ -446,12 +466,11 @@ export default function PaymentWorkspace() {
     detailEvent?.state === "confirmed" &&
     (admin ||
       (detailEvent.receiverId
-        ? session.participantId === detailEvent.receiverId
-        : session.participantId === detailEvent.participantId ||
-          session.participantId === detailEvent.counterpartyId));
+        ? canActFor(session, detailEvent.receiverId)
+        : canActFor(session, detailEvent.participantId) ||
+          canActFor(session, detailEvent.counterpartyId)));
   const legacyCanReview =
-    !!detailLegacy &&
-    (admin || session.participantId === detailLegacy.receiverId);
+    !!detailLegacy && canActFor(session, detailLegacy.receiverId);
   function choose(card: Card, currency: Currency, expenseId?: string) {
     if (
       blocked ||
@@ -540,7 +559,7 @@ export default function PaymentWorkspace() {
           ) : null}
         </aside>
       ) : null}
-      {view === "person" && admin ? (
+      {view === "person" && (admin || selectable.length > 1) ? (
         <label className="settlement-participant">
           Participante para liquidar
           <select
@@ -552,7 +571,7 @@ export default function PaymentWorkspace() {
               setDetail(null);
             }}
           >
-            {session.participants.map((p) => (
+            {selectable.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.displayName}
               </option>
@@ -770,7 +789,8 @@ export default function PaymentWorkspace() {
                                     >
                                       {row.rejected
                                         ? "Pago no recibido"
-                                        : row.kind === "group-credit"
+                                        : row.kind === "group-credit" &&
+                                            row.groupEventId
                                           ? "Crédito por pago consolidado"
                                           : paid
                                             ? "Pagado"
@@ -782,6 +802,9 @@ export default function PaymentWorkspace() {
                                   <td data-label="Acción">
                                     {row.kind === "reconciliation" ? (
                                       <span>Conciliación administrativa</span>
+                                    ) : row.kind === "group-credit" &&
+                                      !row.groupEventId ? (
+                                      <span>Se incluye al liquidar</span>
                                     ) : row.groupEventId ? (
                                       <button
                                         disabled={blocked}
@@ -957,6 +980,22 @@ export default function PaymentWorkspace() {
             })}
           </section>
         </>
+      )}
+      {crossSpaceHistory.length > 0 && (
+        <section className="settlement">
+          <h2>Liquidaciones entre espacios</h2>
+          <ul>
+            {crossSpaceHistory.map((movement) => (
+              <li
+                key={`${movement.receiptId}:${movement.senderId}:${movement.currency}`}
+              >
+                {name(movement.senderId)} → {name(movement.receiverId)} ·{" "}
+                {formatMoney(BigInt(movement.amountMinor), movement.currency)} ·{" "}
+                {movement.appliedOn}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       <PaymentModal
         open={!!review || !!detail}

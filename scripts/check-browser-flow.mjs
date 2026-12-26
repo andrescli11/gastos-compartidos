@@ -84,8 +84,9 @@ try {
     const context = await browser.newContext({ viewport });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    await page.goto(`${base}/entrar#token=${actor.token}`);
-    await page.waitForURL(`${base}/pagos`);
+    await page.goto(`${base}/entrar`);
+    await pinLogin(page, actor, actor.pin);
+    await page.goto(`${base}/pagos`);
     await page.getByRole("heading", { name: "Adiós Yacolino" }).waitFor();
     assert.equal(new URL(page.url()).hash, "");
     const cookie = (await context.cookies()).find(
@@ -141,7 +142,7 @@ try {
     assert.equal(response.status(), expectedStatus);
     if (expectedStatus === 200) {
       await page
-        .getByRole("button", { name: "Ingresar gastos", exact: true })
+        .getByRole("heading", { name: "Mis gastos", exact: true })
         .waitFor();
       const cookie = (await page.context().cookies()).find(
         (item) => item.name === "__Host-cusco_session",
@@ -209,6 +210,14 @@ try {
         ],
       );
       actor.linkId = insertedLink.rows[0].id;
+      const account = await database.query(
+        "insert into app_private.accounts(display_name,login_link_id) values($1,$2) returning id",
+        [actor.name, actor.linkId],
+      );
+      await database.query(
+        "insert into app_private.space_members values($1,$2,$3)",
+        [account.rows[0].id, trip, actor.linkId],
+      );
     }
     await database.query("commit");
 
@@ -220,12 +229,15 @@ try {
     );
     for (const [actor, pin] of [
       [a, "007"],
+      [b, "008"],
+      [c, "009"],
       [admin, "000"],
     ]) {
+      actor.pin = pin;
       const verifier = await hashPin(pin, actor.linkId, env.PIN_SECRET);
       await database.query(
-        "insert into app_private.pin_credentials(link_id,verifier) values($1,$2)",
-        [actor.linkId, verifier],
+        "insert into app_private.pin_credentials(link_id,verifier,enabled) values($1,$2,$3)",
+        [actor.linkId, verifier, actor === a || actor === admin],
       );
     }
     stage = "public PIN login";
@@ -301,6 +313,7 @@ try {
     await pinParticipantPage.goto(base);
     await pinLogin(pinParticipantPage, a, "007", 401);
     await pinLogin(pinParticipantPage, a, "019");
+    a.pin = "019";
     assert.equal(
       (await browserJson(pinParticipantPage, "/api/session")).participantId,
       a.id,
@@ -401,6 +414,10 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
     );
     assert.deepEqual(financialAfter.rows, financialBefore.rows);
     await pinParticipantContext.close();
+    await database.query(
+      "update app_private.pin_credentials set enabled=true where link_id=any($1::uuid[])",
+      [[b.linkId, c.linkId]],
+    );
 
     stage = "administrator browser session";
     await adminBrowser.page.goto(`${base}/administrar/liquidacion`);
@@ -631,11 +648,14 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
     stage = "administration browser";
     await adminBrowser.page.goto(`${base}/administrar`);
     await adminBrowser.page
-      .getByRole("heading", { name: "Administrar accesos", exact: true })
+      .getByRole("link", { name: "Gestionar PIN", exact: true })
       .waitFor();
-    const links = await browserJson(adminBrowser.page, "/api/access/links");
-    assert(links.links.some((link) => link.displayName === a.name));
-    assert(links.links.some((link) => link.displayName === b.name));
+    const links = await browserJson(
+      adminBrowser.page,
+      "/api/access/pin/manage",
+    );
+    assert(links.users.some((link) => link.displayName === a.name));
+    assert(links.users.some((link) => link.displayName === b.name));
     assert(!JSON.stringify(links).includes(a.token));
     stage = "Excel template download";
     await aBrowser.page.goto(`${base}/gastos/nuevo`);

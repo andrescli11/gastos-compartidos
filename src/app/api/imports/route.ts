@@ -1,3 +1,4 @@
+import { requestSpace } from "@/server/space-scope";
 import { authorizeImport } from "@/server/import-auth";
 import { sqlExecutor } from "@/server/database";
 import {
@@ -19,7 +20,7 @@ export async function GET(request: Request) {
     )
       throw new HttpError(400, "Revisa la solicitud.");
     return jsonResponse(
-      await new ImportRepository(sqlExecutor()).list(
+      await new ImportRepository(sqlExecutor(requestSpace(request))).list(
         session,
         url.searchParams.get("id") ?? undefined,
       ),
@@ -33,7 +34,7 @@ export async function POST(request: Request) {
     const { session } = await authorizeImport(request, true);
     const key = request.headers.get("idempotency-key") ?? "";
     return jsonResponse(
-      await new ImportRepository(sqlExecutor()).mutate(
+      await new ImportRepository(sqlExecutor(requestSpace(request))).mutate(
         session,
         key,
         await readJson(request, 1048576),

@@ -1,4 +1,5 @@
 import "server-only";
+import { requestSpace } from "./space-scope";
 import { accessRepository } from "./database";
 import { HttpError, requireOrigin } from "./http";
 import {
@@ -14,7 +15,7 @@ export async function authorizeImport(request: Request, mutation: boolean) {
     throw new HttpError(403, "Solicitud no permitida.");
   const session = readSessionCookie(request);
   if (mutation) verifyCsrf(session, request.headers.get("x-csrf-token"));
-  const access = accessRepository();
+  const access = accessRepository(requestSpace(request));
   const scope = mutation ? "write" : "read";
   const ip = ipQuotaHash(
     request,

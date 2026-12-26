@@ -6,6 +6,7 @@ import {
   paymentLedger,
 } from "../src/server/payment-repository.ts";
 import { bilateralCards } from "../src/domain/bilateral-settlement.ts";
+import { groupSettlementBooks } from "../src/domain/group-settlement.ts";
 import { createApi } from "../src/server/api.ts";
 import {
   newToken,
@@ -182,7 +183,99 @@ assert.equal(
   bilateralCards(parsePaymentContext(creditOnly), a)[0].totals.PEN,
   100n,
 );
+// A corrected expense after a joint settlement is an ordinary, unblocked balance.
+const receiptId = crypto.randomUUID();
+const corrected = {
+  ...context,
+  payments: [],
+  groupEvents: [],
+  groupApplications: [],
+  groupCycles: [],
+  expenses: [
+    {
+      ...expense,
+      amountMinor: "90",
+      splits: [{ participantId: a, amountMinor: "90" }],
+    },
+  ],
+  positions: [
+    {
+      ...position,
+      amountMinor: "90",
+      confirmedMinor: "90",
+      remainingMinor: "0",
+    },
+  ],
+  crossSpaceMovements: [
+    {
+      receiptId,
+      senderId: a,
+      receiverId: b,
+      currency: "PEN",
+      amountMinor: "100",
+      appliedOn: "2026-02-03",
+    },
+  ],
+  groupCredits: [],
+  reconciliationRequired: [
+    {
+      creditId: receiptId,
+      senderId: a,
+      receiverId: b,
+      currency: "PEN",
+      amountMinor: "10",
+    },
+  ],
+};
+card = bilateralCards(parsePaymentContext(corrected), a)[0];
+assert.equal(card.totals.PEN, 10n);
+assert.equal(card.reconciliationRequired.PEN, false);
+assert.equal(
+  card.rows.find((r) => r.kind === "group-credit").groupEventId,
+  null,
+);
+const correctedBook = groupSettlementBooks(parsePaymentContext(corrected)).PEN;
+assert.deepEqual(correctedBook.blockReasons, []);
+assert.deepEqual(correctedBook.transfers, [
+  { senderId: b, receiverId: a, currency: "PEN", amountMinor: 10n },
+]);
+// The browser reads the already normalized ledger again without changing it.
+const normalized = parsePaymentContext(corrected);
+assert.deepEqual(parsePaymentContext(normalized), normalized);
+// The same excess can come from a payment registered inside this space.
+const localCorrection = {
+  ...corrected,
+  crossSpaceMovements: [],
+  payments: [
+    {
+      ...payment,
+      groupEventId: null,
+      expenseAllocations: [{ expenseId: expense.id, amountMinor: "100" }],
+    },
+  ],
+  reconciliationRequired: [
+    { ...corrected.reconciliationRequired[0], creditId: payment.id },
+  ],
+};
+card = bilateralCards(parsePaymentContext(localCorrection), a)[0];
+assert.equal(card.totals.PEN, 10n);
+assert.equal(card.reconciliationRequired.PEN, false);
+assert.deepEqual(
+  groupSettlementBooks(parsePaymentContext(localCorrection)).PEN.blockReasons,
+  [],
+);
+const excess = corrected.reconciliationRequired[0];
 for (const altered of [
+  {
+    ...corrected,
+    reconciliationRequired: [{ ...excess, amountMinor: "101" }],
+  },
+  {
+    ...corrected,
+    reconciliationRequired: [{ ...excess, senderId: b, receiverId: a }],
+  },
+  { ...corrected, reconciliationRequired: [{ ...excess, creditId: "x" }] },
+  { ...corrected, crossSpaceMovements: [] },
   { ...context, groupEvents: [] },
   { ...context, payments: [{ ...payment, amountMinor: "99" }] },
   {

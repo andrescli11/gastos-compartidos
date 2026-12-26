@@ -14,6 +14,7 @@ try {
   check(loopback.includes(env.PGHOST) && env.PGDATABASE === "cusco_test");
   const database = new URL(env.DATABASE_URL);
   const origin = new URL(env.APP_URL);
+  const rollback = origin.port === "3002";
   check(
     loopback.includes(database.hostname) &&
       database.pathname === "/cusco_test" &&
@@ -57,6 +58,14 @@ try {
         createHash("sha256").update(actor.token).digest("hex"),
       ],
     );
+    if (!rollback) {
+      const { hashPin } = await import("../src/server/pin-crypto.ts");
+      actor.pin = String(index).padStart(3, "0");
+      await client.query(
+        "insert into app_private.pin_credentials(link_id,verifier) values($1,$2)",
+        [actor.link, await hashPin(actor.pin, actor.link, env.PIN_SECRET)],
+      );
+    }
   }
   await client.query("COMMIT");
 
@@ -91,9 +100,11 @@ try {
   check((await request("/api/expenses")).status === 401);
   stage = "session exchange";
   for (const actor of [a, b, admin]) {
-    const response = await request("/api/access/exchange", null, {
-      token: actor.token,
-    });
+    const response = await request(
+      rollback ? "/api/access/exchange" : "/api/access/pin",
+      null,
+      rollback ? { token: actor.token } : { id: actor.link, pin: actor.pin },
+    );
     check(response.status === 200);
     const cookie = response.headers.get("set-cookie") || "";
     check(/^__Host-cusco_session=[A-Za-z0-9_-]{43};/.test(cookie));
@@ -193,7 +204,15 @@ try {
     );
   stage = "access revocation";
   check(
-    (await json("/api/access/revoke", admin, { linkId: a.link })).ok === true,
+    (
+      await json(
+        rollback ? "/api/access/revoke" : "/api/access/pin/manage",
+        admin,
+        rollback
+          ? { linkId: a.link }
+          : { id: a.link, operation: "disable", expectedVersion: 1 },
+      )
+    ).ok === true,
   );
   const revoked = await request("/api/expenses", a);
   check(revoked.status === 401);

@@ -100,7 +100,7 @@ export default function SettlementSettings() {
         cause instanceof SettingsError && cause.status === 403
           ? "Solo el administrador puede configurar la liquidación."
           : cause instanceof SettingsError && cause.status === 401
-            ? "La sesión terminó. Vuelve a entrar con tu enlace privado."
+            ? "La sesión terminó. Vuelve a ingresar con tu PIN."
             : "No se pudo cargar la configuración. Recarga la página para intentarlo de nuevo.",
       );
     } finally {
@@ -207,7 +207,7 @@ export default function SettlementSettings() {
         setUncertain(false);
         setSession(null);
         setSnapshot(null);
-        setError("La sesión terminó. Vuelve a entrar con tu enlace privado.");
+        setError("La sesión terminó. Vuelve a ingresar con tu PIN.");
       } else if (
         cause instanceof SettingsError &&
         cause.status === 409 &&
