@@ -60,6 +60,9 @@ select * from (
   select 4,'Participantes con más de un PIN activo',count(*)::text,case when count(*)=0 then 'OK' else 'REVISAR' end
     from (select l.participant_id from ${enabledLogins} and l.participant_id is not null group by 1 having count(*)>1) twice
   union all
+  select 8,'Accesos vigentes con fecha de vencimiento',count(*)::text,case when count(*)=0 then 'OK' else 'REVISAR' end
+    from app_private.access_links where revoked_at is null and expires_at is not null
+  union all
   select 5,'Administradores con PIN activo',count(*)::text,case when count(*)>0 then 'OK' else 'DETENERSE' end
     from ${enabledLogins} and l.role='admin'
   union all
@@ -121,7 +124,7 @@ select least(debtor,creditor) as one,greatest(debtor,creditor) as other,currency
 ${body}
 do $$ declare name text; lost bigint; added bigint; begin
   foreach name in array array[${quoted(preserved)}] loop
-    execute format('select count(*) from (select content from release_rows where source=%L except select to_jsonb(t) from app_private.%I t) x',name,name) into lost;
+    execute format('select count(*) from (select content from release_rows where source=%L except select to_jsonb(t)-''reviewed_credits'' from app_private.%I t) x',name,name) into lost;
     if lost>0 then raise exception 'CANCELADO: cambiaron registros de %',name; end if;
     execute format('select (select count(*) from app_private.%I)-(select count(*) from release_rows where source=%L)',name,name) into added;
     if added<>0 and name not in ('participants','access_links') then raise exception 'CANCELADO: aparecieron registros en %',name; end if;

@@ -14,6 +14,11 @@ create function pg_temp.spend(payer text,debtor text,minor text,extra jsonb defa
 create function pg_temp.owed(me text,other text) returns numeric language sql as $$
   select coalesce((select (b->>'PEN')::numeric from jsonb_array_elements(app_api.space_dashboard(pg_temp.h(me),'2026-12-01')->'balances') b
     where b->>'id'=pg_temp.a(other)::text),0) $$;
+-- The same, only for the space in use.
+create function pg_temp.here(me text,other text) returns numeric language sql as $$
+  select coalesce(sum(case when receiver_id=pg_temp.p(me) then amount else -amount end),0)
+  from app_private.space_balance_edges(current_setting('app.space_id')::uuid) where currency='PEN'
+    and ((receiver_id=pg_temp.p(me) and sender_id=pg_temp.p(other)) or (sender_id=pg_temp.p(me) and receiver_id=pg_temp.p(other))) $$;
 create function pg_temp.joint(me text,other text) returns void language plpgsql as $$
 declare review jsonb:=app_api.cross_space_review(pg_temp.h(me),pg_temp.a(other),'PEN');
 begin
@@ -99,5 +104,28 @@ begin
     'id',state->'bilateralEvents'->0->'id','expectedPaymentVersion',state->'bilateralEvents'->0->'version','expectedLedgerVersion',state->'ledgerVersion'));
   if pg_temp.owed('O','V')<>10000 then raise exception 'denied settlement is wrong: %',pg_temp.owed('O','V'); end if;
   perform pg_temp.joint('O','V');
+
+  -- Voiding an expense between O and V must not redirect what C is owed or owes,
+  -- even when an older group payment could have absorbed the new balance.
+  spot:=(app_api.space_create(pg_temp.h('O'),gen_random_uuid(),'Terceros')->>'id')::uuid;
+  perform app_api.space_member_add(pg_temp.h('O'),spot,pg_temp.a('V'),null);
+  perform app_api.space_member_add(pg_temp.h('O'),spot,pg_temp.a('C'),null);
+  perform set_config('app.space_id',spot::text,true);
+  update pg_temp.who set part=(app_api.session_context(hash)->>'participantId')::uuid;
+  e:=pg_temp.spend('O','V','10000'); perform pg_temp.local('O','V');
+  f:=pg_temp.spend('O','V','7000'); perform pg_temp.joint('O','V');
+  perform pg_temp.spend('C','V','5000'); perform pg_temp.spend('O','C','5000');
+  perform app_api.mutate_group_payment(pg_temp.h('V'),gen_random_uuid(),jsonb_build_object('operation','group-settle','senderId',pg_temp.p('V'),
+    'receiverId',pg_temp.p('O'),'currency','PEN','amountMinor','1000','expectedLedgerVersion',app_api.payment_context(pg_temp.h('V'))->'ledgerVersion'));
+  if pg_temp.here('C','V')<>4000 or pg_temp.here('O','C')<>4000 then raise exception 'unexpected chain'; end if;
+  perform pg_temp.spend('O','V',null,jsonb_build_object('operation','void','id',e->'id','expectedVersion',e->'version'));
+  perform pg_temp.spend('O','V',null,jsonb_build_object('operation','void','id',f->'id','expectedVersion',f->'version'));
+  if pg_temp.here('C','V')<>4000 or pg_temp.here('O','C')<>4000 or pg_temp.here('V','O')<>17000 then
+    raise exception 'a correction redirected the debts of a third person: % % %',pg_temp.here('C','V'),pg_temp.here('O','C'),pg_temp.here('V','O'); end if;
+  -- A new group payment does review those balances and may use them.
+  perform app_api.mutate_group_payment(pg_temp.h('O'),gen_random_uuid(),jsonb_build_object('operation','group-settle','senderId',pg_temp.p('O'),
+    'receiverId',pg_temp.p('V'),'currency','PEN','amountMinor','13000','expectedLedgerVersion',app_api.payment_context(pg_temp.h('O'))->'ledgerVersion'));
+  if pg_temp.here('V','O')<>0 or pg_temp.here('C','V')<>0 or pg_temp.here('O','C')<>0 then
+    raise exception 'new group payment ignored the balance: % % %',pg_temp.here('V','O'),pg_temp.here('C','V'),pg_temp.here('O','C'); end if;
 end $$;
 rollback;
