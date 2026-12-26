@@ -1,5 +1,5 @@
 "use client";
-import { useSpaceApi } from "./space-client";
+import { canActFor, useSpaceApi } from "./space-client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CaretRightIcon } from "@phosphor-icons/react";
@@ -26,7 +26,7 @@ import {
 type Session = {
   role: "participant" | "admin";
   participantId: string | null;
-  participants: { id: string; displayName: string }[];
+  participants: { id: string; displayName: string; managed?: boolean }[];
   csrfToken: string;
 };
 type Snapshot = {
@@ -173,7 +173,7 @@ export default function PaymentWorkspace({
         try {
           forgetPending(sessionStorage, pendingScope);
         } catch {}
-        setError("La sesión terminó. Vuelve a entrar con tu enlace privado.");
+        setError("La sesión terminó. Vuelve a ingresar con tu PIN.");
       } else
         setError(
           cause instanceof ApiError
@@ -383,13 +383,15 @@ export default function PaymentWorkspace({
   const { context, summary } = snapshot;
   const crossSpaceHistory = (context.crossSpaceMovements ?? []).filter(
     (movement) =>
-      session.role === "admin" ||
-      session.participantId === movement.senderId ||
-      session.participantId === movement.receiverId,
+      canActFor(session, movement.senderId) ||
+      canActFor(session, movement.receiverId),
   );
 
   const admin = session.role === "admin",
-    currentParticipant = admin ? participant : (session.participantId ?? "");
+    selectable = session.participants.filter((p) => canActFor(session, p.id)),
+    currentParticipant = selectable.some((p) => p.id === participant)
+      ? participant
+      : (session.participantId ?? "");
   const cards = bilateralCards(context, currentParticipant);
   const settle = review?.command.operation === "settle" ? review.command : null;
   const groupSettle =
@@ -412,9 +414,9 @@ export default function PaymentWorkspace({
     detailGroup?.state === "confirmed" &&
     (admin ||
       (BigInt(detailGroup.amountMinor) > 0n
-        ? detailGroup.receiverId === session.participantId
-        : detailGroup.involvedParticipants.includes(
-            session.participantId ?? "",
+        ? canActFor(session, detailGroup.receiverId)
+        : detailGroup.involvedParticipants.some((id) =>
+            canActFor(session, id),
           )));
   const reviewCard = settle
     ? cards.find((c) => c.counterpartyId === settle.counterpartyId)
@@ -464,12 +466,11 @@ export default function PaymentWorkspace({
     detailEvent?.state === "confirmed" &&
     (admin ||
       (detailEvent.receiverId
-        ? session.participantId === detailEvent.receiverId
-        : session.participantId === detailEvent.participantId ||
-          session.participantId === detailEvent.counterpartyId));
+        ? canActFor(session, detailEvent.receiverId)
+        : canActFor(session, detailEvent.participantId) ||
+          canActFor(session, detailEvent.counterpartyId)));
   const legacyCanReview =
-    !!detailLegacy &&
-    (admin || session.participantId === detailLegacy.receiverId);
+    !!detailLegacy && canActFor(session, detailLegacy.receiverId);
   function choose(card: Card, currency: Currency, expenseId?: string) {
     if (
       blocked ||
@@ -558,7 +559,7 @@ export default function PaymentWorkspace({
           ) : null}
         </aside>
       ) : null}
-      {view === "person" && admin ? (
+      {view === "person" && (admin || selectable.length > 1) ? (
         <label className="settlement-participant">
           Participante para liquidar
           <select
@@ -570,7 +571,7 @@ export default function PaymentWorkspace({
               setDetail(null);
             }}
           >
-            {session.participants.map((p) => (
+            {selectable.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.displayName}
               </option>

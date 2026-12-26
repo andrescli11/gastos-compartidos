@@ -1,5 +1,5 @@
 "use client";
-import { useSpaceApi } from "./space-client";
+import { canActFor, useSpaceApi } from "./space-client";
 import Link from "next/link";
 import {
   CaretDownIcon,
@@ -515,8 +515,7 @@ export default function ExpenseWorkspace({
         <Link href="/simulador">Probar el simulador de reparto</Link>
       </main>
     );
-  const canManage = (e: ExpenseRecord) =>
-    context.role === "admin" || e.payerId === context.participantId;
+  const canManage = (e: ExpenseRecord) => canActFor(context, e.payerId);
   const shareAmount = (e: ExpenseRecord, participantId: string) => {
     const split = e.splits.find((s) => s.participantId === participantId);
     return split ? decimal(split.amountMinor) : "—";
@@ -624,11 +623,18 @@ export default function ExpenseWorkspace({
                 <select
                   id="expense-payer"
                   value={payer}
-                  disabled={context.role !== "admin"}
+                  disabled={
+                    context.participants.filter((p) => canActFor(context, p.id))
+                      .length < 2
+                  }
                   onChange={(e) => setPayer(e.target.value)}
                 >
                   {context.participants.map((p) => (
-                    <option key={p.id} value={p.id}>
+                    <option
+                      key={p.id}
+                      value={p.id}
+                      disabled={!canActFor(context, p.id)}
+                    >
                       {p.displayName}
                     </option>
                   ))}

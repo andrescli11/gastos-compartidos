@@ -648,7 +648,7 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
     stage = "administration browser";
     await adminBrowser.page.goto(`${base}/administrar`);
     await adminBrowser.page
-      .getByRole("heading", { name: "Gestionar PIN", exact: true })
+      .getByRole("link", { name: "Gestionar PIN", exact: true })
       .waitFor();
     const links = await browserJson(
       adminBrowser.page,

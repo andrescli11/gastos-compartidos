@@ -3,14 +3,14 @@ begin;
 do $$
 declare
   legacy constant uuid:='00000000-0000-4000-8000-000000000001';
-  admin_account uuid; admin_link uuid; admin_hash text:=repeat('1',64);
+  admin_account uuid; admin_link uuid; admin_hash text:=md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text);
   alice uuid:=gen_random_uuid(); bob uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid();
-  alice_hash text:=repeat('2',64); bob_hash text:=repeat('3',64); outsider_hash text:=repeat('4',64);
+  alice_hash text:=md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text); bob_hash text:=md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text); outsider_hash text:=md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text);
   alice_space uuid; bob_space uuid; home uuid; trip uuid; retry_key uuid:=gen_random_uuid();
   alice_home uuid; bob_home uuid; alice_trip uuid; bob_trip uuid;
   result jsonb; plan jsonb; expense_id uuid; incoming_verifier text:='scrypt1$'||repeat('A',22)||'$'||repeat('A',86);
 begin
-  insert into app_private.access_links(trip_id,role,token_hash) values(legacy,'admin',repeat('5',64)) returning id into admin_link;
+  insert into app_private.access_links(trip_id,role,token_hash) values(legacy,'admin',md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text)) returning id into admin_link;
   insert into app_private.accounts(display_name,login_link_id) values('Admin de prueba',admin_link) returning id into admin_account;
   insert into app_private.space_members values(admin_account,legacy,admin_link);
   insert into app_private.sessions(trip_id,link_id,token_hash,link_version,expires_at)

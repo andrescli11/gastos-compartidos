@@ -75,7 +75,7 @@ for (const user of publicUsers) {
     await expect(page).toHaveURL(/\/$/);
     expect(attempts).toEqual([{ id: user.id, pin: "007" }]);
     await expect(
-      page.getByRole("link", { name: "Gestionar PIN", exact: true }),
+      page.getByRole("link", { name: "Administración", exact: true }),
     ).toHaveCount(user.role === "admin" ? 1 : 0);
     expect(JSON.stringify(await browserStorage(page))).not.toContain("007");
   });

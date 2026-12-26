@@ -1,4 +1,5 @@
-import { redirect } from "next/navigation";
+import AdminWorkspace from "@/components/admin-workspace";
+export const dynamic = "force-dynamic";
 export default function AdminPage() {
-  redirect("/administrar/pines");
+  return <AdminWorkspace />;
 }

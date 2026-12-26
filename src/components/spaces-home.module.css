@@ -42,6 +42,17 @@
 .page h2 {
   font-size: clamp(24px, 3vw, 31px);
 }
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 16px;
+  min-width: 0;
+}
+.page .account :global(.trip-icon) {
+  padding: 0;
+}
 .headingActions {
   display: flex;
   flex-wrap: wrap;

@@ -241,3 +241,13 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 **Liquidación:** una transferencia externa por pareja y moneda se registra cuando el receptor confirma. El servidor compara el desglose revisado con la deuda vigente bajo locks ordenados, registra la transferencia una sola vez y aplica sus atribuciones y compensaciones en todos los espacios en la misma transacción. Los pagos anteriores conservan sus estados. Los asientos de una liquidación conjunta se identifican en el historial y se protegen de anulación individual. Si hay asignaciones reservadas, diferencias por conciliar o configuración incompleta, se resuelven en el espacio de origen antes de liquidar conjuntamente.
 
 **Publicación y rollback:** aplicar las migraciones antes de publicar la nueva app. Verificar copia y restauración con el catálogo actualizado. El rollback de código puede consultar los registros de Adiós Yacolino con sus identificadores previos, pero la app anterior desconoce cuentas y liquidaciones conjuntas. Tras empezar a registrar operaciones multi-espacio, suspender escrituras para ensayar cualquier rollback y evitar operar desde una UI que oculte ese contexto.
+
+## ADR034 — Delegación para participantes sin acceso y encabezado común
+
+**Decisión del propietario:** quien crea un espacio puede registrar, editar y anular gastos pagados por los participantes sin acceso que agregó, y confirmar o negar cobros en su nombre. Sin esta delegación, esas personas solo podían figurar como deudoras.
+
+**Límites:** PostgreSQL autoriza cada operación. La delegación exige ser dueño del espacio, haber creado a la persona y que ella no tenga acceso; termina en cuanto lo recibe. No alcanza a personas con PIN ni a Adiós Yacolino, que no tiene dueño. La auditoría registra siempre a quien actuó, y las liquidaciones conjuntas guardan por separado receptor y confirmante. En la vista Consolidado, las transferencias sugeridas entre dos personas sin acceso se registran desde la vista Por persona.
+
+**Interfaz:** el inicio y los espacios comparten nombre, engranaje para el administrador y cierre de sesión. El engranaje abre Administración, que reúne crear usuarios, gestionar PIN y configurar la liquidación del viaje.
+
+**Migración y rollback:** `20261226000002_guest_delegation.sql` es aditiva y amplía solo los predicados de autoría de las funciones existentes; si una definición desplegada no coincide con la revisada, aborta sin cambios. La app anterior ignora el indicador `managed`.

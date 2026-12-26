@@ -50,4 +50,6 @@ node "$repo_dir/scripts/check-group-concurrency.mjs"
 
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261226000000_expense_spaces.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261226000001_cross_space_settlements.sql"
+psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261226000002_guest_delegation.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/spaces.sql"
+psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/guests.sql"

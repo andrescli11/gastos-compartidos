@@ -71,7 +71,7 @@ test("el encabezado reúne identidad y acciones accesibles según el rol", async
     const header = page.locator("header");
     await expect(
       header.getByRole("link", { name: "Inicio", exact: true }),
-    ).toHaveAttribute("href", "/pagos");
+    ).toHaveAttribute("href", "/");
     await expect(
       header.getByRole("button", { name: "Cerrar sesión", exact: true }),
     ).toBeVisible();

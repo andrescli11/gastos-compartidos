@@ -1,5 +1,5 @@
 "use client";
-import { useSpaceApi } from "./space-client";
+import { canActFor, useSpaceApi } from "./space-client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -38,7 +38,7 @@ import type { ImportJob, ImportRow } from "@/server/import-contract";
 type Session = {
   role: "participant" | "admin";
   participantId: string | null;
-  participants: { id: string; displayName: string }[];
+  participants: { id: string; displayName: string; managed?: boolean }[];
   csrfToken: string;
 };
 type ConfirmCommand = {
@@ -289,7 +289,7 @@ export default function ImportWorkspace({
         try {
           forgetPending(sessionStorage, pendingScope);
         } catch {}
-        setError("La sesión terminó. Vuelve a entrar con tu enlace privado.");
+        setError("La sesión terminó. Vuelve a ingresar con tu PIN.");
       } else
         setError(
           cause instanceof ApiError
@@ -867,7 +867,7 @@ export default function ImportWorkspace({
         </p>
       ) : null}
       {!loading && !session ? (
-        <p>Abre tu enlace privado para registrar gastos.</p>
+        <p>Ingresa con tu PIN para registrar gastos.</p>
       ) : null}
       {session ? (
         <>
@@ -933,14 +933,22 @@ export default function ImportWorkspace({
                           <select
                             id={`payer-${row.id}`}
                             aria-label={`Pagado por gasto ${index + 1}`}
-                            disabled={session.role !== "admin"}
+                            disabled={
+                              session.participants.filter((person) =>
+                                canActFor(session, person.id),
+                              ).length < 2
+                            }
                             value={row.payerId}
                             onChange={(e) =>
                               change(row.id, { payerId: e.target.value })
                             }
                           >
                             {session.participants.map((person) => (
-                              <option key={person.id} value={person.id}>
+                              <option
+                                key={person.id}
+                                value={person.id}
+                                disabled={!canActFor(session, person.id)}
+                              >
                                 {person.displayName}
                               </option>
                             ))}

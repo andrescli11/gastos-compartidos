@@ -18,6 +18,7 @@ import {
   rememberPending,
   type PendingOperation,
 } from "@/domain/pending-operation";
+import AccountControls from "./account-controls";
 import { currentMonth } from "./space-client";
 import styles from "./spaces-home.module.css";
 
@@ -42,6 +43,8 @@ type Balance = {
   name: string;
   PEN: string;
   USD: string;
+  /** The creditor or debtor has no access and was created by this user. */
+  managed?: boolean;
   spaceCount: number;
   spaceName: string;
 };
@@ -70,7 +73,6 @@ type Panel =
   | { kind: "detail" }
   | { kind: "add" }
   | { kind: "create" }
-  | { kind: "account" }
   | { kind: "balance"; person: Balance; currency: Currency };
 
 const currencies = ["PEN", "USD"] as const;
@@ -460,10 +462,7 @@ export default function SpacesHome() {
       setBusy(false);
     }
   }
-  async function submitForm(
-    event: FormEvent<HTMLFormElement>,
-    operation: "create" | "account",
-  ) {
+  async function createSpace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!state || busy) return;
     const fields = new FormData(event.currentTarget);
@@ -472,16 +471,10 @@ export default function SpacesHome() {
     setError("");
     try {
       const result = await spaceCommand<{ id: string }>(state.csrfToken, key, {
-        operation,
+        operation: "create",
         name: fields.get("name"),
-        ...(operation === "account" ? { pin: fields.get("pin") } : {}),
       });
-      if (operation === "create") {
-        router.push(`/espacios/${result.id}`);
-        return;
-      }
-      setPanel(null);
-      setMessage("Usuario creado.");
+      router.push(`/espacios/${result.id}`);
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -554,23 +547,12 @@ export default function SpacesHome() {
         <div className={styles.wrap}>
           <span className={styles.brand}>Gastos compartidos</span>
           {data && (
-            <div className={styles.headingActions}>
-              {data.admin && (
-                <button
-                  className={styles.link}
-                  onClick={() => open({ kind: "account" })}
-                >
-                  Crear usuario
-                </button>
-              )}
-              {data.admin && (
-                <Link className={styles.link} href="/administrar/pines">
-                  Gestionar PIN
-                </Link>
-              )}
-              <button className={styles.link} onClick={() => void logout()}>
-                Cerrar sesión
-              </button>
+            <div className={styles.account}>
+              <AccountControls
+                name={data.displayName}
+                admin={data.admin}
+                onLogout={() => void logout()}
+              />
               <button
                 className={styles.primary}
                 onClick={() => open({ kind: "add" })}
@@ -677,9 +659,7 @@ export default function SpacesHome() {
                 ? "Elige el espacio del gasto"
                 : panel.kind === "create"
                   ? "Crear espacio"
-                  : panel.kind === "account"
-                    ? "Crear usuario"
-                    : panel.person.name
+                  : panel.person.name
           }
           onClose={() => {
             setPanel(null);
@@ -743,46 +723,24 @@ export default function SpacesHome() {
               ))}
             </ul>
           )}
-          {(panel.kind === "create" || panel.kind === "account") && (
+          {panel.kind === "create" && (
             <form
               className={styles.form}
-              onSubmit={(event) =>
-                void submitForm(
-                  event,
-                  panel.kind === "create" ? "create" : "account",
-                )
-              }
+              onSubmit={(event) => void createSpace(event)}
             >
               <label>
                 Nombre{" "}
                 <input
                   name="name"
                   required
-                  maxLength={panel.kind === "create" ? 80 : 100}
+                  maxLength={80}
                   onChange={() => {
                     requestKey.current = null;
                   }}
                 />
               </label>
-              {panel.kind === "account" && (
-                <label>
-                  PIN{" "}
-                  <input
-                    name="pin"
-                    type="password"
-                    inputMode="numeric"
-                    autoComplete="new-password"
-                    pattern="[0-9]{3}"
-                    required
-                    maxLength={3}
-                    onChange={() => {
-                      requestKey.current = null;
-                    }}
-                  />
-                </label>
-              )}
               <button className={styles.primary} disabled={busy}>
-                {panel.kind === "create" ? "Crear espacio" : "Crear usuario"}
+                Crear espacio
               </button>
             </form>
           )}
@@ -813,11 +771,14 @@ export default function SpacesHome() {
                       Revisa los pagos pendientes o la configuración de los
                       espacios antes de liquidar.
                     </p>
-                  ) : BigInt(currentReview.netMinor) > 0n ? (
+                  ) : BigInt(currentReview.netMinor) > 0n ||
+                    pending ||
+                    panel.person.managed ? (
                     <>
                       <p>
-                        Confirma cuando hayas recibido la transferencia fuera de
-                        la app.
+                        {BigInt(currentReview.netMinor) > 0n
+                          ? "Confirma cuando hayas recibido la transferencia fuera de la app."
+                          : "Esta persona no tiene acceso. Confirma en su nombre cuando haya recibido tu transferencia fuera de la app."}
                       </p>
                       <button
                         className={styles.primary}
@@ -831,8 +792,8 @@ export default function SpacesHome() {
                     </>
                   ) : (
                     <p>
-                      La persona que reciba la transferencia confirmará la
-                      liquidación.
+                      Quien reciba la transferencia confirmará la liquidación.
+                      Si no tiene acceso, la registra quien creó el espacio.
                     </p>
                   )}
                 </>

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { GearSixIcon, PowerIcon, PlusIcon } from "@phosphor-icons/react";
+import { PlusIcon } from "@phosphor-icons/react";
 import {
   useCallback,
   useEffect,
@@ -15,6 +15,7 @@ import {
 import type { SessionContext } from "@/server/access-repository";
 import { TripNavigation } from "./trip-navigation";
 import ImportWorkspace from "./import-workspace";
+import AccountControls from "./account-controls";
 import PinLogin from "./pin-login";
 import { recoverPending } from "@/domain/pending-operation";
 
@@ -177,33 +178,13 @@ export default function TripShell({
               )}
               <h1>{spaceName ?? "Adiós Yacolino"}</h1>
             </Link>
-            <div className="trip-account">
-              <span className="trip-account-name" title={name}>
-                {name}
-              </span>
-              {session.role === "admin" ? (
-                <Link
-                  href="/administrar"
-                  className="trip-icon"
-                  aria-label="Administración"
-                  title="Administración"
-                  onNavigate={(event) => {
-                    if (!canLeave()) event.preventDefault();
-                  }}
-                >
-                  <GearSixIcon size={25} weight="regular" aria-hidden="true" />
-                </Link>
-              ) : null}
-              <button
-                className="trip-icon"
-                aria-label="Cerrar sesión"
-                title="Cerrar sesión"
-                disabled={loggingOut}
-                onClick={() => void logout()}
-              >
-                <PowerIcon size={25} weight="regular" aria-hidden="true" />
-              </button>
-            </div>
+            <AccountControls
+              name={name}
+              admin={session.role === "admin"}
+              busy={loggingOut}
+              canLeave={canLeave}
+              onLogout={() => void logout()}
+            />
             <div className="trip-actions">
               <nav className="trip-view-selector" aria-label="Vistas del viaje">
                 {!personal && (

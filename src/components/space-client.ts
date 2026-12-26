@@ -18,6 +18,21 @@ export function useSpaceApi(spaceId?: string) {
   );
 }
 
+type Actor = {
+  role: "participant" | "admin";
+  participantId: string | null;
+  participants: { id: string; managed?: boolean }[];
+};
+/** Mirrors the server rule for usability only; PostgreSQL authorizes every write. */
+export function canActFor(actor: Actor, participantId: string | null) {
+  return (
+    actor.role === "admin" ||
+    (participantId !== null &&
+      (actor.participantId === participantId ||
+        actor.participants.some((p) => p.id === participantId && p.managed)))
+  );
+}
+
 /** Uses the configured accounting timezone, independent of the device's UTC offset. */
 export function currentMonth() {
   const parts = new Intl.DateTimeFormat("en-CA", {
