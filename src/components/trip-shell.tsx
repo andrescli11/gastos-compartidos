@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { PlusIcon } from "@phosphor-icons/react";
+import { HouseIcon, PlusIcon } from "@phosphor-icons/react";
 import {
   useCallback,
   useEffect,
@@ -16,6 +15,7 @@ import type { SessionContext } from "@/server/access-repository";
 import { TripNavigation } from "./trip-navigation";
 import ImportWorkspace from "./import-workspace";
 import AccountControls from "./account-controls";
+import { SpaceImage } from "./space-image";
 import PinLogin from "./pin-login";
 import { recoverPending } from "@/domain/pending-operation";
 
@@ -23,14 +23,17 @@ export default function TripShell({
   children,
   spaceId,
   spaceName,
+  spaceImage,
   personal = false,
 }: {
   children: ReactNode;
   spaceId?: string;
   spaceName?: string;
+  spaceImage?: string | null;
   personal?: boolean;
 }) {
   const pathname = usePathname();
+  const title = spaceName ?? "Adiós Yacolino";
   const expensesPath = spaceId ? `/espacios/${spaceId}` : "/gastos";
   const paymentsPath = spaceId ? `/espacios/${spaceId}/pagos` : "/pagos";
   const entryPath = spaceId ? `/espacios/${spaceId}/nuevo` : "/gastos/nuevo";
@@ -163,26 +166,35 @@ export default function TripShell({
       <div className="trip-shell">
         <header className="trip-header">
           <div className="trip-header-inner">
-            <Link
-              href="/"
-              className="trip-brand"
-              aria-label="Inicio"
-              onNavigate={(event) => {
-                if (!canLeave()) event.preventDefault();
-              }}
-            >
-              {(!spaceId || spaceName === "Adiós Yacolino") && (
-                <Image
-                  src="/images/yacolino.png"
-                  alt=""
-                  width={72}
-                  height={72}
-                  className="trip-logo"
-                  priority
-                />
-              )}
-              <h1>{spaceName ?? "Adiós Yacolino"}</h1>
-            </Link>
+            <nav className="trip-trail" aria-label="Ruta">
+              <ol>
+                <li>
+                  <Link
+                    href="/"
+                    onNavigate={(event) => {
+                      if (!canLeave()) event.preventDefault();
+                    }}
+                  >
+                    <HouseIcon size={18} aria-hidden="true" /> Inicio
+                  </Link>
+                </li>
+                <li className="trip-trail-space">{title}</li>
+                <li aria-current="page">
+                  {pathname === paymentsPath ? "Saldos" : "Gastos"}
+                </li>
+              </ol>
+            </nav>
+            <div className="trip-brand">
+              <SpaceImage
+                space={
+                  spaceId
+                    ? { id: spaceId, name: title, image: spaceImage }
+                    : undefined
+                }
+                className="trip-logo"
+              />
+              <h1>{title}</h1>
+            </div>
             <AccountControls
               name={name}
               admin={session.role === "admin"}

@@ -7,6 +7,7 @@ import ImportWorkspace from "./import-workspace";
 import PaymentWorkspace from "./payment-workspace";
 import TripShell from "./trip-shell";
 import { currentMonth } from "./space-client";
+import { reduceImage } from "./space-image";
 import { spaceApi, spaceCommand, SpaceError, type Space } from "./spaces-home";
 
 type Mode = "expenses" | "add" | "payments";
@@ -19,6 +20,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const submitKey = useRef<string | null>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const controller = new AbortController();
     void spaceApi<{ dashboard: { spaces: Space[] }; csrfToken: string }>(
@@ -49,6 +51,28 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
       setPeople((await spaceApi<{ people: Person[] }>("?space=" + id)).people);
     } catch (cause) {
       setNotice((cause as Error).message);
+    }
+  }
+  async function changeImage(file: File | null) {
+    if (busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const { image } = await spaceCommand<{ image: string | null }>(
+        csrf,
+        crypto.randomUUID(),
+        {
+          operation: "image",
+          space: id,
+          data: file && (await reduceImage(file)),
+        },
+      );
+      setSpace((old) => old && { ...old, image });
+      setNotice(file ? "Imagen guardada." : "Imagen quitada.");
+    } catch (cause) {
+      setNotice((cause as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
   async function addPerson(event: FormEvent<HTMLFormElement>, guest: boolean) {
@@ -89,6 +113,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
       key={id}
       spaceId={id}
       spaceName={space.name}
+      spaceImage={space.image}
       personal={space.kind === "personal"}
     >
       {mode === "add" ? (
@@ -108,19 +133,47 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
         )
       ) : (
         <>
-          <div className="space-navigation">
-            <Link href="/">Mis gastos</Link>
-
-            {space.owner && space.kind === "shared" && (
+          {space.owner && (
+            <div className="space-navigation">
+              {space.kind === "shared" && (
+                <button
+                  type="button"
+                  onClick={() => (people ? setPeople(null) : void showPeople())}
+                  aria-expanded={people !== null}
+                >
+                  Participantes
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => (people ? setPeople(null) : void showPeople())}
-                aria-expanded={people !== null}
+                disabled={busy}
+                onClick={() => imageInput.current?.click()}
               >
-                Participantes
+                {space.image ? "Cambiar imagen" : "Agregar imagen"}
               </button>
-            )}
-          </div>
+              {space.image && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void changeImage(null)}
+                >
+                  Quitar imagen
+                </button>
+              )}
+              <input
+                ref={imageInput}
+                type="file"
+                accept="image/*"
+                aria-label="Imagen del espacio"
+                hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void changeImage(file);
+                }}
+              />
+            </div>
+          )}
           {notice && (
             <div className="space-navigation" role="status">
               {notice}
