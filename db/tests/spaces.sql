@@ -6,7 +6,7 @@ declare
   admin_account uuid; admin_link uuid; admin_hash text:=md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text);
   alice uuid:=gen_random_uuid(); bob uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid();
   alice_hash text:=md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text); bob_hash text:=md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text); outsider_hash text:=md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text);
-  alice_space uuid; bob_space uuid; home uuid; trip uuid; retry_key uuid:=gen_random_uuid();
+  alice_space uuid; bob_space uuid; home uuid; trip uuid; pending uuid; retry_key uuid:=gen_random_uuid();
   alice_home uuid; bob_home uuid; alice_trip uuid; bob_trip uuid;
   result jsonb; plan jsonb; expense_id uuid; incoming_verifier text:='scrypt1$'||repeat('A',22)||'$'||repeat('A',86);
 begin
@@ -104,16 +104,28 @@ begin
     or has_function_privilege('anon','app_api.space_dashboard(text,date)','EXECUTE')
     or has_function_privilege('authenticated','app_api.cross_space_confirm(text,uuid,text,uuid,jsonb)','EXECUTE')
     then raise exception 'unsafe permissions'; end if;
-  -- Actual confirmed money remains visible even if an older payment cannot be
-  -- reconciled to an expense position. Such a balance cannot be discharged twice.
+  -- Actual confirmed money remains visible even if an older payment has no expense
+  -- position. It settles like any other balance and cannot be discharged twice.
   insert into app_private.payments(trip_id,sender_id,receiver_id,amount_minor,currency,state,version,
     created_by,confirmed_by,confirmed_at)
   select trip,bob_trip,alice_trip,300,'USD','confirmed',2,m.link_id,m.link_id,clock_timestamp()
     from app_private.space_members m where m.trip_id=trip and m.account_id=alice;
   plan:=app_api.cross_space_review(alice_hash,bob,'USD');
-  if plan->>'netMinor' is distinct from '-1800' or plan->>'blocked' is distinct from 'true'
+  if plan->>'netMinor' is distinct from '-1800' or plan->>'blocked' is distinct from 'false'
     or app_api.space_dashboard(alice_hash,'2026-12-01')#>>'{balances,0,USD}' is distinct from '-1800'
     then raise exception 'legacy overpayment lost from the ledger'; end if;
+  -- A payment still pending keeps blocking its pair until it is resolved.
+  insert into app_private.payments(trip_id,sender_id,receiver_id,amount_minor,currency,created_by)
+  select trip,bob_trip,alice_trip,50,'USD',m.link_id from app_private.space_members m where m.trip_id=trip and m.account_id=alice
+    returning id into pending;
+  if app_api.cross_space_review(alice_hash,bob,'USD')->>'blocked' is distinct from 'true'
+    then raise exception 'pending payment no longer blocks'; end if;
+  delete from app_private.payments where id=pending;
+  plan:=app_api.cross_space_review(bob_hash,alice,'USD');
+  perform app_api.cross_space_confirm(bob_hash,alice,'USD',gen_random_uuid(),plan);
+  plan:=app_api.cross_space_review(alice_hash,bob,'USD');
+  if plan->>'netMinor' is distinct from '0' or plan->'spaces' is distinct from '[]'::jsonb
+    then raise exception 'legacy overpayment discharged twice'; end if;
   perform app_api.manage_pin(admin_hash,gen_random_uuid(),alice,1,'disable',null);
   begin
     perform app_api.space_dashboard(alice_hash,'2026-12-01');

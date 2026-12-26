@@ -51,7 +51,8 @@ begin
   e:=pg_temp.spend('O','V','9000',jsonb_build_object('operation','update','id',e->'id','expectedVersion',e->'version'));
   if pg_temp.owed('V','O')<>1000 or pg_temp.owed('O','V')<>-1000 then raise exception 'correction balance is wrong'; end if;
   state:=app_api.payment_context(pg_temp.h('C'));
-  if state->'reconciliationRequired'<>'[]'::jsonb or jsonb_array_length(state->'groupCredits')<>1 then raise exception 'correction still blocks the space'; end if;
+  if jsonb_array_length(state->'reconciliationRequired')<>1 or not(state->'reconciliationRequired'->0 ? 'creditId') or state->'groupCredits'<>'[]'::jsonb
+    then raise exception 'correction still blocks the space'; end if;
   f:=pg_temp.spend('C','V','500');
   perform app_api.mutate_group_payment(pg_temp.h('C'),gen_random_uuid(),jsonb_build_object('operation','group-settle','senderId',pg_temp.p('O'),
     'receiverId',pg_temp.p('C'),'currency','PEN','amountMinor','500','expectedLedgerVersion',app_api.payment_context(pg_temp.h('C'))->'ledgerVersion'));
@@ -78,5 +79,25 @@ begin
   perform pg_temp.spend('O','V','4000');
   if pg_temp.owed('V','O')<>5000 then raise exception 'void balance was not offset'; end if;
   perform pg_temp.joint('V','O');
+
+  -- Payments inside a single space follow the same rule, cash and offsets alike.
+  spot:=(app_api.space_create(pg_temp.h('O'),gen_random_uuid(),'Local')->>'id')::uuid;
+  perform app_api.space_member_add(pg_temp.h('O'),spot,pg_temp.a('V'),null);
+  perform app_api.space_member_add(pg_temp.h('O'),spot,pg_temp.a('C'),null);
+  perform set_config('app.space_id',spot::text,true);
+  update pg_temp.who set part=(app_api.session_context(hash)->>'participantId')::uuid;
+  e:=pg_temp.spend('O','V','10000'); f:=pg_temp.spend('V','O','4000'); perform pg_temp.local('O','V');
+  e:=pg_temp.spend('O','V','9000',jsonb_build_object('operation','update','id',e->'id','expectedVersion',e->'version'));
+  if pg_temp.owed('V','O')<>1000 then raise exception 'cash correction is wrong: %',pg_temp.owed('V','O'); end if;
+  if (app_api.cross_space_review(pg_temp.h('V'),pg_temp.a('O'),'PEN')->>'blocked')::boolean then raise exception 'local correction still blocks'; end if;
+  perform pg_temp.local('V','O');
+  perform pg_temp.spend('V','O',null,jsonb_build_object('operation','void','id',f->'id','expectedVersion',f->'version'));
+  if pg_temp.owed('O','V')<>4000 then raise exception 'offset correction is wrong: %',pg_temp.owed('O','V'); end if;
+  -- The previous settlement can still be denied, and everything stays exact.
+  state:=app_api.payment_context(pg_temp.h('O'));
+  perform app_api.mutate_bilateral_payment(pg_temp.h('O'),gen_random_uuid(),jsonb_build_object('operation','deny',
+    'id',state->'bilateralEvents'->0->'id','expectedPaymentVersion',state->'bilateralEvents'->0->'version','expectedLedgerVersion',state->'ledgerVersion'));
+  if pg_temp.owed('O','V')<>10000 then raise exception 'denied settlement is wrong: %',pg_temp.owed('O','V'); end if;
+  perform pg_temp.joint('O','V');
 end $$;
 rollback;

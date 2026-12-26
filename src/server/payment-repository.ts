@@ -646,8 +646,12 @@ export function parsePaymentContext(value: unknown): PaymentContext {
       )
     )
       throw new PersistenceError("UNAVAILABLE");
-    context.reconciliationRequired =
-      value.reconciliationRequired as SettlementReconciliation[];
+    // Excesses of confirmed payments carry a creditId: they are ordinary balances.
+    context.reconciliationRequired = (
+      value.reconciliationRequired as (SettlementReconciliation & {
+        creditId?: unknown;
+      })[]
+    ).filter((part) => part.creditId === undefined);
   }
   if (value.bilateralEvents !== undefined) {
     if (
@@ -914,11 +918,25 @@ export function parsePaymentContext(value: unknown): PaymentContext {
       };
     });
   }
-  if (value.groupCredits !== undefined) {
-    if (!Array.isArray(value.groupCredits) || value.groupCredits.length > 20000)
+  const excessCredits = (
+    Array.isArray(value.reconciliationRequired)
+      ? (value.reconciliationRequired as Record<string, unknown>[])
+      : []
+  )
+    .filter((part) => part.creditId !== undefined)
+    .map((part) => ({
+      eventId: part.creditId,
+      senderId: part.receiverId,
+      receiverId: part.senderId,
+      currency: part.currency,
+      amountMinor: part.amountMinor,
+    }));
+  if (value.groupCredits !== undefined || excessCredits.length) {
+    const credits: unknown = value.groupCredits ?? [];
+    if (!Array.isArray(credits) || credits.length > 20000)
       throw new PersistenceError("UNAVAILABLE");
     const seen = new Set<string>();
-    context.groupCredits = value.groupCredits.map((part) => {
+    context.groupCredits = [...credits, ...excessCredits].map((part) => {
       if (
         !object(part) ||
         !uuid(part.eventId) ||
@@ -930,24 +948,46 @@ export function parsePaymentContext(value: unknown): PaymentContext {
         !["PEN", "USD"].includes(String(part.currency))
       )
         throw new PersistenceError("UNAVAILABLE");
-      const event = context.groupEvents?.find((e) => e.id === part.eventId);
-      // An excess left by a joint settlement belongs to its receipt instead.
-      const origin = event
-        ? event.state === "confirmed" && event
-        : context.crossSpaceMovements?.find(
-            (movement) =>
-              movement.receiptId === part.eventId &&
-              movement.senderId === part.receiverId &&
-              movement.currency === part.currency,
-          );
-      if (
-        !origin ||
-        origin.senderId !== part.receiverId ||
-        origin.receiverId !== part.senderId ||
-        origin.currency !== part.currency ||
-        BigInt(part.amountMinor) > BigInt(origin.amountMinor)
-      )
-        throw new PersistenceError("UNAVAILABLE");
+      // Every credit must trace back to money or offsets that were confirmed.
+      const { eventId, senderId, receiverId, currency } = part;
+      const amount = BigInt(part.amountMinor);
+      const reverses = (origin: {
+        senderId: string | null;
+        receiverId: string | null;
+        currency: string;
+        amountMinor: string;
+      }) =>
+        origin.senderId === receiverId &&
+        origin.receiverId === senderId &&
+        origin.currency === currency &&
+        amount <= BigInt(origin.amountMinor);
+      const traced =
+        context.groupEvents?.some(
+          (event) =>
+            event.id === eventId &&
+            event.state === "confirmed" &&
+            reverses(event),
+        ) ||
+        context.crossSpaceMovements?.some(
+          (movement) => movement.receiptId === eventId && reverses(movement),
+        ) ||
+        context.payments.some(
+          (payment) =>
+            payment.id === eventId &&
+            payment.state === "confirmed" &&
+            !payment.groupEventId &&
+            reverses(payment),
+        ) ||
+        context.bilateralEvents?.some(
+          (event) =>
+            event.id === eventId &&
+            event.state === "confirmed" &&
+            event.currency === currency &&
+            [event.participantId, event.counterpartyId].includes(senderId) &&
+            [event.participantId, event.counterpartyId].includes(receiverId) &&
+            amount <= BigInt(event.offsetMinor),
+        );
+      if (!traced) throw new PersistenceError("UNAVAILABLE");
       seen.add(`${part.eventId}:${part.senderId}`);
       return part as GroupCredit;
     });

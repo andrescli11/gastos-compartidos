@@ -216,11 +216,12 @@ const corrected = {
       appliedOn: "2026-02-03",
     },
   ],
-  groupCredits: [
+  groupCredits: [],
+  reconciliationRequired: [
     {
-      eventId: receiptId,
-      senderId: b,
-      receiverId: a,
+      creditId: receiptId,
+      senderId: a,
+      receiverId: b,
       currency: "PEN",
       amountMinor: "10",
     },
@@ -238,17 +239,42 @@ assert.deepEqual(correctedBook.blockReasons, []);
 assert.deepEqual(correctedBook.transfers, [
   { senderId: b, receiverId: a, currency: "PEN", amountMinor: 10n },
 ]);
+// The browser reads the already normalized ledger again without changing it.
+const normalized = parsePaymentContext(corrected);
+assert.deepEqual(parsePaymentContext(normalized), normalized);
+// The same excess can come from a payment registered inside this space.
+const localCorrection = {
+  ...corrected,
+  crossSpaceMovements: [],
+  payments: [
+    {
+      ...payment,
+      groupEventId: null,
+      expenseAllocations: [{ expenseId: expense.id, amountMinor: "100" }],
+    },
+  ],
+  reconciliationRequired: [
+    { ...corrected.reconciliationRequired[0], creditId: payment.id },
+  ],
+};
+card = bilateralCards(parsePaymentContext(localCorrection), a)[0];
+assert.equal(card.totals.PEN, 10n);
+assert.equal(card.reconciliationRequired.PEN, false);
+assert.deepEqual(
+  groupSettlementBooks(parsePaymentContext(localCorrection)).PEN.blockReasons,
+  [],
+);
+const excess = corrected.reconciliationRequired[0];
 for (const altered of [
   {
     ...corrected,
-    groupCredits: [{ ...corrected.groupCredits[0], amountMinor: "101" }],
+    reconciliationRequired: [{ ...excess, amountMinor: "101" }],
   },
   {
     ...corrected,
-    groupCredits: [
-      { ...corrected.groupCredits[0], senderId: a, receiverId: b },
-    ],
+    reconciliationRequired: [{ ...excess, senderId: b, receiverId: a }],
   },
+  { ...corrected, reconciliationRequired: [{ ...excess, creditId: "x" }] },
   { ...corrected, crossSpaceMovements: [] },
   { ...context, groupEvents: [] },
   { ...context, payments: [{ ...payment, amountMinor: "99" }] },

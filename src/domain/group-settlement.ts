@@ -1,5 +1,5 @@
 import type { PaymentContext } from "../server/payment-repository.ts";
-import { bilateralCards } from "./bilateral-settlement.ts";
+import { bilateralCards, creditDescription } from "./bilateral-settlement.ts";
 import { calculateBalances, type Currency, type Expense } from "./money.ts";
 import {
   consolidatedBalances,
@@ -200,11 +200,7 @@ export function groupSettlementBooks(
         id: `credit:${credit.eventId}:${index}`,
         kind: "credit",
         expenseId: null,
-        description: context.crossSpaceMovements?.some(
-          (movement) => movement.receiptId === credit.eventId,
-        )
-          ? "Corrección de un gasto ya liquidado"
-          : "Crédito por pago consolidado",
+        description: creditDescription(context, credit.eventId),
         spentOn:
           context.groupEvents?.find((event) => event.id === credit.eventId)
             ?.paidOn ?? null,

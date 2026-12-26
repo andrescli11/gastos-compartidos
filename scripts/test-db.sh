@@ -53,6 +53,7 @@ psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261226000002_guest_delegation.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261226000003_review_fixes.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261226000004_resettle_corrections.sql"
+psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261226000005_resettle_space_payments.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/spaces.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/guests.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/review-fixes.sql"
