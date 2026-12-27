@@ -9,6 +9,8 @@ import {
   useState,
   type RefObject,
 } from "react";
+import ExpenseChat from "./expense-chat";
+import chatStyles from "./expense-chat.module.css";
 import ExpenseConfirmationModal from "./expense-confirmation-modal";
 import ExpenseEntrySurface from "./expense-entry-surface";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
@@ -20,6 +22,11 @@ import {
   type CsvSeparator,
   type CsvTable,
 } from "@/domain/csv";
+import type {
+  ChatExpense,
+  ChatReply,
+  ChatRequest,
+} from "@/domain/expense-chat";
 import {
   equalSplit,
   formatMoney,
@@ -67,7 +74,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     ...init,
     credentials: "same-origin",
     cache: "no-store",
-    signal: AbortSignal.timeout(30000),
+    signal: init?.signal ?? AbortSignal.timeout(30000),
   });
   const data = await response.json();
   if (!response.ok)
@@ -213,6 +220,62 @@ function manualExpense(session: Session, sourceRow = 1): EditableRow {
   row.beneficiaries = session.participants.map((p) => p.id);
   return row;
 }
+function chatExpense(
+  session: Session,
+  item: ChatExpense,
+  sourceRow: number,
+): EditableRow {
+  const row = manualExpense(session, sourceRow);
+  let amountMinor = "";
+  let splits: ImportRow["splits"] = [];
+  try {
+    const amount = parseMoney(item.amount);
+    amountMinor = amount.toString();
+    if (!item.customAmounts)
+      splits = equalSplit(amount, item.beneficiaries).map((part) => ({
+        participantId: part.participantId,
+        amountMinor: part.amountMinor.toString(),
+      }));
+  } catch {}
+  if (item.customAmounts)
+    splits = item.beneficiaries.map((participantId) => {
+      let minor = "";
+      try {
+        minor = parseMoney(item.customAmounts![participantId] ?? "").toString();
+      } catch {}
+      return { participantId, amountMinor: minor };
+    });
+  return {
+    ...row,
+    description: item.description,
+    spentOn: item.spentOn,
+    amountText: item.amount,
+    amountMinor,
+    currency: item.currency,
+    payerId: item.payerId,
+    beneficiaries: item.beneficiaries,
+    custom: item.customAmounts !== null,
+    customAmounts: item.customAmounts ?? {},
+    splits,
+    evidence: "Preparado en el chat",
+    warnings: item.warnings,
+  };
+}
+/** Who shares the expense, in words, for the summaries. */
+function splitText(row: EditableRow, session: Session) {
+  const name = (id: string) =>
+    session.participants.find((person) => person.id === id)?.displayName ?? "";
+  return row.custom
+    ? row.splits
+        .map(
+          (part) =>
+            `${name(part.participantId)} ${partMoney(part.amountMinor, row.currency)}`,
+        )
+        .join(", ")
+    : row.beneficiaries.length === session.participants.length
+      ? "Todos, en partes iguales"
+      : `${row.beneficiaries.map(name).join(", ")}, en partes iguales`;
+}
 function needsAcknowledgement(row: EditableRow, sourceType: string) {
   return (
     sourceType !== "manual" ||
@@ -259,6 +322,7 @@ export default function ImportWorkspace({
   const [error, setError] = useState(""),
     [message, setMessage] = useState("");
   const [review, setReview] = useState(false);
+  const [chat, setChat] = useState(false);
   const modalReturnFocus = useRef<HTMLElement | null>(null);
   const leaving = useRef(false);
   const [pending, setPending] =
@@ -333,6 +397,18 @@ export default function ImportWorkspace({
       active = false;
     };
   }, [acceptJob, api, fail, pendingScope]);
+  useEffect(() => {
+    let active = true;
+    // The form works the same when the assistant is off or cannot be reached.
+    void api<{ enabled: boolean }>("/api/chat")
+      .then((value) => {
+        if (active) setChat(value.enabled === true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [api]);
   const hasUnsaved = dirty || job?.state === "preview";
   useEffect(() => {
     if (!hasUnsaved && !busy && !uncertain && !review) return;
@@ -506,6 +582,72 @@ export default function ImportWorkspace({
     );
     setDirty(true);
     setReview(false);
+  }
+  /** The model only fills this form: saving still needs Agregar and Confirmar. */
+  async function sendChat(turn: Omit<ChatRequest, "drafts">) {
+    if (!session || locked) throw new Error("Espera un momento.");
+    const saved = rows.filter((row) => completed.has(row.id));
+    const drafts = rows.filter(
+      (row) =>
+        !completed.has(row.id) &&
+        (row.description || row.amountText || row.spentOn),
+    );
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const reply = await api<ChatReply>("/api/chat", {
+        method: "POST",
+        headers: requestHeaders(crypto.randomUUID()),
+        signal: AbortSignal.timeout(62000),
+        body: JSON.stringify({
+          ...turn,
+          drafts: drafts.map((row): ChatExpense => ({
+            description: row.description,
+            spentOn: row.spentOn,
+            amount: row.amountText.slice(0, 20),
+            currency: row.currency,
+            payerId: row.payerId,
+            beneficiaries: row.beneficiaries,
+            customAmounts: row.custom
+              ? Object.fromEntries(
+                  row.beneficiaries.map((id) => [
+                    id,
+                    (row.customAmounts[id] ?? "").slice(0, 20),
+                  ]),
+                )
+              : null,
+            warnings: row.warnings.filter(
+              (code): code is ChatExpense["warnings"][number] =>
+                code === "NON_EXPENSE_MOVEMENT" ||
+                code === "INCONSISTENT_TOTALS",
+            ),
+          })),
+        } satisfies ChatRequest),
+      });
+      if (drafts.length || reply.expenses.length) {
+        const start = Math.max(0, ...saved.map((row) => row.sourceRow)) + 1;
+        const next = reply.expenses.map((item, index) =>
+          chatExpense(session, item, start + index),
+        );
+        setRows([
+          ...saved,
+          ...(next.length || saved.length
+            ? next
+            : [manualExpense(session, start)]),
+        ]);
+        setDirty(true);
+      }
+      return reply;
+    } catch (cause) {
+      if (cause instanceof ApiError) {
+        if (cause.status === 401) fail(cause);
+        throw cause;
+      }
+      throw new Error("No se pudo conectar. Inténtalo de nuevo.");
+    } finally {
+      setBusy(false);
+    }
   }
   function applyTable(table: CsvTable, type: "csv" | "excel", sheet?: string) {
     if (!session) return;
@@ -871,6 +1013,70 @@ export default function ImportWorkspace({
       ) : null}
       {session ? (
         <>
+          {chat &&
+          sourceType === "manual" &&
+          (!job || job.state === "preview") ? (
+            <div hidden={modal && (review || uncertain)}>
+              <ExpenseChat disabled={locked} onSend={sendChat}>
+                {selected.some((row) => row.description || row.amountText) ? (
+                  <div className={chatStyles.drafts}>
+                    <h3>Borrador, sin guardar</h3>
+                    <ul>
+                      {selected.map((row) => (
+                        <li key={row.id}>
+                          <strong>
+                            {row.description || "Sin descripción"} ·{" "}
+                            {partMoney(row.amountMinor, row.currency)}
+                          </strong>
+                          <span>
+                            {row.spentOn || "Sin fecha"} · Pagado por{" "}
+                            {session.participants.find(
+                              (person) => person.id === row.payerId,
+                            )?.displayName ?? "—"}
+                          </span>
+                          {!personal ? (
+                            <span>Reparto: {splitText(row, session)}</span>
+                          ) : null}
+                          {rowErrors(row, session).map((text) => (
+                            <span key={text} className={chatStyles.missing}>
+                              {text}
+                            </span>
+                          ))}
+                          {row.warnings.length ||
+                          row.duplicateExpenseIds.length ? (
+                            <span className={chatStyles.missing}>
+                              Tiene advertencias: revísalo en el formulario.
+                            </span>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                    <div className={chatStyles.actions}>
+                      <button
+                        type="button"
+                        disabled={locked || invalid}
+                        onClick={() => void prepare()}
+                      >
+                        Revisar y agregar
+                      </button>
+                      <button
+                        type="button"
+                        className={chatStyles.secondary}
+                        disabled={locked}
+                        onClick={() =>
+                          document
+                            .getElementById(`description-${selected[0].id}`)
+                            ?.focus()
+                        }
+                      >
+                        Editar en el formulario
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </ExpenseChat>
+            </div>
+          ) : null}
           <section
             className="settlement entry-manual-section"
             id="manual-rows"
@@ -943,6 +1149,9 @@ export default function ImportWorkspace({
                               change(row.id, { payerId: e.target.value })
                             }
                           >
+                            {!row.payerId ? (
+                              <option value="">Seleccionar</option>
+                            ) : null}
                             {session.participants.map((person) => (
                               <option
                                 key={person.id}
@@ -1396,6 +1605,9 @@ export default function ImportWorkspace({
                             ?.displayName
                         }
                       </span>
+                      {!personal ? (
+                        <span>Reparto: {splitText(row, session)}</span>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -1592,8 +1804,7 @@ export default function ImportWorkspace({
               <p className="hint">
                 Fechas AAAA-MM-DD; importes decimales sin símbolo ni separador
                 de miles; moneda explícita PEN o USD. Máximo 200 filas
-                candidatas por lote. Las imágenes y la extracción con IA aún no
-                están habilitadas.
+                candidatas por lote.
               </p>
               {sourceNote ? (
                 <p role="status">

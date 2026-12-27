@@ -1,5 +1,7 @@
 # Importaciones con IA
 
+> ADR036 reemplaza a OpenAI por DeepSeek y define el ingreso por chat, que además admite PDF. Las reglas de extracción, validación y confirmación de este documento siguen vigentes.
+
 ## 1. Objetivo y principio de control
 
 Reducir el trabajo de transcribir gastos sin permitir que un modelo decida qué se guarda. Toda importación termina en una previsualización editable y requiere confirmación humana de la persona que aporta los datos.
