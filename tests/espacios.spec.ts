@@ -410,3 +410,44 @@ test("si falla la imagen al crear, el espacio no se vuelve a crear", async ({
   ).toHaveAttribute("href", "/espacios/" + spaces[2].id);
   expect(operations).toEqual(["create", "image"]);
 });
+
+test("ingresar gastos es la misma acción desde el inicio y desde un espacio", async ({
+  page,
+}) => {
+  await openSpace(page);
+  const action = page.getByRole("button", {
+    name: "Ingresar gastos",
+    exact: true,
+  });
+  const look = () =>
+    action.evaluate((element) => {
+      const { color, backgroundColor, borderRadius, fontWeight } =
+        getComputedStyle(element);
+      return { color, backgroundColor, borderRadius, fontWeight };
+    });
+  const entry = page.getByRole("heading", {
+    name: "Ingresar gastos",
+    exact: true,
+  });
+  await expect(action).toBeVisible();
+  await expect(entry).toBeHidden();
+  const inSpace = await look();
+
+  await page.goto("/");
+  await expect(action).toBeVisible();
+  expect(await look()).toEqual(inSpace);
+  await action.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("link", { name: spaces[2].name, exact: true })
+    .click();
+  await expect(entry).toBeVisible();
+  await expect(page.locator("dialog[open]")).toHaveCount(1);
+  await expect(page).toHaveURL("/espacios/" + spaces[2].id);
+  await page.getByRole("button", { name: "Cancelar", exact: true }).click();
+  await expect(entry).toBeHidden();
+  await expect(action).toBeFocused();
+  await page.reload();
+  await expect(action).toBeVisible();
+  await expect(entry).toBeHidden();
+});

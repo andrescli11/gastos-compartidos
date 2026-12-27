@@ -280,4 +280,6 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 **Límites:** seis archivos y 3 MB por conversación, 60 gastos por borrador y 20 mensajes por minuto y sesión. El gasto máximo es el saldo prepagado de la cuenta de DeepSeek; no hay un presupuesto por persona.
 
+**Acceso único:** el inicio y cada espacio usan la misma acción «+ Ingresar gastos», con el mismo aspecto. Desde el inicio se elige primero el espacio y se abre la misma ventana sobre él. `/nuevo` se conserva para enlaces directos.
+
 **Activación y rollback:** no hay migración. Sin `DEEPSEEK_API_KEY` el chat no aparece; quitarla lo desactiva. El corpus y los umbrales de Gate E siguen pendientes: la lectura de cada documento debe revisarse siempre.

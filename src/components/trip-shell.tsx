@@ -91,6 +91,11 @@ export default function TripShell({
         const data = await response.json();
         if (active) {
           setSession(data);
+          // The home page links here to open the same form as the button below.
+          if (window.location.hash === "#ingresar") {
+            window.history.replaceState(null, "", window.location.pathname);
+            setEntryOpen(true);
+          }
           const pending = await recoverPending(
             data.csrfToken,
             sessionStorage,
