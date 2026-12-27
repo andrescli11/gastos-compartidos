@@ -1027,7 +1027,11 @@ fieldset {
   padding-left: 20px;
   margin: 16px 0;
 }
+.entry-confirmation-summary {
+  padding: 0;
+}
 .entry-confirmation-summary li {
+  display: block;
   margin-bottom: 12px;
 }
 .entry-confirmation-summary span {

@@ -20,13 +20,9 @@ const item = {
   amount: "96.50",
   currency: "PEN",
   payer: "p1",
-  split: "equal",
-  people: [
-    { person: "p1", amount: null },
-    { person: "p2", amount: null },
-  ],
+  parts: [{ amount: null, people: ["p1", "p2"] }],
+  printed_amounts: [] as string[],
   is_expense: true,
-  totals_match: true,
 };
 const answer = (value: unknown, finish_reason = "tool_calls") =>
   Response.json({
@@ -95,13 +91,11 @@ describe("chat de gastos", () => {
             amount: "1,234.50",
             currency: "UNKNOWN",
             payer: "p2",
-            split: "custom",
-            people: [
-              { person: "p1", amount: "-3" },
-              { person: "p9", amount: "4" },
+            parts: [
+              { amount: "-3", people: ["p1"] },
+              { amount: "4", people: ["p9"] },
             ],
             is_expense: false,
-            totals_match: false,
           },
           { ...item, payer: "p3" },
         ],
@@ -115,9 +109,50 @@ describe("chat de gastos", () => {
       payerId: "",
       beneficiaries: [ana],
       customAmounts: { [ana]: "" },
-      warnings: ["NON_EXPENSE_MOVEMENT", "INCONSISTENT_TOTALS"],
+      warnings: ["NON_EXPENSE_MOVEMENT"],
     });
     expect(expenses[1].payerId).toBe(guest);
+  });
+
+  it("calcula en la app los repartos y si el documento cuadra", async () => {
+    const part = (amount: string | null, ...people: string[]) => ({
+      amount,
+      people,
+    });
+    const split = (parts: object[], over = {}) => ({ ...item, parts, ...over });
+    const { options } = provider(() =>
+      answer({
+        reply: "Listo",
+        expenses: [
+          split(
+            [
+              part("42.00", "p1"),
+              part("42", "p2"),
+              part("12.50", "p1", "p2", "p3"),
+            ],
+            { printed_amounts: ["84.00", "17.50", "-5.00"] },
+          ),
+          split([part("30", "p2"), part(null, "p1", "p3")]),
+          split([part("90", "p2"), part("5", "p1")], {
+            printed_amounts: ["30"],
+          }),
+          split([part("100", "p2"), part(null, "p1")]),
+          split([part(null, "p2"), part(null, "p1")]),
+        ],
+      }),
+    );
+    const { expenses } = await answerChat(turn(), context, options);
+    expect(expenses.map((value) => value.customAmounts)).toEqual([
+      { [ana]: "46.17", [bruno]: "46.17", [guest]: "4.16" },
+      { [bruno]: "30.00", [ana]: "33.25", [guest]: "33.25" },
+      // Does not add up: the form asks for the missing 1.50.
+      { [bruno]: "90.00", [ana]: "5.00" },
+      { [bruno]: "", [ana]: "" },
+      { [bruno]: "", [ana]: "" },
+    ]);
+    expect(expenses.map((value) => value.warnings.length)).toEqual([
+      0, 0, 1, 0, 0,
+    ]);
   });
 
   it("envía el borrador, la imagen y el texto, y borra el PDF aunque falle", async () => {
@@ -163,7 +198,7 @@ describe("chat de gastos", () => {
     expect(body).toContain("Café;10");
     expect(body).toContain("data:image/jpeg;base64,");
     expect(body).toContain('"file_id":"file-api-1"');
-    expect(body).toContain('{\\"person\\":\\"p2\\",\\"amount\\":\\"15\\"}');
+    expect(body).toContain('{\\"amount\\":\\"15\\",\\"people\\":[\\"p2\\"]}');
     expect(calls[2]).toMatchObject({
       url: "https://api.deepseek.com/v1/files/file-api-1",
       init: { method: "DELETE" },
