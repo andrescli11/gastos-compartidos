@@ -186,12 +186,10 @@ export default function ExpenseGuide({
         "—");
   const inside = (id: string) => (id === me ? "tú" : name(id));
 
-  const [answered, setAnswered] = useState<{ note: typeof note; view: string }>(
-    {
-      note: null,
-      view: "",
-    },
-  );
+  const [answered, setAnswered] = useState<{
+    note: typeof note;
+    view: string;
+  }>({ note: null, view: "" });
   /** Pressed while the people were still being saved. */
   const [wanted, setWanted] = useState(false);
 
@@ -245,14 +243,20 @@ export default function ExpenseGuide({
     step === "gasto" && broken,
     step === "reparto" ? another : "",
   ].join("/");
-  if (note !== answered.note) setAnswered({ note, view });
+  if (note !== answered.note) {
+    setAnswered({ note, view });
+    // A message that says who pays what goes over the option being looked at.
+    if (row?.byItem && row.told.split) setAnother("");
+  }
   const hint =
     ask || (step === "personas" && loose)
       ? "O escríbelo: «fuimos 8»"
       : step === "missing"
         ? "O escríbelo: «soles, hoy»"
         : step === "reparto"
-          ? "O explícalo con tus palabras"
+          ? row?.draftItems.length
+            ? "«El postre es de Hugo»"
+            : "O explícalo con tus palabras"
           : "O dime qué cambiar";
   useEffect(() => {
     onHint(hint);
@@ -810,13 +814,13 @@ export default function ExpenseGuide({
         );
       const equal = { byItem: false, custom: false, parts: equally };
       if (mode === "items") {
-        const marks = row.draftItems.flatMap((item, at) =>
-          item.marked && !item.extra ? [at] : [],
+        const own = row.draftItems.flatMap((item, at) =>
+          item.extra ? [] : [at],
         );
+        const marks = own.filter((at) => row.draftItems[at].marked);
         const untouched = row.draftItems.every(
           (item) => item.who === "EVERYONE",
         );
-        const point = untouched && marks.length > 0;
         const sure = row.told.split && !another && !changing;
         const ready = row.draftItems.every(
           (item) => item.extra || itemPeople(item, everyone).length,
@@ -832,16 +836,18 @@ export default function ExpenseGuide({
             title={
               sure ? "¿Cada ítem está bien asignado?" : "¿Quién paga cada ítem?"
             }
-            note={
+            note={`${
               sure
-                ? "Lo completé con lo que me dijiste. Si algo no va, márcalo para cambiarlo."
-                : point
-                  ? `Todos son de los ${everyone.length}. Ya marqué ${marks.length === 1 ? "el que vi señalado" : `los ${marks.length} que vi señalados`} en tu boleta: revísalos.`
-                  : untouched
-                    ? `Todos son de los ${everyone.length}. Marca uno o varios para cambiar quién los paga.`
-                    : "Para cambiar alguno, márcalo. Si está bien, continúa."
-            }
-            initial={point ? marks : []}
+                ? "Lo completé con lo que me dijiste."
+                : untouched
+                  ? `Por ahora todos son de los ${everyone.length}.`
+                  : ""
+            } Toca un ítem para elegir sus personas, o escríbeme quién consumió qué.${
+              untouched && marks.length
+                ? ` ${marks.length === 1 ? "Hay uno señalado" : `Hay ${marks.length} señalados`} en tu boleta: revísalos.`
+                : ""
+            }`.trim()}
+            first={untouched ? (marks[0] ?? own[0]) : null}
             onChange={(draftItems) =>
               onChange(split({ draftItems, byItem: true, parts: undefined }))
             }

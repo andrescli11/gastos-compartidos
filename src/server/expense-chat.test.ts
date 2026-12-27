@@ -205,6 +205,373 @@ describe("chat de gastos", () => {
     expect(body).not.toContain("Persona 2");
   });
 
+  it("traduce «Persona 4» a quien se ve así y avisa si no existe", async () => {
+    const { calls, options } = provider(() =>
+      answer({ reply: "Listo", expenses: [item] }),
+    );
+    const participants = [
+      context.participants[0],
+      { id: guest, displayName: "Persona 4", managed: true },
+    ];
+    await answerChat(
+      turn({
+        people: [guest],
+        messages: [
+          {
+            role: "user",
+            text: "El lomo es de persona 4 y el flan de Persona 3. Son 20 por persona 2 veces",
+          },
+        ],
+      }),
+      { ...context, participants },
+      options,
+    );
+    const body = String(calls[0].init.body);
+    expect(body).toContain("El lomo es de SIN NOMBRE 1 y el flan de Persona 3");
+    expect(body).toContain("nadie de este gasto se llama Persona 3.");
+  });
+
+  it.each([
+    ["El lomo es de Bruno", [ana], [bruno]],
+    ["El ají fue de los tres", [], [bruno]],
+    ["El lomo es de Bruno y lo demás de todos", [], [bruno]],
+  ])(
+    "«%s» solo devuelve a todos lo que se nombra",
+    async (text, first, second) => {
+      const { options } = provider(() =>
+        answer({
+          reply: "Listo",
+          expenses: [
+            {
+              ...item,
+              lines: [
+                { ...line("36.50"), n: 1, item: "Ají" },
+                { ...line("60.00"), n: 2, item: "Lomo" },
+              ],
+              parts: [
+                {
+                  what: "lomo",
+                  lines: [2],
+                  amount: null,
+                  who: "ONLY",
+                  people: ["p2 Bruno"],
+                },
+                {
+                  what: "resto",
+                  lines: [],
+                  amount: null,
+                  who: "EVERYONE",
+                  people: [],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      const dish = { marked: false, extra: false };
+      const { expenses } = await answerChat(
+        turn({
+          messages: [{ role: "user", text }],
+          drafts: [
+            {
+              description: "Cena",
+              spentOn: "2026-12-26",
+              amount: "96.50",
+              currency: "PEN",
+              payerId: ana,
+              byItem: true,
+              parts: [],
+              items: [
+                {
+                  ...dish,
+                  name: "Ají",
+                  amount: "36.50",
+                  who: "ONLY",
+                  people: [ana],
+                },
+                {
+                  ...dish,
+                  name: "Lomo",
+                  amount: "60.00",
+                  who: "EVERYONE",
+                  people: [],
+                },
+              ],
+              told: { payer: true, split: true },
+              warnings: [],
+            },
+          ],
+        }),
+        context,
+        options,
+      );
+      expect(expenses[0].items.map(({ people }) => people)).toEqual([
+        first,
+        second,
+      ]);
+    },
+  );
+
+  it("saca a alguien de los demás ítems sin perder quién los pagaba", async () => {
+    const dish = (name: string, amount: string) => ({
+      name,
+      amount,
+      marked: false,
+      extra: false,
+      who: "EVERYONE" as const,
+      people: [],
+    });
+    const { options } = provider(() =>
+      answer({
+        reply: "Listo",
+        changes: [
+          { expense: 1, n: 1, item: "Ají", who: "ONLY", people: ["p2 Bruno"] },
+          {
+            expense: 1,
+            n: 0,
+            item: "las demás",
+            who: "EVERYONE_EXCEPT",
+            people: ["p2 Bruno"],
+          },
+        ],
+        expenses: [
+          {
+            ...item,
+            // The same lines in another order.
+            lines: [
+              { ...line("50.00"), n: 1, item: "Lomo" },
+              { ...line("36.50"), n: 2, item: "Ají" },
+              { ...line("5.00"), n: 3, item: "Pan" },
+              { ...line("5.00"), n: 4, item: "Té" },
+            ],
+          },
+        ],
+      }),
+    );
+    const { expenses } = await answerChat(
+      turn({
+        messages: [{ role: "user", text: "Bruno solo comió el ají" }],
+        drafts: [
+          {
+            description: "Cena",
+            spentOn: "2026-12-26",
+            amount: "96.50",
+            currency: "PEN",
+            payerId: ana,
+            byItem: true,
+            parts: [],
+            items: [
+              dish("Ají", "36.50"),
+              dish("Lomo", "50.00"),
+              { ...dish("Pan", "5.00"), who: "ONLY", people: [ana, bruno] },
+              { ...dish("Té", "5.00"), who: "EVERYONE_EXCEPT", people: [ana] },
+            ],
+            told: { payer: true, split: true },
+            warnings: [],
+          },
+        ],
+      }),
+      context,
+      options,
+    );
+    expect(expenses[0].items).toMatchObject([
+      { name: "Ají", who: "ONLY", people: [bruno] },
+      { name: "Lomo", who: "EVERYONE_EXCEPT", people: [bruno] },
+      { name: "Pan", who: "ONLY", people: [ana] },
+      { name: "Té", who: "EVERYONE_EXCEPT", people: [ana, bruno] },
+    ]);
+  });
+
+  it("aplica solo los ítems que cambian, sin depender de lo que el modelo reescriba", async () => {
+    const { calls, options } = provider(() =>
+      answer({
+        reply: "Listo",
+        changes: [
+          { expense: 1, n: 2, item: "Lomo", who: "ONLY", people: ["p2 Bruno"] },
+          { expense: 1, n: 3, item: "Pan", who: "ONLY", people: ["p9 Otro"] },
+          { expense: 1, n: 4, item: "Propina", who: "ONLY", people: [] },
+          { expense: 1, n: 9, item: "Flan", who: "ONLY", people: ["p1 Ana"] },
+          { expense: 2, n: 1, item: "Ají", who: "ONLY", people: ["p2 Bruno"] },
+        ],
+        expenses: [
+          {
+            ...item,
+            lines: ["36.50", "50.00", "5.00", "5.00"].map((amount, at) => ({
+              ...line(amount),
+              n: at + 1,
+              item: ["AJI", "Lomo", "Pan", "Propina"][at],
+              extra: at === 3,
+            })),
+            // Rewritten badly: it must not matter.
+            parts: [
+              {
+                what: "el resto",
+                lines: [],
+                amount: null,
+                who: "EVERYONE_EXCEPT",
+                people: ["p2 Bruno"],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const dish = (name: string, amount: string, extra = false) => ({
+      name,
+      amount,
+      extra,
+      marked: false,
+      who: "EVERYONE" as const,
+      people: [],
+    });
+    const { expenses } = await answerChat(
+      turn({
+        messages: [{ role: "user", text: "El lomo es de Bruno" }],
+        drafts: [
+          {
+            description: "Cena",
+            spentOn: "2026-12-26",
+            amount: "96.50",
+            currency: "PEN",
+            payerId: ana,
+            byItem: true,
+            parts: [],
+            items: [
+              { ...dish("Ají", "36.50"), who: "ONLY", people: [ana] },
+              dish("Lomo", "50.00"),
+              dish("Pan", "5.00"),
+              dish("Propina", "5.00", true),
+            ],
+            told: { payer: true, split: false },
+            warnings: [],
+          },
+        ],
+      }),
+      context,
+      options,
+    );
+    expect(String(calls[0].init.body)).toContain('"changes"');
+    expect(expenses[0]).toMatchObject({
+      byItem: true,
+      told: { split: true },
+      items: [
+        { name: "Ají", who: "ONLY", people: [ana] },
+        { name: "Lomo", who: "ONLY", people: [bruno] },
+        // Somebody unknown: the app asks instead of guessing.
+        { name: "Pan", who: "ONLY", people: [] },
+        { name: "Propina", extra: true, who: "EVERYONE" },
+      ],
+    });
+  });
+
+  it.each([
+    ["El tiramisú fue mío y Persona 10 no tomó limonada", 10, null],
+    ["El lomo es de Hugo", 10, null],
+    ["Fuimos 10", 10, 10],
+    ["en realidad éramos diez", 10, 10],
+    ["Hugo y otros 9", 10, 10],
+    ["solo Hugo y yo", 2, 2],
+    ["faltó contar a uno más", 3, 3],
+  ])(
+    "«%s» no cambia cuántos son si no lo dice",
+    async (text, total, expected) => {
+      const { options } = provider(() =>
+        answer({
+          reply: "Listo",
+          group: { new_names: ["Hugo"], removed: [], total },
+          expenses: [item],
+        }),
+      );
+      const { group } = await answerChat(
+        turn({
+          people: [guest],
+          messages: [{ role: "user", text }],
+          drafts: [
+            {
+              description: "Cena",
+              spentOn: "2026-12-26",
+              amount: "96.50",
+              currency: "PEN",
+              payerId: ana,
+              byItem: false,
+              parts: [],
+              items: [],
+              told: { payer: true, split: false },
+              warnings: [],
+            },
+          ],
+        }),
+        {
+          ...context,
+          participants: [
+            context.participants[0],
+            { id: guest, displayName: "Persona 2", managed: true },
+          ],
+        },
+        options,
+      );
+      expect(group?.total).toBe(expected);
+    },
+  );
+
+  it("no cambia cómo están escritos ni señalados los ítems ya leídos", async () => {
+    const { options } = provider(() =>
+      answer({
+        reply: "Listo",
+        expenses: [
+          {
+            ...item,
+            lines: [
+              { ...line("36.50"), n: 1, item: "AJI" },
+              { ...line("60.00"), n: 2, item: "Lomo", marked: true },
+            ],
+            parts: [
+              {
+                what: "lomo",
+                lines: [2],
+                amount: null,
+                who: "ONLY",
+                people: ["p2 Bruno"],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const kept = (name: string, amount: string, marked: boolean) => ({
+      name,
+      amount,
+      marked,
+      extra: false,
+      who: "EVERYONE" as const,
+      people: [],
+    });
+    const { expenses } = await answerChat(
+      turn({
+        drafts: [
+          {
+            description: "Taxi",
+            spentOn: "2026-12-26",
+            amount: "96.50",
+            currency: "PEN",
+            payerId: ana,
+            byItem: false,
+            parts: [],
+            items: [kept("Ají", "36.50", true), kept("Lomo", "60.00", false)],
+            told: { payer: true, split: false },
+            warnings: [],
+          },
+        ],
+      }),
+      context,
+      options,
+    );
+    expect(expenses[0].items).toMatchObject([
+      { name: "Ají", marked: true, who: "EVERYONE" },
+      { name: "Lomo", marked: false, who: "ONLY", people: [bruno] },
+    ]);
+  });
+
   it("reconoce nombres con tilde y no confunde a quien salió del gasto", async () => {
     const { calls, options } = provider(() =>
       answer({

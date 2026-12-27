@@ -1,6 +1,6 @@
 "use client";
-import { PlusIcon, XIcon } from "@phosphor-icons/react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { CaretDownIcon, PlusIcon, XIcon } from "@phosphor-icons/react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { decimal as money } from "@/domain/expense-chat";
 import {
   choose,
@@ -192,7 +192,7 @@ export function Chip({
     </label>
   );
 }
-/** People to choose from, with everybody at hand. */
+/** People to choose from; «Todos» also empties it, to choose only a few. */
 export function PeopleChips({
   everyone,
   chosen,
@@ -235,10 +235,7 @@ export function PeopleChips({
   );
 }
 
-/**
- * Who pays each item: mark one or several and choose their people. On a phone
- * one thing at a time; with more room, both at once.
- */
+/** Who pays each item, one by one: each opens in its place to choose. */
 export function ItemPayers({
   items,
   everyone,
@@ -246,7 +243,7 @@ export function ItemPayers({
   format,
   title,
   note,
-  initial = [],
+  first = null,
   disabled,
   onChange,
   children,
@@ -257,194 +254,145 @@ export function ItemPayers({
   format: (minor: bigint) => string;
   title: string;
   note: string;
-  /** Marked from the start: the ones pointed out on the receipt. */
-  initial?: number[];
+  /** The item open from the start. */
+  first?: number | null;
   disabled?: boolean;
   onChange: (items: DraftItem[]) => void;
   /** How to go on once the list is right. */
   children?: ReactNode;
 }) {
-  const [marked, setMarked] = useState<number[]>(initial);
-  /** The items before choosing, to go back without changes. */
-  const [before, setBefore] = useState<DraftItem[] | null>(null);
-  const [touched, setTouched] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const picker = useRef<HTMLHeadingElement>(null);
+  const [open, setOpen] = useState<number | null>(first);
+  const [shown, setShown] = useState(items);
+  /** What the assistant changed after a message, until it is changed here. */
+  const [news, setNews] = useState<number[]>([]);
+  const list = useRef<HTMLUListElement>(null);
   const id = useId();
-  const moved = useRef(false);
-  const picking = before !== null;
-  useEffect(() => {
-    if (!moved.current) return;
-    (picking ? picker : heading).current?.focus();
-  }, [picking]);
-  const chosen = marked.filter((at) => items[at] && !items[at].extra);
-  const sets = chosen.map((at) => itemPeople(items[at], everyone));
-  const same = sets.every((set) => set.join() === sets[0].join());
-  const people = same ? (sets[0] ?? []) : [];
-  const sum = draftTotal(chosen.map((at) => items[at])) ?? 0n;
-  const one = chosen.length === 1;
-  function pick(ids: string[]) {
-    onChange(
-      items.map((item, at) =>
-        chosen.includes(at) ? { ...item, ...choose(ids, everyone) } : item,
-      ),
+  if (shown !== items) {
+    setShown(items);
+    const paying = (item: DraftItem) => itemPeople(item, everyone).join();
+    const same =
+      shown.length === items.length &&
+      shown.every((item, at) => item.name === items[at].name);
+    setNews(
+      same
+        ? items.flatMap((item, at) =>
+            paying(item) === paying(shown[at]) ? [] : [at],
+          )
+        : [],
     );
+    // What was open may not be what the message was about.
+    setOpen(same && open !== null && items[open] ? open : null);
   }
-  function open() {
-    moved.current = true;
-    setBefore(items);
+  function pick(at: number, ids: string[]) {
+    const next = items.map((item, index) =>
+      index === at ? { ...item, ...choose(ids, everyone) } : item,
+    );
+    setShown(next);
+    setNews(news.filter((other) => other !== at));
+    onChange(next);
   }
-  function close(apply: boolean) {
-    if (!apply && before) onChange(before);
-    else {
-      setMarked([]);
-      setTouched(true);
-    }
-    setBefore(null);
+  function go(at: number | null, from: number) {
+    setOpen(at);
+    requestAnimationFrame(() => {
+      const row = list.current?.querySelector<HTMLElement>(
+        `[data-item="${at ?? from}"]`,
+      );
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "nearest" });
+    });
   }
   return (
-    <div className={styles.payers} data-picking={picking}>
-      <div className={styles.payerList}>
-        <h3 ref={heading} id={`${id}-list`} tabIndex={-1}>
-          {title}
-        </h3>
-        <p>
-          {touched
-            ? "Para cambiar otros, márcalos. Si está bien, continúa."
-            : note}
-        </p>
-        <ul aria-labelledby={`${id}-list`}>
-          {items.map((item, at) => {
-            const paying = itemPeople(item, everyone).length;
-            const value = signed(item.amount) ?? 0n;
-            const text = (
-              <span className={styles.payer}>
-                <span>
-                  <strong>{item.name}</strong>
-                  <span>{show(item.amount)}</span>
-                </span>
-                <span data-missing={!item.extra && !paying}>
-                  <span>
-                    {item.extra
-                      ? "Según lo que consumió cada uno"
-                      : whoPays(item, everyone, name)}
-                  </span>
-                  {!item.extra && paying > 1 ? (
-                    <span>{money(each(value, paying))} c/u</span>
-                  ) : null}
-                </span>
+    <div className={styles.payers}>
+      <h3 id={`${id}-list`} tabIndex={-1}>
+        {title}
+      </h3>
+      <p>{note}</p>
+      <ul aria-labelledby={`${id}-list`} ref={list}>
+        {items.map((item, at) => {
+          const people = itemPeople(item, everyone);
+          const value = signed(item.amount) ?? 0n;
+          const text = (
+            <span className={styles.payer}>
+              <span>
+                <strong>{item.name}</strong>
+                <span>{show(item.amount)}</span>
               </span>
-            );
+              <span data-missing={!item.extra && !people.length}>
+                <span>
+                  {item.extra
+                    ? "Según lo que consumió cada uno"
+                    : whoPays(item, everyone, name)}
+                </span>
+                {!item.extra && people.length > 1 ? (
+                  <span>{money(each(value, people.length))} c/u</span>
+                ) : null}
+              </span>
+              {item.marked || news.includes(at) ? (
+                <span className={styles.flags}>
+                  {news.includes(at) ? <span>Actualizado</span> : null}
+                  {item.marked ? <span>Señalado en la boleta</span> : null}
+                </span>
+              ) : null}
+            </span>
+          );
+          if (item.extra)
             return (
-              <li key={at}>
-                {item.extra ? (
-                  <div className={styles.payerRow}>{text}</div>
-                ) : (
-                  <label
-                    className={styles.payerRow}
-                    data-on={chosen.includes(at)}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={chosen.includes(at)}
-                      disabled={disabled}
-                      onChange={(event) =>
-                        setMarked((current) =>
-                          event.target.checked
-                            ? [...current, at].sort((a, b) => a - b)
-                            : current.filter((other) => other !== at),
-                        )
-                      }
-                    />
-                    {text}
-                  </label>
-                )}
+              <li key={at} className={styles.payerRow}>
+                {text}
               </li>
             );
-          })}
-        </ul>
-        {chosen.length ? (
-          <button
-            type="button"
-            className={`${styles.primary} ${styles.phone} ${styles.atHand}`}
-            disabled={disabled}
-            onClick={open}
-          >
-            {one
-              ? "Elegir quién lo paga"
-              : `Elegir quién paga los ${chosen.length}`}
-          </button>
-        ) : null}
-      </div>
-      {chosen.length ? (
-        <div className={styles.picker}>
-          <h3 ref={picker} tabIndex={-1}>
-            <span className={styles.phone}>
-              {one
-                ? "¿Quiénes pagan este ítem?"
-                : `¿Quiénes pagan estos ${chosen.length} ítems?`}
-            </span>
-            <span className={styles.wide}>
-              {one
-                ? "¿Quiénes pagan el ítem marcado?"
-                : `¿Quiénes pagan los ${chosen.length} ítems marcados?`}
-            </span>
-          </h3>
-          <p className={styles.phone}>
-            {joinNames(chosen.map((at) => items[at].name))}
-          </p>
-          {same ? null : (
-            <p>
-              Hoy los pagan personas distintas. Lo que elijas valdrá para todos
-              los marcados.
-            </p>
-          )}
-          <PeopleChips
-            everyone={everyone}
-            chosen={people}
-            name={name}
-            disabled={disabled}
-            onChange={pick}
-          />
-          <dl className={styles.rows}>
-            {one ? null : (
-              <div>
-                <dt>Los {chosen.length} ítems</dt>
-                <dd>{format(sum)}</dd>
-              </div>
-            )}
-            <div>
-              <dt>{people.length ? `Entre ${people.length}` : "Sin elegir"}</dt>
-              <dd>
-                {people.length
-                  ? `${format(each(sum, people.length))}${people.length > 1 ? " cada uno" : ""}`
-                  : "Elige al menos una persona"}
-              </dd>
-            </div>
-          </dl>
-          <button
-            type="button"
-            className={`${styles.primary} ${styles.phone}`}
-            disabled={disabled || !people.length}
-            onClick={() => close(true)}
-          >
-            Listo
-          </button>
-          <button
-            type="button"
-            className={`${styles.secondary} ${styles.phone}`}
-            disabled={disabled}
-            onClick={() => close(false)}
-          >
-            Volver a los ítems
-          </button>
-        </div>
-      ) : null}
-      <div
-        className={`${styles.payerFoot} ${chosen.length ? styles.wide : ""}`}
-      >
-        {children}
-      </div>
+          const next = items.findIndex(
+            (other, index) => index > at && !other.extra,
+          );
+          return (
+            <li key={at} data-open={open === at}>
+              <button
+                type="button"
+                className={styles.payerRow}
+                data-item={at}
+                aria-expanded={open === at}
+                aria-controls={open === at ? `${id}-${at}` : undefined}
+                onClick={() => setOpen(open === at ? null : at)}
+              >
+                {text}
+                <CaretDownIcon size={18} aria-hidden="true" />
+              </button>
+              {open === at ? (
+                <div
+                  id={`${id}-${at}`}
+                  role="group"
+                  aria-label={`Quiénes pagan ${item.name}`}
+                  className={styles.picker}
+                >
+                  <PeopleChips
+                    everyone={everyone}
+                    chosen={people}
+                    name={name}
+                    disabled={disabled}
+                    onChange={(ids) => pick(at, ids)}
+                  />
+                  <p role="status">
+                    {people.length
+                      ? people.length > 1
+                        ? `Entre ${people.length}: ${format(each(value, people.length))} cada uno`
+                        : `1 persona: ${format(value)}`
+                      : "Elige al menos una persona"}
+                  </p>
+                  <button
+                    type="button"
+                    className={styles.secondary}
+                    disabled={disabled || !people.length}
+                    onClick={() => go(next < 0 ? null : next, at)}
+                  >
+                    {next < 0 ? "Listo" : "Siguiente ítem"}
+                  </button>
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {children}
     </div>
   );
 }
