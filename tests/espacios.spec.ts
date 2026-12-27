@@ -36,6 +36,7 @@ test("el inicio mide el espacio disponible y expande ambas listas en la misma p√
     }),
   );
   await page.goto("/");
+  await expect(page).toHaveTitle("Gastos compartidos");
   await expect(
     page.getByRole("link", { name: "Adi√≥s Yacolino Compartido" }),
   ).toBeVisible();
