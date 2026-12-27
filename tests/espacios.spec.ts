@@ -454,11 +454,31 @@ test("ingresar gastos es la misma acción desde el inicio y desde un espacio", a
   // It opens on the home page itself, with the space as one more field.
   await expect(entry).toBeFocused();
   await expect(page).toHaveURL("/");
-  await expect(action).toBeHidden();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const window = page.getByRole("dialog", { name: "Ingresar gastos" });
+  await expect(window).toBeVisible();
+  // Dismissing the file picker is not closing the window.
+  await window
+    .locator("input[type=file]")
+    .first()
+    .evaluate((field) =>
+      field.dispatchEvent(new Event("cancel", { bubbles: true })),
+    );
+  await expect(entry).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(entry).toBeHidden();
+  await expect(action).toBeFocused();
+  await action.click();
+  // Unsaved work survives even a second Escape.
+  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Luz");
+  page.on("dialog", (dialog) => dialog.dismiss());
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   await expect(
-    page.getByRole("heading", { name: "Mis gastos", exact: true }),
-  ).toBeVisible();
+    page.getByLabel("Descripción gasto 1", { exact: true }),
+  ).toHaveValue("Luz");
+  await expect(window).toBeVisible();
+  page.removeAllListeners("dialog");
+  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Cerrar registro de gastos" }).click();
   await expect(entry).toBeHidden();
   await expect(action).toBeFocused();
@@ -516,7 +536,7 @@ test("cambiar de espacio conserva lo escrito y usa las personas del nuevo", asyn
   ).toHaveValue("Luz");
   // Leaving through a space card asks before discarding.
   page.once("dialog", (dialog) => dialog.dismiss());
-  await page.getByRole("link", { name: spaces[0].name }).click();
+  await page.getByRole("link", { name: spaces[0].name }).dispatchEvent("click");
   await expect(page).toHaveURL("/");
   await page.getByRole("button", { name: "Revisar y agregar" }).click();
   await expect(
@@ -689,7 +709,7 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
   const modal = page.getByRole("dialog", { name: "Confirmar gasto" });
   await expect(modal).toContainText("Gastos sueltos");
   expect(saved.at(-1)!.space).toBe(looseSpace.id);
-  await modal.getByRole("button", { name: "Cancelar" }).click();
+  await modal.getByRole("button", { name: "Volver" }).click();
   await page.getByRole("button", { name: /guardar solo mi parte/ }).click();
   await expect(modal).toContainText("S/ 30.00");
   await expect(modal).toContainText("Personal");
@@ -821,17 +841,18 @@ test("un gasto suelto solo muestra a sus personas al editarlo y en saldos", asyn
     .first()
     .click();
   const parts = page.getByRole("group", { name: "Repartir entre" });
-  await expect(parts.getByRole("checkbox")).toHaveCount(3);
+  // «Todos» and the three who share it.
+  await expect(parts.getByRole("checkbox")).toHaveCount(4);
   for (const name of ["Dueña", "Luis", "Persona 3"])
     await expect(parts.getByLabel(name, { exact: true })).toBeChecked();
   // Unticking keeps the person in sight.
   await parts.getByLabel("Luis", { exact: true }).uncheck();
-  await expect(parts.getByRole("checkbox")).toHaveCount(3);
+  await expect(parts.getByRole("checkbox")).toHaveCount(4);
   const other = page.getByLabel("Agregar a otra persona");
   await expect(other.locator("option")).toHaveText([
-    "Elige un nombre",
-    "Marta",
+    "Agregar a otra persona",
     "Inés",
+    "Marta",
   ]);
   await other.selectOption({ label: "Inés" });
   await expect(parts.getByLabel("Inés", { exact: true })).toBeChecked();
@@ -841,6 +862,7 @@ test("un gasto suelto solo muestra a sus personas al editarlo y en saldos", asyn
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true);
+  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Cancelar edición" }).click();
   await page.goto(`/espacios/${spaces[2].id}/pagos`);
   // Only people with expenses can be chosen or listed.

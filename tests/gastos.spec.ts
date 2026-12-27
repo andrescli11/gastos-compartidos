@@ -402,6 +402,21 @@ test("dashboard permite editar y anular con revisión explícita", async ({
     expense.description,
   );
   await expect(page.getByLabel("Descripción", { exact: true })).toBeFocused();
+  const editor = page.getByRole("dialog", { name: "Editar gasto" });
+  await expect(editor).toBeVisible();
+  // Nothing changed: Escape closes it and returns to where it was opened.
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+  const trigger = page.getByRole("button", { name: "Editar", exact: true });
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await page.getByLabel("Descripción", { exact: true }).fill("Otra");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await editor.getByRole("button", { name: "Cerrar", exact: true }).click();
+  await expect(page.getByLabel("Descripción", { exact: true })).toHaveValue(
+    "Otra",
+  );
+  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Cancelar edición" }).click();
   await expect(page.getByLabel("Descripción", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Anular", exact: true }).click();
@@ -847,7 +862,8 @@ test("editar permite escribir importes personalizados y exige un reparto exacto"
   await expect(second).toHaveValue("6.00");
   expect(writes).toBe(0);
   await review.click();
-  await expect(first).toBeDisabled();
+  await expect(first).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toContainText("S/ 6.00");
   await page.getByRole("button", { name: "Volver", exact: true }).click();
   await expect(first).toBeEditable();
   await expect(first).toHaveValue("4,00");
@@ -855,9 +871,8 @@ test("editar permite escribir importes personalizados y exige un reparto exacto"
   await expect(first).toHaveAttribute("readonly", "");
   await expect(first).toHaveValue("5.00");
   await expect(second).toHaveValue("5.00");
-  await page.getByText("Repartir entre · Todos", { exact: true }).click();
   await page.getByLabel("Seleccionar todos", { exact: true }).uncheck();
-  await expect(first).toHaveCount(0);
+  await expect(first).toHaveValue("");
   await expect(review).toBeDisabled();
   await page.getByLabel("Fixture A", { exact: true }).check();
   await expect(first).toHaveValue("10.00");

@@ -286,7 +286,9 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 ## ADR037 — Ingreso de gastos en un solo panel con dos métodos
 
-**Decisión del propietario:** «+ Ingresar gastos» despliega un panel en la misma pantalla, tanto en el inicio como dentro de un espacio. Ofrece «Manual» y «Asistente IA» con el mismo peso visual y sin ninguno elegido. Reemplaza la ventana que mostraba a la vez chat, formulario y archivo.
+**Una sola ventana (reemplaza el panel desplegado):** por decisión del propietario, ingresar y editar un gasto se abren en la misma ventana sobre la página (`ExpenseWindow`), a pantalla completa en móvil. La confirmación ocupa el lugar del formulario en esa ventana. Escape equivale a cerrar o volver, y avisa si hay cambios sin guardar.
+
+**Decisión original del propietario:** «+ Ingresar gastos» despliega un panel en la misma pantalla, tanto en el inicio como dentro de un espacio. Ofrece «Manual» y «Asistente IA» con el mismo peso visual y sin ninguno elegido. Reemplaza la ventana que mostraba a la vez chat, formulario y archivo.
 
 **Espacio:** desde el inicio es un campo más del panel y se puede cambiar sin perder lo escrito. Al cambiarlo se recalculan las personas; las que no pertenecen al nuevo espacio se quitan. La confirmación nombra el espacio.
 

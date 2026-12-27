@@ -23,6 +23,7 @@ import {
 import AccountControls from "./account-controls";
 import { reduceImage, SpaceImage } from "./space-image";
 import { currentMonth } from "./space-client";
+import ExpenseWindow from "./expense-window";
 import ImportWorkspace, { type EntryCarry } from "./import-workspace";
 import { TripNavigation, useNavigationGuards } from "./trip-navigation";
 import styles from "./spaces-home.module.css";
@@ -231,13 +232,8 @@ function DashboardLists({
         items.forEach((item, index) => {
           item.hidden = index >= count;
         });
-      // Opening the entry pushes the lists down; it must not empty them.
-      const entry = root!.querySelector<HTMLElement>("[data-entry]");
-      const pushed = entry
-        ? entry.offsetHeight + parseFloat(getComputedStyle(entry).marginBottom)
-        : 0;
       const fits = () =>
-        root!.getBoundingClientRect().bottom + window.scrollY - pushed <=
+        root!.getBoundingClientRect().bottom + window.scrollY <=
         document.documentElement.clientHeight;
       const columns = Math.max(
         1,
@@ -657,7 +653,6 @@ export default function SpacesHome() {
                 <button
                   ref={entryTrigger}
                   className={`${styles.primary} ${styles.addExpense}`}
-                  hidden={!!entry}
                   disabled={!data.spaces.length}
                   onClick={() => {
                     setMessage("");
@@ -674,31 +669,34 @@ export default function SpacesHome() {
         </div>
         <main className={styles.wrap}>
           {entry && entrySpace && data && (
-            <ImportWorkspace
-              key={entry.space}
-              spaceId={entry.space}
-              spaceName={entrySpace.name}
-              personal={entrySpace.kind === "personal"}
-              loose={entrySpace.loose}
-              spaces={[
-                ...spaces.map((space) => ({
-                  id: space.id,
-                  name: space.name,
-                  personal: space.kind === "personal",
-                })),
-                { id: looseId, name: "Gasto suelto con otras personas" },
-              ]}
-              carry={entry.carry}
-              onSpaceChange={(space, carry) =>
-                void changeEntrySpace(space, carry)
-              }
-              onClose={closeEntry}
-              onSaved={() => {
-                closeEntry();
-                setMessage("Gastos guardados.");
-                void load();
-              }}
-            />
+            <ExpenseWindow title="expense-entry-title" wide>
+              {error ? <p role="alert">{error}</p> : null}
+              <ImportWorkspace
+                key={entry.space}
+                spaceId={entry.space}
+                spaceName={entrySpace.name}
+                personal={entrySpace.kind === "personal"}
+                loose={entrySpace.loose}
+                spaces={[
+                  ...spaces.map((space) => ({
+                    id: space.id,
+                    name: space.name,
+                    personal: space.kind === "personal",
+                  })),
+                  { id: looseId, name: "Gasto suelto con otras personas" },
+                ]}
+                carry={entry.carry}
+                onSpaceChange={(space, carry) =>
+                  void changeEntrySpace(space, carry)
+                }
+                onClose={closeEntry}
+                onSaved={() => {
+                  closeEntry();
+                  setMessage("Gastos guardados.");
+                  void load();
+                }}
+              />
+            </ExpenseWindow>
           )}
           {message && <p role="status">{message}</p>}
           <section aria-labelledby="my-expenses">
@@ -759,7 +757,7 @@ export default function SpacesHome() {
               }
             />
           )}
-          {!panel && error && (
+          {!panel && !entry && error && (
             <p role="alert">
               {error}{" "}
               <button className={styles.link} onClick={() => void load()}>

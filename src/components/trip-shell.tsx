@@ -14,6 +14,7 @@ import {
 import type { SessionContext } from "@/server/access-repository";
 import { TripNavigation, useNavigationGuards } from "./trip-navigation";
 import ImportWorkspace from "./import-workspace";
+import ExpenseWindow from "./expense-window";
 import AccountControls from "./account-controls";
 import { SpaceImage } from "./space-image";
 import PinLogin from "./pin-login";
@@ -239,7 +240,6 @@ export default function TripShell({
               <button
                 ref={entryTrigger}
                 className="trip-add-expense"
-                hidden={entryOpen}
                 disabled={entryRoute || loggingOut}
                 onClick={() => {
                   if (!canLeave()) return;
@@ -264,7 +264,7 @@ export default function TripShell({
           </p>
         ) : null}
         {entryOpen ? (
-          <div className="trip-entry">
+          <ExpenseWindow title="expense-entry-title" wide>
             <ImportWorkspace
               spaceId={spaceId}
               spaceName={title}
@@ -277,7 +277,7 @@ export default function TripShell({
                 setRevision((value) => value + 1);
               }}
             />
-          </div>
+          </ExpenseWindow>
         ) : null}
         {children}
       </div>

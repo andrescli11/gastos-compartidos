@@ -92,7 +92,7 @@ test("Agregar abre el modal y solo Confirmar registra gastos; cancelar conserva 
   await expect(modal).toContainText("Cena");
   await expect(modal).toContainText("10.01");
   expect(commands.map((c) => c.operation)).toEqual(["create"]);
-  await modal.getByRole("button", { name: "Cancelar", exact: true }).click();
+  await modal.getByRole("button", { name: "Volver", exact: true }).click();
   await expect(modal).not.toBeVisible();
   await expect(
     page.getByRole("button", { name: "Revisar y agregar", exact: true }),
@@ -211,7 +211,7 @@ test("el reparto personalizado valida cada céntimo y descarta importes anterior
   });
   await page
     .getByRole("dialog", { name: /^Confirmar gastos?$/ })
-    .getByRole("button", { name: "Cancelar", exact: true })
+    .getByRole("button", { name: "Volver", exact: true })
     .click();
   await type.selectOption("equal");
   await expect(
@@ -603,7 +603,7 @@ test("cancelar el registro cancela el snapshot preparado y vuelve al dashboard",
     .click();
   await page
     .getByRole("dialog", { name: "Confirmar gasto", exact: true })
-    .getByRole("button", { name: "Cancelar", exact: true })
+    .getByRole("button", { name: "Volver", exact: true })
     .click();
   page.on("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Cerrar registro de gastos" }).click();

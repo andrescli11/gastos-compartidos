@@ -313,7 +313,6 @@ export default function ImportWorkspace({
   useEffect(() => {
     if (initial.current) picker.current?.focus();
     else {
-      window.scrollTo({ top: 0 });
       title.current?.focus({ preventScroll: true });
     }
   }, []);
@@ -1081,22 +1080,100 @@ export default function ImportWorkspace({
       {busy ? "Procesando…" : "Revisar y agregar"}
     </button>
   );
+  const confirming = review || uncertain;
+  const confirmTitle = uncertain
+    ? "Confirmación pendiente de comprobar"
+    : selected.length === 1
+      ? "Confirmar gasto"
+      : "Confirmar gastos";
+  const confirmation = (session: Session) => (
+    <>
+      {uncertain ? (
+        <p>
+          La conexión se interrumpió. Reintenta la misma confirmación para
+          comprobar el resultado sin duplicar gastos.
+        </p>
+      ) : (
+        <>
+          <p>
+            Se{" "}
+            {selected.length === 1
+              ? "agregará 1 gasto"
+              : `agregarán ${selected.length} gastos`}{" "}
+            por {formatMoney(totals.PEN, "PEN")} y{" "}
+            {formatMoney(totals.USD, "USD")} en <strong>{spaceName}</strong>.
+          </p>
+          <ul className={styles.summary}>
+            {selected.map((row) => (
+              <li key={row.id}>
+                <strong>{row.description}</strong>
+                <span>
+                  {partMoney(row.amountMinor, row.currency)} · {row.spentOn}
+                </span>
+                <span>
+                  Pagado por{" "}
+                  {
+                    session.participants.find((p) => p.id === row.payerId)
+                      ?.displayName
+                  }
+                </span>
+                {!personal ? (
+                  <span>Reparto: {splitText(row, session)}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className={`${styles.actions} ${styles.sticky}`}>
+        <button
+          type="button"
+          className={styles.secondary}
+          disabled={busy || uncertain}
+          onClick={() => setReview(false)}
+        >
+          Volver
+        </button>
+        <button
+          type="button"
+          className={styles.primary}
+          disabled={busy}
+          onClick={() => void confirm(uncertain)}
+        >
+          {busy
+            ? "Agregando…"
+            : uncertain
+              ? "Reintentar la misma confirmación"
+              : "Confirmar"}
+        </button>
+      </div>
+    </>
+  );
+  // Inside the window the confirmation takes the place of the form.
+  const replaced = !!onClose && confirming;
+  const wasReplaced = useRef(false);
+  useEffect(() => {
+    if (replaced) title.current?.focus();
+    else if (wasReplaced.current && modalReturnFocus.current?.isConnected)
+      modalReturnFocus.current.focus();
+    wasReplaced.current = replaced;
+  }, [replaced]);
   const panel = (
     <section
-      data-entry
-      className={styles.panel}
+      className={`${styles.panel} ${onClose ? styles.window : ""}`}
       aria-labelledby="expense-entry-title"
     >
       <div className={styles.head}>
         <h2 id="expense-entry-title" ref={title} tabIndex={-1}>
-          Ingresar gastos
+          {replaced ? confirmTitle : "Ingresar gastos"}
         </h2>
         <button
           type="button"
           className={styles.close}
+          data-close
           aria-label="Cerrar registro de gastos"
           title="Cerrar"
-          disabled={locked && open}
+          disabled={(busy || uncertain) && open}
           onClick={() => void requestClose()}
         >
           <XIcon size={22} aria-hidden="true" />
@@ -1130,6 +1207,7 @@ export default function ImportWorkspace({
         </div>
       ) : null}
       <div
+        hidden={replaced}
         className={styles.body}
         data-method={ready && peopled && method ? method : ""}
       >
@@ -1444,80 +1522,30 @@ export default function ImportWorkspace({
           </div>
         ) : null}
       </div>
-      {session ? (
+      {!session ? null : onClose ? (
+        confirming ? (
+          confirmation(session)
+        ) : null
+      ) : (
         <ExpenseConfirmationModal
-          open={review || uncertain}
+          open={confirming}
           locked={busy || uncertain}
           returnFocusRef={modalReturnFocus}
           onCancel={() => setReview(false)}
         >
-          <h2 id="confirm-import-title" tabIndex={-1}>
-            {uncertain
-              ? "Confirmación pendiente de comprobar"
-              : selected.length === 1
-                ? "Confirmar gasto"
-                : "Confirmar gastos"}
-          </h2>
-          {uncertain ? (
-            <p>
-              La conexión se interrumpió. Reintenta la misma confirmación para
-              comprobar el resultado sin duplicar gastos.
-            </p>
-          ) : (
-            <>
-              <p>
-                Se{" "}
-                {selected.length === 1
-                  ? "agregará 1 gasto"
-                  : `agregarán ${selected.length} gastos`}{" "}
-                por {formatMoney(totals.PEN, "PEN")} y{" "}
-                {formatMoney(totals.USD, "USD")} en <strong>{spaceName}</strong>
-                .
+          <div className={`${styles.panel} ${styles.window}`}>
+            <h2 id="confirm-import-title" tabIndex={-1}>
+              {confirmTitle}
+            </h2>
+            {error ? (
+              <p className="error" role="alert">
+                {error}
               </p>
-              <ul className={styles.summary}>
-                {selected.map((row) => (
-                  <li key={row.id}>
-                    <strong>{row.description}</strong>
-                    <span>
-                      {partMoney(row.amountMinor, row.currency)} · {row.spentOn}
-                    </span>
-                    <span>
-                      Pagado por{" "}
-                      {
-                        session.participants.find((p) => p.id === row.payerId)
-                          ?.displayName
-                      }
-                    </span>
-                    {!personal ? (
-                      <span>Reparto: {splitText(row, session)}</span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {error ? (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          ) : null}
-          <div className="actions">
-            <button disabled={busy} onClick={() => void confirm(uncertain)}>
-              {busy
-                ? "Agregando…"
-                : uncertain
-                  ? "Reintentar la misma confirmación"
-                  : "Confirmar"}
-            </button>
-            <button
-              disabled={busy || uncertain}
-              onClick={() => setReview(false)}
-            >
-              Cancelar
-            </button>
+            ) : null}
+            {confirmation(session)}
           </div>
         </ExpenseConfirmationModal>
-      ) : null}
+      )}
     </section>
   );
   return onClose ? panel : <main>{panel}</main>;
