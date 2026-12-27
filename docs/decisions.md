@@ -286,7 +286,9 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 ## ADR037 — Ingreso de gastos en un solo panel con dos métodos
 
-**Decisión del propietario:** «+ Ingresar gastos» despliega un panel en la misma pantalla, tanto en el inicio como dentro de un espacio. Ofrece «Manual» y «Asistente IA» con el mismo peso visual y sin ninguno elegido. Reemplaza la ventana que mostraba a la vez chat, formulario y archivo.
+**Una sola ventana (reemplaza el panel desplegado):** por decisión del propietario, ingresar y editar un gasto se abren en la misma ventana sobre la página (`ExpenseWindow`), a pantalla completa en móvil. La confirmación ocupa el lugar del formulario en esa ventana. Escape equivale a cerrar o volver, y avisa si hay cambios sin guardar.
+
+**Decisión original del propietario:** «+ Ingresar gastos» despliega un panel en la misma pantalla, tanto en el inicio como dentro de un espacio. Ofrece «Manual» y «Asistente IA» con el mismo peso visual y sin ninguno elegido. Reemplaza la ventana que mostraba a la vez chat, formulario y archivo.
 
 **Espacio:** desde el inicio es un campo más del panel y se puede cambiar sin perder lo escrito. Al cambiarlo se recalculan las personas; las que no pertenecen al nuevo espacio se quitan. La confirmación nombra el espacio.
 
@@ -315,5 +317,7 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 **Personas sin nombre:** se llaman «Persona 2», «Persona 3»… Mientras una tiene un saldo pendiente no se vuelve a ofrecer, para no mezclar deudas de gastos distintos; una vez saldada se reutiliza. Por eso un gasto nuevo puede empezar en «Persona 9». En Saldos se muestra de qué gasto viene su deuda. El asistente las trata como intercambiables: no pregunta nombres, asigna las primeras libres y dice a quién eligió. Con una boleta de ocho personas acertó a las dos que pagaban menos en 16 de 16 lecturas; el importe de lo marcado fue exacto en 9.
 
 **Nombres y reparto en el asistente:** DeepSeek daña las letras con tilde en los valores restringidos por el esquema («Tía» llegaba ilegible), y la app descartaba en silencio a esa persona: se le cobraba lo que no consumió. Los códigos de persona ahora solo usan letras sin tilde y, si uno no se reconoce, los importes quedan vacíos en vez de calcularse. El borrador conserva la lectura de la boleta y sus partes: los mensajes siguientes no la pierden y, al cambiar quiénes participan, la app recalcula sin consultar al modelo. Al modelo se le avisa de quién salió del gasto si su nombre ya se escribió en la conversación. La app, no el modelo, dice quién no paga lo marcado.
+
+**Personas de cada gasto:** el libro de gastos sueltos reúne a todas las personas usadas alguna vez, incluidas las «Persona N» sin uso que quedan al ponerles nombre. Por eso, al editar un gasto suelto y en su reparto solo aparecen las personas de ese gasto; las demás con nombre se agregan desde una lista. En Saldos solo aparece quien tiene algún movimiento. Es un cambio de presentación: no se borra ni se une a nadie.
 
 **Migración y rollback:** `20261227000000_loose_expenses.sql` y `20261227000001_unnamed_people.sql` son aditivas y deben aplicarse antes de publicar. La app anterior mostraría el libro como un espacio más.

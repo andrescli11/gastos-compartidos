@@ -36,6 +36,7 @@ test("el inicio mide el espacio disponible y expande ambas listas en la misma p�
     }),
   );
   await page.goto("/");
+  await expect(page).toHaveTitle("Gastos compartidos");
   await expect(
     page.getByRole("link", { name: "Adiós Yacolino Compartido" }),
   ).toBeVisible();
@@ -453,11 +454,31 @@ test("ingresar gastos es la misma acción desde el inicio y desde un espacio", a
   // It opens on the home page itself, with the space as one more field.
   await expect(entry).toBeFocused();
   await expect(page).toHaveURL("/");
-  await expect(action).toBeHidden();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const window = page.getByRole("dialog", { name: "Ingresar gastos" });
+  await expect(window).toBeVisible();
+  // Dismissing the file picker is not closing the window.
+  await window
+    .locator("input[type=file]")
+    .first()
+    .evaluate((field) =>
+      field.dispatchEvent(new Event("cancel", { bubbles: true })),
+    );
+  await expect(entry).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(entry).toBeHidden();
+  await expect(action).toBeFocused();
+  await action.click();
+  // Unsaved work survives even a second Escape.
+  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Luz");
+  page.on("dialog", (dialog) => dialog.dismiss());
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   await expect(
-    page.getByRole("heading", { name: "Mis gastos", exact: true }),
-  ).toBeVisible();
+    page.getByLabel("Descripción gasto 1", { exact: true }),
+  ).toHaveValue("Luz");
+  await expect(window).toBeVisible();
+  page.removeAllListeners("dialog");
+  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Cerrar registro de gastos" }).click();
   await expect(entry).toBeHidden();
   await expect(action).toBeFocused();
@@ -515,7 +536,7 @@ test("cambiar de espacio conserva lo escrito y usa las personas del nuevo", asyn
   ).toHaveValue("Luz");
   // Leaving through a space card asks before discarding.
   page.once("dialog", (dialog) => dialog.dismiss());
-  await page.getByRole("link", { name: spaces[0].name }).click();
+  await page.getByRole("link", { name: spaces[0].name }).dispatchEvent("click");
   await expect(page).toHaveURL("/");
   await page.getByRole("button", { name: "Revisar y agregar" }).click();
   await expect(
@@ -688,7 +709,7 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
   const modal = page.getByRole("dialog", { name: "Confirmar gasto" });
   await expect(modal).toContainText("Gastos sueltos");
   expect(saved.at(-1)!.space).toBe(looseSpace.id);
-  await modal.getByRole("button", { name: "Cancelar" }).click();
+  await modal.getByRole("button", { name: "Volver" }).click();
   await page.getByRole("button", { name: /guardar solo mi parte/ }).click();
   await expect(modal).toContainText("S/ 30.00");
   await expect(modal).toContainText("Personal");
@@ -702,4 +723,155 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
       },
     ],
   });
+});
+
+test("un gasto suelto solo muestra a sus personas al editarlo y en saldos", async ({
+  page,
+  isMobile,
+}) => {
+  await openSpace(page, { name: "Gastos sueltos", loose: true });
+  const person = (number: number, displayName: string) => ({
+    id: `10000000-0000-4000-8000-0000000002${String(number).padStart(2, "0")}`,
+    displayName,
+    managed: true,
+  });
+  const [luis, marta, ines, unused, active] = [
+    person(1, "Luis"),
+    person(2, "Marta"),
+    person(3, "Inés"),
+    person(4, "Persona 2"),
+    person(5, "Persona 3"),
+  ];
+  const participants = [
+    { id: own, displayName: "Dueña" },
+    luis,
+    marta,
+    ines,
+    unused,
+    active,
+  ];
+  await page.route("**/api/session", (route) =>
+    route.fulfill({
+      json: {
+        role: "participant",
+        participantId: own,
+        csrfToken: csrf,
+        participants,
+      },
+    }),
+  );
+  const expense = (id: number, description: string, people: string[]) => ({
+    id: `30000000-0000-4000-8000-00000000000${id}`,
+    version: 1,
+    state: "active",
+    payerId: own,
+    description,
+    spentOn: "2026-12-26",
+    currency: "PEN",
+    amountMinor: String(1000 * people.length),
+    splits: people.map((participantId) => ({
+      participantId,
+      amountMinor: "1000",
+    })),
+  });
+  const expenses = [
+    expense(1, "Almuerzo", [own, luis.id, active.id]),
+    expense(2, "Taxi", [own, marta.id]),
+  ];
+  await page.route("**/api/expenses", (route) =>
+    route.fulfill({ json: { expenses } }),
+  );
+  const totals = {
+    totalMinor: "5000",
+    balances: [],
+    transfers: [],
+    minimumProven: true,
+  };
+  await page.route("**/api/summary", (route) =>
+    route.fulfill({ json: { summary: { PEN: totals, USD: totals } } }),
+  );
+  const balances: Record<string, string> = {
+    [own]: "3000",
+    [luis.id]: "-1000",
+    [marta.id]: "-1000",
+    [active.id]: "-1000",
+  };
+  await page.route("**/api/payments**", (route) =>
+    route.fulfill({
+      json: {
+        context: {
+          actor: { id: own, role: "participant", participantId: own },
+          ledgerVersion: 1,
+          configuration: { mode: "separate" },
+          configurationChosenBy: own,
+          participants: participants.map(({ id }) => id),
+          expenses,
+          payments: [],
+        },
+        summary: {
+          closed: false,
+          books: Object.fromEntries(
+            ["PEN", "USD"].map((currency) => [
+              currency,
+              {
+                ...totals,
+                balances: participants.map(({ id }) => ({
+                  participantId: id,
+                  amountMinor: currency === "USD" ? "0" : (balances[id] ?? "0"),
+                })),
+              },
+            ]),
+          ),
+        },
+      },
+    }),
+  );
+  await page.goto("/espacios/" + spaces[2].id);
+  await page
+    .getByRole("button", { name: /Mostrar reparto de Almuerzo/ })
+    .click();
+  const split = page.getByLabel("Reparto de Almuerzo", { exact: true });
+  const shown = split.filter({ visible: true });
+  await expect(shown).toContainText("Luis");
+  await expect(shown).not.toContainText("Marta");
+  await expect(shown).not.toContainText("Persona 2");
+  await page
+    .getByRole("button", { name: /^Editar/ })
+    .filter({ visible: true })
+    .first()
+    .click();
+  const parts = page.getByRole("group", { name: "Repartir entre" });
+  // «Todos» and the three who share it.
+  await expect(parts.getByRole("checkbox")).toHaveCount(4);
+  for (const name of ["Dueña", "Luis", "Persona 3"])
+    await expect(parts.getByLabel(name, { exact: true })).toBeChecked();
+  // Unticking keeps the person in sight.
+  await parts.getByLabel("Luis", { exact: true }).uncheck();
+  await expect(parts.getByRole("checkbox")).toHaveCount(4);
+  const other = page.getByLabel("Agregar a otra persona");
+  await expect(other.locator("option")).toHaveText([
+    "Agregar a otra persona",
+    "Inés",
+    "Marta",
+  ]);
+  await other.selectOption({ label: "Inés" });
+  await expect(parts.getByLabel("Inés", { exact: true })).toBeChecked();
+  if (isMobile)
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Cancelar edición" }).click();
+  await page.goto(`/espacios/${spaces[2].id}/pagos`);
+  // Only people with expenses can be chosen or listed.
+  await expect(
+    page.getByLabel("Participante para liquidar").locator("option"),
+  ).toHaveText(["Dueña", "Luis", "Marta", "Persona 3"]);
+  await page.getByRole("button", { name: "Consolidado", exact: true }).click();
+  const book = page.getByRole("region", { name: "Saldos consolidados" });
+  await expect(book.getByRole("rowheader", { name: "Marta" })).toBeVisible();
+  await expect(book).not.toContainText("Persona 2");
+  await expect(book).not.toContainText("Inés");
 });

@@ -469,3 +469,55 @@ label.person {
     gap: 12px;
   }
 }
+/* The same form inside a window. */
+.panel.window {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+/* Closing is always at hand. */
+.panel.window .head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 12px 0 8px;
+  background: #fff;
+}
+.panel.window .fields > .wide > select {
+  max-width: 320px;
+}
+.panel.panel .shareList {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.panel.panel .shares li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.panel.window .drafts ul {
+  max-height: none;
+}
+/* Always at hand, however many people there are. */
+.panel.window form.main {
+  border: 0;
+  padding: 0;
+}
+.panel.window .body {
+  padding-bottom: 16px;
+}
+.panel.window .sticky {
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0 16px;
+  background: #fff;
+}
+@media (max-width: 500px) {
+  .panel.window .sticky > button {
+    flex: 1 1 130px;
+  }
+}

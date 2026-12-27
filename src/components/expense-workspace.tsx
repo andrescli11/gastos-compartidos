@@ -1,4 +1,7 @@
 "use client";
+import { unnamed } from "./loose-people";
+import ExpenseWindow from "./expense-window";
+import styles from "./expense-entry.module.css";
 import { canActFor, useSpaceApi } from "./space-client";
 import Link from "next/link";
 import {
@@ -7,6 +10,7 @@ import {
   CaretDoubleDownIcon,
   CaretDoubleUpIcon,
   FunnelIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import PinLogin from "./pin-login";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
@@ -74,13 +78,14 @@ const decimal = (value: string) => {
   return `${n / 100n}.${(n % 100n).toString().padStart(2, "0")}`;
 };
 export default function ExpenseWorkspace({
-  entry = false,
   spaceId,
   spaceName,
+  loose = false,
 }: {
-  entry?: boolean;
   spaceId?: string;
   spaceName?: string;
+  /** Holds unrelated expenses: each one only lists its own people. */
+  loose?: boolean;
 }) {
   const scopedRequest = useSpaceApi(spaceId);
   const api = useCallback(
@@ -114,7 +119,8 @@ export default function ExpenseWorkspace({
   const [payer, setPayer] = useState(""),
     [selected, setSelected] = useState<string[]>([]),
     [custom, setCustom] = useState(false),
-    [parts, setParts] = useState<Record<string, string>>({});
+    [parts, setParts] = useState<Record<string, string>>({}),
+    [added, setAdded] = useState<string[]>([]);
   const [editing, setEditing] = useState<ExpenseRecord | null>(null),
     [review, setReview] = useState<ExpenseCommand | null>(null),
     [saving, setSaving] = useState(false),
@@ -127,9 +133,23 @@ export default function ExpenseWorkspace({
     () => new Set(),
   );
   const operationKey = useRef<string | null>(null);
-  const showForm = entry || !!editing || !!review;
+  /** In a personal space there is nobody to share with. */
+  const alone = context?.participants.length === 1;
+  const showForm = !!editing || !!review;
   const hasDraft =
-    showForm && (!!description || !!amount || selected.length > 0 || !!editing);
+    !!editing &&
+    (description !== editing.description ||
+      date !== editing.spentOn ||
+      currency !== editing.currency ||
+      payer !== editing.payerId ||
+      amount !== decimal(editing.amountMinor) ||
+      !custom !== alone ||
+      selected.length !== editing.splits.length ||
+      editing.splits.some(
+        (part) =>
+          !selected.includes(part.participantId) ||
+          (custom && parts[part.participantId] !== decimal(part.amountMinor)),
+      ));
   function guardNavigation(event: { preventDefault(): void }) {
     if (saving || uncertain || review) {
       event.preventDefault();
@@ -156,8 +176,10 @@ export default function ExpenseWorkspace({
     return allowed;
   });
   useEffect(() => {
-    if (editing) document.getElementById("expense-description")?.focus();
-  }, [editing]);
+    document
+      .getElementById(review ? "expense-window-title" : "expense-description")
+      ?.focus();
+  }, [editing, review]);
   function invalidate(error: unknown) {
     if (error instanceof ApiError && error.status === 401) {
       setContext(null);
@@ -249,6 +271,41 @@ export default function ExpenseWorkspace({
     context?.participants.map((p) => [p.id, p.displayName]) ?? [],
   );
   const name = (id: string) => names.get(id) ?? "Participante";
+  const everyone = [...(context?.participants ?? [])];
+  if (loose)
+    everyone.sort(
+      (one, other) =>
+        Number(other.id === context?.participantId) -
+          Number(one.id === context?.participantId) ||
+        one.displayName.localeCompare(other.displayName, "es", {
+          numeric: true,
+        }),
+    );
+  const taking = (expense: ExpenseRecord) =>
+    loose
+      ? everyone.filter(
+          (p) =>
+            p.id === expense.payerId ||
+            expense.splits.some((part) => part.participantId === p.id),
+        )
+      : everyone;
+  // Whoever is unticked stays in sight, so that it can be undone.
+  const formPeople = loose
+    ? everyone.filter(
+        (p) =>
+          p.id === context?.participantId ||
+          p.id === payer ||
+          selected.includes(p.id) ||
+          added.includes(p.id) ||
+          (editing && taking(editing).includes(p)),
+      )
+    : everyone;
+  const others = loose
+    ? everyone.filter((p) => !formPeople.includes(p) && !unnamed(p.displayName))
+    : [];
+  const payers = loose
+    ? everyone.filter((p) => expenses.some((e) => e.payerId === p.id))
+    : everyone;
   let splits: Split[] = [];
   let splitError = "";
   try {
@@ -317,6 +374,7 @@ export default function ExpenseWorkspace({
     setDescription("");
     setAmount("");
     setSelected([]);
+    setAdded([]);
     setParts({});
     setCustom(false);
     setReview(null);
@@ -355,23 +413,43 @@ export default function ExpenseWorkspace({
     );
     operationKey.current = crypto.randomUUID();
   }
+  function backToForm() {
+    if (saving || uncertain) return;
+    setReview(null);
+    setMessage("");
+    operationKey.current = null;
+    try {
+      forgetPending(window.sessionStorage, pendingScope);
+    } catch {}
+  }
+  function closeWindow() {
+    if (saving || uncertain) return;
+    if (review && editing) return backToForm();
+    if (
+      hasDraft &&
+      !window.confirm("Hay cambios sin guardar. ¿Quieres descartarlos?")
+    )
+      return;
+    backToForm();
+    resetForm();
+  }
   function edit(expense: ExpenseRecord) {
     if (review) return;
     setEditing(expense);
+    setAdded([]);
     setDescription(expense.description);
     setDate(expense.spentOn);
     setCurrency(expense.currency);
     setPayer(expense.payerId);
     setAmount(decimal(expense.amountMinor));
     setSelected(expense.splits.map((s) => s.participantId));
-    setCustom(true);
+    setCustom(!alone);
     setParts(
       Object.fromEntries(
         expense.splits.map((s) => [s.participantId, decimal(s.amountMinor)]),
       ),
     );
     setMessage("");
-    document.getElementById("expense-description")?.focus();
   }
   async function save() {
     if (!review || !context || saving || !operationKey.current) return;
@@ -567,158 +645,245 @@ export default function ExpenseWorkspace({
 
   return (
     <main className="expense-list-page">
-      <p role="status" className={message ? "notice" : "home-feedback"}>
-        {message}
+      <p
+        role="status"
+        className={message && !showForm ? "notice" : "home-feedback"}
+      >
+        {showForm ? "" : message}
       </p>
       {showForm ? (
-        <section className="workspace" aria-labelledby="form-title">
-          <div className="editor">
-            <h2 id="form-title">
-              {editing ? "Editar gasto" : "Registrar un gasto"}
-            </h2>
-            <form onSubmit={prepare}>
-              <fieldset
-                disabled={!!review || saving}
-                className="expense-fields"
+        <ExpenseWindow title="expense-window-title">
+          <div className={`${styles.panel} ${styles.window}`}>
+            <div className={styles.head}>
+              <h2 id="expense-window-title" tabIndex={-1}>
+                {review?.operation === "void"
+                  ? "Confirmar anulación"
+                  : review
+                    ? editing || review.operation === "update"
+                      ? "Confirmar cambios"
+                      : "Confirmar gasto"
+                    : "Editar gasto"}
+              </h2>
+              <button
+                type="button"
+                className={styles.close}
+                data-close
+                aria-label="Cerrar"
+                title="Cerrar"
+                disabled={saving || uncertain}
+                onClick={closeWindow}
               >
-                <label htmlFor="expense-description">Descripción</label>
-                <input
-                  id="expense-description"
-                  value={description}
-                  maxLength={240}
-                  required
-                  onChange={(e) => setDescription(e.target.value)}
-                />
-                <label htmlFor="expense-date">Fecha</label>
-                <input
-                  id="expense-date"
-                  type="date"
-                  min="2000-01-01"
-                  max="2100-12-31"
-                  value={date}
-                  required
-                  onChange={(e) => setDate(e.target.value)}
-                />
-                <label htmlFor="expense-amount">Importe</label>
-                <input
-                  id="expense-amount"
-                  inputMode="decimal"
-                  value={amount}
-                  maxLength={15}
-                  required
-                  onChange={(e) => setAmount(e.target.value)}
-                  aria-invalid={!!amount && !!splitError}
-                  aria-describedby="expense-split-error"
-                />
-                <label htmlFor="expense-currency">Moneda</label>
-                <select
-                  id="expense-currency"
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value as Currency)}
-                >
-                  <option value="PEN">PEN · Soles</option>
-                  <option value="USD">USD · Dólares</option>
-                </select>
-                <label htmlFor="expense-payer">Pagado por</label>
-                <select
-                  id="expense-payer"
-                  value={payer}
-                  disabled={
-                    context.participants.filter((p) => canActFor(context, p.id))
-                      .length < 2
-                  }
-                  onChange={(e) => setPayer(e.target.value)}
-                >
-                  {context.participants.map((p) => (
-                    <option
-                      key={p.id}
-                      value={p.id}
-                      disabled={!canActFor(context, p.id)}
+                <XIcon size={22} aria-hidden="true" />
+              </button>
+            </div>
+            {message ? (
+              <p role="alert" className={styles.missing}>
+                {message}
+              </p>
+            ) : null}
+            {review ? (
+              <>
+                {review.operation === "void" ? (
+                  <p>
+                    Se anulará el gasto «
+                    {expenses.find((e) => e.id === review.id)?.description}». Su
+                    historial se conserva.
+                  </p>
+                ) : (
+                  <div className={styles.drafts}>
+                    <ul>
+                      <li>
+                        <strong>
+                          <span>{review.description}</span>
+                          <span>
+                            {formatMoney(
+                              BigInt(review.amountMinor),
+                              review.currency,
+                            )}
+                          </span>
+                        </strong>
+                        <span>
+                          {review.spentOn.split("-").reverse().join("/")} ·
+                          Pagado por {name(review.payerId)}
+                        </span>
+                      </li>
+                    </ul>
+                    {alone ? null : (
+                      <ul className={styles.shares}>
+                        {everyone
+                          .flatMap((p) =>
+                            review.splits.filter(
+                              (s) => s.participantId === p.id,
+                            ),
+                          )
+                          .map((s) => (
+                            <li key={s.participantId}>
+                              <span>{name(s.participantId)}</span>
+                              <span>
+                                {formatMoney(
+                                  BigInt(s.amountMinor),
+                                  review.currency,
+                                )}
+                              </span>
+                            </li>
+                          ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+                {duplicates.length && !uncertain ? (
+                  <label className={styles.check}>
+                    <input
+                      type="checkbox"
+                      checked={keepDuplicate}
+                      onChange={(e) => setKeepDuplicate(e.target.checked)}
+                    />
+                    Hay {duplicates.length} gasto(s) con la misma fecha,
+                    importe, moneda y descripción. He revisado la coincidencia y
+                    quiero conservar ambos.
+                  </label>
+                ) : null}
+                <div className={`${styles.actions} ${styles.sticky}`}>
+                  <button
+                    type="button"
+                    className={styles.secondary}
+                    onClick={backToForm}
+                    disabled={saving || uncertain}
+                  >
+                    Volver
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.primary}
+                    onClick={() => void save()}
+                    disabled={
+                      saving ||
+                      (!uncertain && duplicates.length > 0 && !keepDuplicate)
+                    }
+                  >
+                    {saving
+                      ? "Guardando…"
+                      : uncertain
+                        ? "Reintentar la misma operación"
+                        : "Confirmar"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <form className={styles.main} onSubmit={prepare}>
+                <div className={styles.fields}>
+                  <label className={styles.wide}>
+                    Descripción
+                    <input
+                      id="expense-description"
+                      value={description}
+                      maxLength={240}
+                      required
+                      onChange={(e) => setDescription(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Importe
+                    <input
+                      inputMode="decimal"
+                      value={amount}
+                      maxLength={15}
+                      required
+                      onChange={(e) => setAmount(e.target.value)}
+                      aria-invalid={!!amount && !!splitError}
+                      aria-describedby="expense-split-error"
+                    />
+                  </label>
+                  <label>
+                    Moneda
+                    <select
+                      aria-label="Moneda"
+                      value={currency}
+                      onChange={(e) => setCurrency(e.target.value as Currency)}
                     >
-                      {p.displayName}
-                    </option>
-                  ))}
-                </select>
-                <label htmlFor="expense-split-mode">Tipo de reparto</label>
-                <select
-                  id="expense-split-mode"
-                  value={custom ? "custom" : "equal"}
-                  onChange={(e) => changeSplitMode(e.target.value)}
-                >
-                  <option value="equal">Equitativo</option>
-                  <option value="custom">Personalizado</option>
-                </select>
-                {!custom ? (
-                  <details className="entry-people-picker">
-                    <summary>
-                      Repartir entre ·{" "}
-                      {selected.length === context.participants.length
-                        ? "Todos"
-                        : `${selected.length} personas`}
-                    </summary>
-                    <label className="person">
-                      <span>Seleccionar todos</span>
+                      <option value="PEN">PEN · Soles</option>
+                      <option value="USD">USD · Dólares</option>
+                    </select>
+                  </label>
+                  <label>
+                    Fecha
+                    <input
+                      type="date"
+                      min="2000-01-01"
+                      max="2100-12-31"
+                      value={date}
+                      required
+                      onChange={(e) => setDate(e.target.value)}
+                    />
+                  </label>
+                  <label hidden={alone}>
+                    Pagado por
+                    <select
+                      aria-label="Pagado por"
+                      value={payer}
+                      disabled={
+                        formPeople.filter((p) => canActFor(context, p.id))
+                          .length < 2
+                      }
+                      onChange={(e) => setPayer(e.target.value)}
+                    >
+                      {formPeople.map((p) => (
+                        <option
+                          key={p.id}
+                          value={p.id}
+                          disabled={!canActFor(context, p.id)}
+                        >
+                          {p.displayName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label hidden={alone} className={styles.wide}>
+                    Tipo de reparto
+                    <select
+                      aria-label="Tipo de reparto"
+                      value={custom ? "custom" : "equal"}
+                      onChange={(e) => changeSplitMode(e.target.value)}
+                    >
+                      <option value="equal">Partes iguales</option>
+                      <option value="custom">Personalizado</option>
+                    </select>
+                  </label>
+                </div>
+                {alone ? null : (
+                  <fieldset className={styles.shareList}>
+                    <legend>Repartir entre</legend>
+                    <label className={styles.person}>
                       <input
                         type="checkbox"
-                        checked={
-                          selected.length === context.participants.length
-                        }
+                        aria-label="Seleccionar todos"
+                        checked={selected.length === formPeople.length}
                         onChange={(e) =>
                           setSelected(
-                            e.target.checked
-                              ? context.participants.map((p) => p.id)
-                              : [],
+                            e.target.checked ? formPeople.map((p) => p.id) : [],
                           )
                         }
                       />
+                      Todos
                     </label>
-                    {context.participants.map((p) => (
-                      <label className="person" key={p.id}>
-                        <span>{p.displayName}</span>
-                        <input
-                          type="checkbox"
-                          checked={selected.includes(p.id)}
-                          onChange={(e) =>
-                            setSelected((current) =>
-                              e.target.checked
-                                ? [...current, p.id]
-                                : current.filter((id) => id !== p.id),
-                            )
-                          }
-                        />
-                      </label>
-                    ))}
-                  </details>
-                ) : null}
-                <fieldset className="entry-shares">
-                  <legend>
-                    {custom ? "Repartir entre" : "Importes por persona"}
-                  </legend>
-                  {context.participants
-                    .filter((p) => custom || selected.includes(p.id))
-                    .map((p) => (
-                      <div className="person entry-person-share" key={p.id}>
-                        {custom ? (
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={selected.includes(p.id)}
-                              onChange={(e) =>
-                                setSelected((current) =>
-                                  e.target.checked
-                                    ? [...current, p.id]
-                                    : current.filter((id) => id !== p.id),
-                                )
-                              }
-                            />
-                            {p.displayName}
-                          </label>
-                        ) : (
-                          <span>{p.displayName}</span>
-                        )}
+                    {formPeople.map((p) => (
+                      <div className={styles.person} key={p.id}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={selected.includes(p.id)}
+                            onChange={(e) =>
+                              setSelected((current) =>
+                                e.target.checked
+                                  ? [...current, p.id]
+                                  : current.filter((id) => id !== p.id),
+                              )
+                            }
+                          />
+                          {p.displayName}
+                        </label>
                         <input
                           aria-label={`Parte de ${p.displayName}`}
-                          className="custom-amount"
                           inputMode="decimal"
                           maxLength={15}
                           readOnly={!custom}
@@ -737,105 +902,53 @@ export default function ExpenseWorkspace({
                         />
                       </div>
                     ))}
-                </fieldset>
-                {custom ? (
-                  <p role="status" className="entry-split-status">
-                    {splitStatus()}. El reparto debe sumar exactamente el
-                    importe del gasto.
-                  </p>
-                ) : null}
-              </fieldset>
-              <button
-                type="submit"
-                disabled={!!review || !!splitError || saving}
-              >
-                Revisar antes de guardar
-              </button>
-              {editing && !review ? (
-                <button type="button" onClick={resetForm}>
-                  Cancelar edición
-                </button>
-              ) : null}
-            </form>
-          </div>
-          <div className="preview">
-            <h2>Reparto exacto</h2>
-            {review?.operation === "void" ? (
-              <p>
-                Se anulará el gasto «
-                {expenses.find((e) => e.id === review.id)?.description}». Su
-                historial se conserva.
-              </p>
-            ) : (
-              <div aria-live="polite">
-                {splitError ? (
-                  <p id="expense-split-error">{splitError}</p>
-                ) : (
-                  <ul>
-                    {splits.map((s) => (
-                      <li key={s.participantId}>
-                        <span>{name(s.participantId)}</span>
-                        <strong>{formatMoney(s.amountMinor, currency)}</strong>
-                      </li>
-                    ))}
-                  </ul>
+                    {others.length ? (
+                      <select
+                        aria-label="Agregar a otra persona"
+                        value=""
+                        onChange={(e) => {
+                          const id = e.target.value;
+                          setAdded((current) => [...current, id]);
+                          setSelected((current) => [...current, id]);
+                        }}
+                      >
+                        <option value="">Agregar a otra persona</option>
+                        {others.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.displayName}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+                  </fieldset>
                 )}
-              </div>
+                <p
+                  id="expense-split-error"
+                  role="status"
+                  className={splitError ? styles.missing : undefined}
+                >
+                  {alone || !custom ? splitError : splitStatus()}
+                </p>
+                <div className={`${styles.actions} ${styles.sticky}`}>
+                  <button
+                    type="button"
+                    className={styles.secondary}
+                    onClick={closeWindow}
+                  >
+                    Cancelar edición
+                  </button>
+                  <button
+                    type="submit"
+                    className={styles.primary}
+                    disabled={!!splitError}
+                  >
+                    Revisar antes de guardar
+                  </button>
+                </div>
+              </form>
             )}
-            {review ? (
-              <div className="confirmation">
-                <h3>
-                  Confirmar{" "}
-                  {review.operation === "void"
-                    ? "anulación"
-                    : review.operation === "update"
-                      ? "cambios"
-                      : "gasto"}
-                </h3>
-                <p>Solo esta confirmación modifica las cuentas del viaje.</p>
-                {duplicates.length && !uncertain ? (
-                  <label className="person">
-                    <span>
-                      Hay {duplicates.length} gasto(s) con la misma fecha,
-                      importe, moneda y descripción. He revisado la coincidencia
-                      y quiero conservar ambos.
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={keepDuplicate}
-                      onChange={(e) => setKeepDuplicate(e.target.checked)}
-                    />
-                  </label>
-                ) : null}
-                <button
-                  onClick={() => void save()}
-                  disabled={
-                    saving ||
-                    (!uncertain && duplicates.length > 0 && !keepDuplicate)
-                  }
-                >
-                  {saving
-                    ? "Guardando…"
-                    : uncertain
-                      ? "Reintentar la misma operación"
-                      : "Confirmar"}
-                </button>
-                <button
-                  onClick={() => {
-                    setReview(null);
-                    operationKey.current = null;
-                    try {
-                      forgetPending(window.sessionStorage, pendingScope);
-                    } catch {}
-                  }}
-                  disabled={saving || uncertain}
-                >
-                  Volver
-                </button>
-              </div>
-            ) : null}
           </div>
-        </section>
+        </ExpenseWindow>
       ) : null}
       <section
         className="settlement home-movements"
@@ -887,7 +1000,7 @@ export default function ExpenseWorkspace({
                 onChange={(e) => setFilterPayer(e.target.value)}
               >
                 <option value="">Todos</option>
-                {context.participants.map((p) => (
+                {payers.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.displayName}
                   </option>
@@ -971,7 +1084,7 @@ export default function ExpenseWorkspace({
                             <caption>Reparto · {e.currency}</caption>
                             <thead>
                               <tr>
-                                {context.participants.map((p) => (
+                                {taking(e).map((p) => (
                                   <th
                                     key={p.id}
                                     scope="col"
@@ -987,7 +1100,7 @@ export default function ExpenseWorkspace({
                             </thead>
                             <tbody>
                               <tr>
-                                {context.participants.map((p) => (
+                                {taking(e).map((p) => (
                                   <td
                                     key={p.id}
                                     data-self={p.id === context.participantId}
@@ -1028,7 +1141,7 @@ export default function ExpenseWorkspace({
                   >
                     <h4>Reparto · {e.currency}</h4>
                     <dl aria-label={`Reparto de ${e.description}`}>
-                      {context.participants.map((p) => (
+                      {taking(e).map((p) => (
                         <div
                           key={p.id}
                           data-self={p.id === context.participantId}
@@ -1054,7 +1167,7 @@ export default function ExpenseWorkspace({
           <p className="expense-reparto-legend">— No participa</p>
         ) : null}
       </section>
-      {summary && !entry ? (
+      {summary ? (
         <section className="home-trip-totals" aria-label="Totales del viaje">
           <h2>Total de gastos del viaje</h2>
           <div>

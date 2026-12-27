@@ -140,7 +140,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
         />
       ) : mode === "payments" ? (
         space.kind === "shared" ? (
-          <PaymentWorkspace spaceId={id} />
+          <PaymentWorkspace spaceId={id} loose={space.loose} />
         ) : (
           <main>
             <h2>Personal</h2>
@@ -210,7 +210,12 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
               </form>
             </div>
           )}
-          <ExpenseWorkspace key={id} spaceId={id} spaceName={space.name} />
+          <ExpenseWorkspace
+            key={id}
+            spaceId={id}
+            spaceName={space.name}
+            loose={space.loose}
+          />
         </>
       )}
     </TripShell>

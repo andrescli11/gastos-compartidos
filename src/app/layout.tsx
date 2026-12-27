@@ -3,8 +3,8 @@ import "./globals.css";
 // Every rendered document needs a fresh CSP nonce, including link entry pages.
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
-  title: "Adiós Yacolino · Cuentas del viaje",
-  description: "Revisa el reparto de los gastos del viaje a Cusco.",
+  title: "Gastos compartidos",
+  description: "Registra gastos y repártelos con otras personas.",
 };
 export default function RootLayout({
   children,

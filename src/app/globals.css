@@ -484,42 +484,6 @@ fieldset {
     outline-offset: 3px;
   }
 }
-.entry-people-picker {
-  padding: 14px 16px;
-  border: 1px solid #c5cec1;
-  border-radius: 8px;
-  margin: 16px 0;
-}
-.entry-people-picker summary {
-  cursor: pointer;
-}
-.entry-person-share > label {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.entry-person-share input.custom-amount {
-  width: 144px;
-  max-width: 40%;
-  min-width: 112px;
-  flex-shrink: 0;
-  height: auto;
-  min-height: 44px;
-  text-align: right;
-}
-.entry-person-share input[type="checkbox"] {
-  flex-shrink: 0;
-}
-.entry-person-share input[readonly] {
-  background: #f2f4ee;
-  color: #34443c;
-}
-.entry-split-status {
-  margin: 16px 0;
-}
-
 .home-header {
   height: auto;
   display: block;
@@ -2444,17 +2408,35 @@ span.trip-logo {
 .admin-user-form input {
   width: 100%;
 }
-
-.trip-entry {
-  max-width: 1400px;
-  margin: 0 auto;
-  padding: 16px 32px 0;
+/* Anchored above, so that it does not jump while its content grows. */
+.expense-window {
+  box-sizing: border-box;
+  width: min(720px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 48px);
+  margin: 24px auto auto;
+  padding: 0 24px;
+  border: 1px solid #d4dbd1;
+  border-radius: 16px;
+  color: #243d35;
+  background: #fff;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
-.trip-actions:has(> .trip-add-expense[hidden])::before {
-  display: none;
+.expense-window-wide {
+  width: min(1120px, calc(100% - 32px));
 }
-@media (max-width: 760px) {
-  .trip-entry {
-    padding: 12px 16px 0;
+.expense-window::backdrop {
+  background: rgb(12 30 22 / 55%);
+}
+@media (max-width: 740px) {
+  .expense-window {
+    width: 100%;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 0;
   }
 }
