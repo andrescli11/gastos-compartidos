@@ -102,6 +102,7 @@ export type ChatHandle = { attach: (files: File[]) => void };
 export default function ExpenseChat({
   ref,
   disabled,
+  waiting = false,
   personal,
   onSend,
   onTemplate,
@@ -110,6 +111,8 @@ export default function ExpenseChat({
   /** Lets the manual form hand over a file that is not the template. */
   ref?: Ref<ChatHandle>;
   disabled: boolean;
+  /** Only sending has to wait. */
+  waiting?: boolean;
   personal: boolean;
   /** Sends the turn together with the current form and applies the drafts. */
   onSend: (turn: Omit<ChatRequest, "drafts">) => Promise<ChatReply>;
@@ -178,7 +181,7 @@ export default function ExpenseChat({
   }
   async function submit() {
     const attached = files.slice(sent);
-    if (locked || (!text.trim() && !attached.length)) return;
+    if (locked || waiting || (!text.trim() && !attached.length)) return;
     const typed = text.trim() || "Prepara los gastos de lo que adjunté.";
     const names = attached.map((file) => file.name).join(", ");
     const message: ChatMessage = {
@@ -389,7 +392,9 @@ export default function ExpenseChat({
             <button
               aria-label="Enviar"
               title="Enviar"
-              disabled={locked || (!text.trim() && files.length === sent)}
+              disabled={
+                locked || waiting || (!text.trim() && files.length === sent)
+              }
             >
               <ArrowUpIcon size={22} weight="bold" aria-hidden="true" />
             </button>

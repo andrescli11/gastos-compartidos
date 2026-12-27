@@ -6,7 +6,11 @@ import {
   validateCustomSplit,
   type Currency,
 } from "@/domain/money";
-import type { ChatExpense } from "@/domain/expense-chat";
+import {
+  readingShares,
+  type ChatExpense,
+  type ChatReading,
+} from "@/domain/expense-chat";
 import type { ImportRow } from "@/server/import-contract";
 import { canActFor, today } from "./space-client";
 import styles from "./expense-entry.module.css";
@@ -28,6 +32,8 @@ export type EditableRow = ImportRow & {
   flagged: boolean;
   /** What could not be understood in the file. */
   notes: string[];
+  /** How the assistant shared it; gone once the split is changed by hand. */
+  reading?: ChatReading;
 };
 
 const manualEvidence = "Entrada manual";
@@ -171,6 +177,37 @@ export function manualExpense(session: Session, sourceRow = 1): EditableRow {
   row.beneficiaries = session.participants.map((p) => p.id);
   return row;
 }
+function splitFields(
+  amountText: string,
+  beneficiaries: string[],
+  customAmounts: Record<string, string> | null,
+) {
+  return {
+    beneficiaries,
+    custom: customAmounts !== null,
+    customAmounts: customAmounts ?? {},
+    splits: customAmounts
+      ? beneficiaries.map((participantId) => {
+          let amountMinor = "";
+          try {
+            amountMinor = parseMoney(
+              customAmounts[participantId] ?? "",
+            ).toString();
+          } catch {}
+          return { participantId, amountMinor };
+        })
+      : equalParts(beneficiaries, amountText),
+  };
+}
+/** The assistant's split applied to the people who take part now. */
+export function readingSplit(
+  amountText: string,
+  reading: ChatReading,
+  everyone: string[],
+) {
+  const shares = readingShares(amountText, reading, everyone);
+  return splitFields(amountText, shares.beneficiaries, shares.customAmounts);
+}
 export function chatExpense(
   session: Session,
   item: ChatExpense,
@@ -178,24 +215,9 @@ export function chatExpense(
 ): EditableRow {
   const row = manualExpense(session, sourceRow);
   let amountMinor = "";
-  let splits: ImportRow["splits"] = [];
   try {
-    const amount = parseMoney(item.amount);
-    amountMinor = amount.toString();
-    if (!item.customAmounts)
-      splits = equalSplit(amount, item.beneficiaries).map((part) => ({
-        participantId: part.participantId,
-        amountMinor: part.amountMinor.toString(),
-      }));
+    amountMinor = parseMoney(item.amount).toString();
   } catch {}
-  if (item.customAmounts)
-    splits = item.beneficiaries.map((participantId) => {
-      let minor = "";
-      try {
-        minor = parseMoney(item.customAmounts![participantId] ?? "").toString();
-      } catch {}
-      return { participantId, amountMinor: minor };
-    });
   return {
     ...row,
     description: item.description,
@@ -204,12 +226,10 @@ export function chatExpense(
     amountMinor,
     currency: item.currency,
     payerId: item.payerId,
-    beneficiaries: item.beneficiaries,
-    custom: item.customAmounts !== null,
-    customAmounts: item.customAmounts ?? {},
-    splits,
+    ...splitFields(item.amount, item.beneficiaries, item.customAmounts),
     evidence: chatEvidence,
     warnings: item.warnings,
+    reading: item.reading,
   };
 }
 /** Who shares the expense, in words, for the summaries. */

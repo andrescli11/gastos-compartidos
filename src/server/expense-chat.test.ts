@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { answerChat, parseChatRequest } from "./expense-chat";
-import type { ChatRequest } from "../domain/expense-chat";
+import { readingShares, type ChatRequest } from "../domain/expense-chat";
 
 const ana = "10000000-0000-4000-8000-00000000000a";
 const bruno = "10000000-0000-4000-8000-00000000000b";
@@ -112,6 +112,128 @@ describe("chat de gastos", () => {
       [bruno]: "20.00",
       [guest]: "35.00",
     });
+  });
+
+  it("explica quiénes son las personas sin nombre, en el orden del formulario", async () => {
+    const { calls, options } = provider(() =>
+      answer({ reply: "Listo", expenses: [] }),
+    );
+    const participants = [
+      { id: bruno, displayName: "Persona 3", managed: true },
+      context.participants[0],
+      { id: guest, displayName: "Persona 2", managed: true },
+    ];
+    await answerChat(
+      turn({ people: [guest, bruno] }),
+      { ...context, participants },
+      options,
+    );
+    const body = String(calls[0].init.body);
+    expect(body).toContain("p2 Persona 2");
+    expect(body).toContain("p3 Persona 3");
+    expect(body).toContain("hay 3 personas contando a quien escribe");
+  });
+
+  it("reconoce nombres con tilde y no confunde a quien salió del gasto", async () => {
+    const { calls, options } = provider(() =>
+      answer({
+        reply: "Listo, sin p2 Tia Teresa",
+        expenses: [
+          {
+            ...item,
+            amount: "90",
+            lines: [line("30", true), line("60")],
+            parts: [
+              {
+                what: "lo marcado",
+                amount: "MARKED",
+                who: "EVERYONE_EXCEPT",
+                people: ["p2 Tia Teresa"],
+              },
+              { what: "el resto", amount: null, who: "EVERYONE", people: [] },
+            ],
+          },
+        ],
+      }),
+    );
+    const { expenses, reply } = await answerChat(
+      turn({
+        people: [bruno, guest],
+        messages: [{ role: "user", text: "quita a omar" }],
+      }),
+      {
+        ...context,
+        participants: [
+          { id: ana, displayName: "Andrés" },
+          { id: bruno, displayName: "Tía Teresa", managed: true },
+          { id: guest, displayName: "Flaca Omar", managed: true },
+          { id: "omar", displayName: "Omar", managed: true },
+          { id: "otra", displayName: "Persona ajena", managed: true },
+        ],
+      },
+      options,
+    );
+    expect(expenses[0].customAmounts).toEqual({
+      [ana]: "35.00",
+      [bruno]: "20.00",
+      [guest]: "35.00",
+    });
+    expect(reply).toContain("Listo, sin Tía Teresa");
+    expect(reply).toContain("No los pagan: Tía Teresa.");
+    const body = String(calls[0].init.body);
+    // The provider damages other letters in the values it is restricted to.
+    expect(JSON.stringify(JSON.parse(body).tools)).toMatch(/^[\x20-\x7e]*$/);
+    expect(body).toContain("Omar ya no participa");
+    expect(body).not.toContain("Persona ajena");
+    // Taking somebody out works the same split out again, without the model.
+    expect(
+      readingShares("90", expenses[0].reading!, [ana, bruno]).customAmounts,
+    ).toEqual({ [ana]: "60.00", [bruno]: "30.00" });
+  });
+
+  it("relee si faltan marcas y conserva las que ya leyó", async () => {
+    const parts = [
+      {
+        what: "lo marcado",
+        amount: "MARKED",
+        who: "EVERYONE_EXCEPT",
+        people: ["p2 Bruno"],
+      },
+      { what: "el resto", amount: null, who: "EVERYONE", people: [] },
+    ];
+    const read = (lines: object[]) => () =>
+      answer({
+        reply: "Listo",
+        expenses: [{ ...item, amount: "90", lines, parts }],
+      });
+    const messages = [
+      { role: "user" as const, text: "Bruno no comió los dos platos marcados" },
+    ];
+    const first = provider(
+      read([line("30", true), line("60")]),
+      read([line("20", true), line("10", true), line("60")]),
+    );
+    const { expenses } = await answerChat(
+      turn({ messages }),
+      context,
+      first.options,
+    );
+    expect(String(first.calls[1].init.body)).toContain(
+      "hay 2 líneas marcadas y pusiste 1",
+    );
+    expect(expenses[0].customAmounts).toEqual({
+      [ana]: "35.00",
+      [bruno]: "20.00",
+      [guest]: "35.00",
+    });
+    const later = provider(read([]));
+    const next = await answerChat(
+      parseChatRequest(turn({ drafts: expenses })),
+      context,
+      later.options,
+    );
+    expect(later.calls).toHaveLength(1);
+    expect(next.expenses[0].customAmounts).toEqual(expenses[0].customAmounts);
   });
 
   it("limita el gasto a quienes participan sin ampliar el acceso", async () => {
@@ -240,7 +362,7 @@ describe("chat de gastos", () => {
     );
     const { expenses, reply } = await answerChat(turn(), context, options);
     expect(reply).toBe(
-      "Listo\nMarcados que leí: Plato 40.00, Plato 20. Suman 60.00: compáralo.",
+      "Listo\nMarcados que leí: Plato 40.00, Plato 20. Suman 60.00: compáralo. Los pagan: Ana, Invitada.",
     );
     expect(expenses[0]).toMatchObject({
       customAmounts: { [ana]: "42.17", [guest]: "42.16", [bruno]: "12.17" },

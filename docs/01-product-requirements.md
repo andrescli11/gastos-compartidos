@@ -102,7 +102,7 @@ Abrir enlace → dashboard → «Ingresar gastos» → «Manual» → descargar 
 
 ### Gasto suelto con personas que no usan la app
 
-Dashboard → «Ingresar gastos» → «Gasto suelto con otras personas» → escribir los nombres → completar el gasto → «Revisar y agregar», que deja los saldos en el inicio, o «No llevar la cuenta», que guarda solo la parte propia en Personal ([ADR038](decisions.md#adr038--gastos-sueltos-con-personas-que-no-usan-la-app)).
+Dashboard → «Ingresar gastos» → «Gasto suelto con otras personas» → indicar cuántas personas son, con nombres opcionales → completar el gasto → «Revisar y agregar», que deja los saldos en el inicio, o «No llevar la cuenta», que guarda solo la parte propia en Personal ([ADR038](decisions.md#adr038--gastos-sueltos-con-personas-que-no-usan-la-app)).
 
 ### Liquidar el viaje
 

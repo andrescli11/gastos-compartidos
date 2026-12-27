@@ -63,6 +63,33 @@ begin
   if exists(select 1 from jsonb_array_elements(app_api.space_dashboard(h->>owner::text,'2026-12-01')->'balances') b
     where b->>'name'='Luis') then raise exception 'receipt did not settle'; end if;
 
+  -- Unnamed people: reused while they owe nothing, never while they do.
+  first:=app_api.loose_unnamed(h->>owner::text,2);
+  if first is distinct from app_api.loose_unnamed(h->>owner::text,2) or jsonb_array_length(first->'people')<>2
+    or (select string_agg(display_name,',' order by display_name) from app_private.participants p
+      where first->'people' ? p.id::text)<>'Persona 2,Persona 3' then raise exception 'wrong unnamed people %',first; end if;
+  perform app_api.mutate_expense(h->>owner::text,gen_random_uuid(),jsonb_build_object('operation','create','payerId',me,
+    'description','Cena','spentOn','2026-12-26','currency','PEN','amountMinor','200','splits',jsonb_build_array(
+      jsonb_build_object('participantId',me,'amountMinor','100'),
+      jsonb_build_object('participantId',first->'people'->>0,'amountMinor','100'))));
+  again:=app_api.loose_unnamed(h->>owner::text,2);
+  if again->'people'->>0<>first->'people'->>1 or first->'people' ? (again->'people'->>1)
+    then raise exception 'somebody who owes was offered again'; end if;
+  select b into target from jsonb_array_elements(app_api.space_dashboard(h->>owner::text,'2026-12-01')->'balances') b
+    where b->>'name'='Persona 2';
+  if target->>'spaceName' is distinct from 'Cena' then raise exception 'the balance does not say its expense'; end if;
+  review:=app_api.cross_space_review(h->>owner::text,(target->>'id')::uuid,'PEN');
+  perform app_api.cross_space_confirm(h->>owner::text,(target->>'id')::uuid,'PEN',gen_random_uuid(),review);
+  if app_api.loose_unnamed(h->>owner::text,2) is distinct from first then raise exception 'a settled person was not reused'; end if;
+  begin
+    perform app_api.loose_unnamed(h->>owner::text,50);
+    raise exception 'too many accepted';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform app_api.loose_unnamed(repeat('0',64),1);
+    raise exception 'anonymous accepted';
+  exception when invalid_authorization_specification then null; end;
+
   -- If Marta receives access later, the owner's expenses stay private.
   perform app_private.make_personal_space((select account_id from app_private.space_members m join app_private.access_links l
     on l.id=m.link_id where l.participant_id=marta));

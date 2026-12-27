@@ -44,6 +44,8 @@ const command = z.discriminatedUnion("operation", [
     operation: z.literal("loose"),
     /** Without access; PostgreSQL reuses the ones it already has. */
     names: z.array(z.string().trim().min(1).max(100)).max(30),
+    /** Or how many people without a name are needed. */
+    unnamed: z.number().int().min(1).max(49).optional(),
   }),
   z.strictObject({
     operation: z.literal("account"),
@@ -164,10 +166,15 @@ export async function spacesApi(request: Request) {
       );
     if (input.operation === "loose")
       return jsonResponse(
-        await rpc("select app_api.loose_people($1,$2) as result", [
-          hash,
-          input.names,
-        ]),
+        input.unnamed
+          ? await rpc("select app_api.loose_unnamed($1,$2) as result", [
+              hash,
+              input.unnamed,
+            ])
+          : await rpc("select app_api.loose_people($1,$2) as result", [
+              hash,
+              input.names,
+            ]),
       );
     if (input.operation === "image")
       return jsonResponse(

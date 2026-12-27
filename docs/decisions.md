@@ -300,7 +300,7 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 ## ADR038 — Gastos sueltos con personas que no usan la app
 
-**Decisión del propietario:** un gasto ocasional se puede repartir con personas que no están en la app sin crear un espacio. En «Espacio» se elige «Gasto suelto con otras personas» y se escriben sus nombres.
+**Decisión del propietario:** un gasto ocasional se puede repartir con personas que no están en la app sin crear un espacio. En «Espacio» se elige «Gasto suelto con otras personas» y se indica cuántas son, contando a quien escribe. Los nombres son opcionales y pueden ponerse antes de guardar sin perder el reparto.
 
 **Datos:** cada cuenta tiene como máximo un libro privado de gastos sueltos (`trip.loose`), que se crea la primera vez. Reutiliza el libro de un espacio compartido, así que el reparto, los saldos, los cobros y la edición no cambian. Las personas son participantes sin acceso y su titular actúa por ellas según ADR034. Dentro del libro el nombre identifica a la persona: escribirlo otra vez no la duplica, y dos personas con el mismo nombre deben distinguirse. No se unen con participantes del mismo nombre de otros espacios.
 
@@ -312,4 +312,8 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 **Asistente:** solo recibe los nombres de quienes participan en ese gasto. Para cada parte indica «todos», «todos menos» o «solo», y la app calcula las personas: al enumerarlas él mismo entre ocho, atribuyó la parte menor a quien no correspondía en 8 de 12 lecturas de una boleta; con el cambio no ocurrió en 16, aunque una quedó sin importes. La lectura de los importes puede fallar y debe compararse.
 
-**Migración y rollback:** `20261227000000_loose_expenses.sql` es aditiva y debe aplicarse antes de publicar. La app anterior mostraría el libro como un espacio más.
+**Personas sin nombre:** se llaman «Persona 2», «Persona 3»… Mientras una tiene un saldo pendiente no se vuelve a ofrecer, para no mezclar deudas de gastos distintos; una vez saldada se reutiliza. Por eso un gasto nuevo puede empezar en «Persona 9». En Saldos se muestra de qué gasto viene su deuda. El asistente las trata como intercambiables: no pregunta nombres, asigna las primeras libres y dice a quién eligió. Con una boleta de ocho personas acertó a las dos que pagaban menos en 16 de 16 lecturas; el importe de lo marcado fue exacto en 9.
+
+**Nombres y reparto en el asistente:** DeepSeek daña las letras con tilde en los valores restringidos por el esquema («Tía» llegaba ilegible), y la app descartaba en silencio a esa persona: se le cobraba lo que no consumió. Los códigos de persona ahora solo usan letras sin tilde y, si uno no se reconoce, los importes quedan vacíos en vez de calcularse. El borrador conserva la lectura de la boleta y sus partes: los mensajes siguientes no la pierden y, al cambiar quiénes participan, la app recalcula sin consultar al modelo. Al modelo se le avisa de quién salió del gasto si su nombre ya se escribió en la conversación. La app, no el modelo, dice quién no paga lo marcado.
+
+**Migración y rollback:** `20261227000000_loose_expenses.sql` y `20261227000001_unnamed_people.sql` son aditivas y deben aplicarse antes de publicar. La app anterior mostraría el libro como un espacio más.

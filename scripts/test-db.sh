@@ -56,6 +56,7 @@ psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261226000005_resettle_space_payments.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261226000006_space_images.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261227000000_loose_expenses.sql"
+psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261227000001_unnamed_people.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/spaces.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/guests.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/review-fixes.sql"

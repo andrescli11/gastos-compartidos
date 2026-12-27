@@ -180,6 +180,9 @@
 .balances small {
   margin-left: 6px;
 }
+.balanceActions button {
+  white-space: nowrap;
+}
 .balanceActions {
   display: flex;
   align-items: center;

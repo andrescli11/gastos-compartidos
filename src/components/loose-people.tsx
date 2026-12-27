@@ -1,102 +1,127 @@
 "use client";
-import { PlusIcon, XIcon } from "@phosphor-icons/react";
-import { useRef, useState } from "react";
+import { MinusIcon, PlusIcon } from "@phosphor-icons/react";
+import { useState } from "react";
 import type { Session } from "./expense-row";
 import styles from "./expense-entry.module.css";
 
-/** Who shares a one-off expense: names of people who do not use the app. */
+export const LOOSE_MAX = 50;
+/** The ledger gives this name to whoever has none. */
+export const unnamed = (name: string) => /^Persona \d+$/.test(name);
+
+/** How many share a one-off expense. Their names are optional. */
 export default function LoosePeople({
   people,
   chosen,
+  count,
   disabled,
-  onChoose,
-  onAdd,
+  onCount,
+  onName,
 }: {
   /** Everyone used before, without the person who writes. */
   people: Session["participants"];
   chosen: string[];
+  /** Includes the person who writes. */
+  count: number;
   disabled: boolean;
-  onChoose: (ids: string[]) => void;
-  /** Resolves to false when it could not be saved. */
-  onAdd: (names: string[]) => Promise<boolean>;
+  onCount: (count: number) => void;
+  /** An empty name leaves that person unnamed again. */
+  onName: (id: string, name: string) => Promise<boolean>;
 }) {
-  const [text, setText] = useState("");
-  const field = useRef<HTMLInputElement>(null);
-  const names = text
-    .split(/[,;\n]/)
-    .map((name) => name.trim())
-    .filter(Boolean);
-  const rest = people.filter((person) => !chosen.includes(person.id));
-  async function add() {
-    if (disabled || !names.length) return;
-    if (await onAdd(names)) setText("");
-    requestAnimationFrame(() => field.current?.focus());
+  const [draft, setDraft] = useState<string | null>(null);
+  function type(text: string) {
+    setDraft(text);
+    const value = /^\d{1,2}$/.test(text) ? Number(text) : 0;
+    if (value >= 2 && value <= LOOSE_MAX) onCount(value);
+  }
+  function step(value: number) {
+    setDraft(null);
+    onCount(value);
   }
   return (
-    <div className={styles.people} role="group" aria-labelledby="loose-people">
-      <span id="loose-people">¿Con quiénes lo compartes?</span>
-      <ul className={styles.chips} aria-label="Participan">
-        <li>Tú</li>
-        {chosen.map((id) => {
-          const name = people.find((person) => person.id === id)?.displayName;
-          return (
-            <li key={id}>
-              <span>{name}</span>
-              <button
-                type="button"
-                disabled={disabled}
-                aria-label={`Quitar a ${name}`}
-                onClick={() => onChoose(chosen.filter((item) => item !== id))}
-              >
-                <XIcon size={16} aria-hidden="true" />
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void add();
-        }}
-      >
+    <div className={styles.people}>
+      <label htmlFor="loose-count">
+        ¿Entre cuántas personas? <span>Contándote a ti</span>
+      </label>
+      <div className={styles.stepper}>
+        <button
+          type="button"
+          className={styles.secondary}
+          aria-label="Una persona menos"
+          disabled={disabled || count <= 2}
+          onClick={() => step(count - 1)}
+        >
+          <MinusIcon size={18} aria-hidden="true" />
+        </button>
         <input
-          ref={field}
-          aria-label="Nombres de las personas"
-          placeholder="Luis, Marta, Hugo"
-          maxLength={1000}
+          id="loose-count"
+          inputMode="numeric"
           autoComplete="off"
-          value={text}
-          onChange={(event) => setText(event.target.value)}
+          maxLength={2}
+          disabled={disabled}
+          value={draft ?? String(count)}
+          onFocus={(event) => event.target.select()}
+          onChange={(event) => type(event.target.value)}
+          onBlur={() => setDraft(null)}
         />
         <button
+          type="button"
           className={styles.secondary}
-          disabled={disabled || !names.length}
+          aria-label="Una persona más"
+          disabled={disabled || count >= LOOSE_MAX}
+          onClick={() => step(count + 1)}
         >
-          Añadir
+          <PlusIcon size={18} aria-hidden="true" />
         </button>
-      </form>
-      {rest.length ? (
-        <details className={styles.earlier}>
-          <summary>
-            <span className={styles.link}>Personas anteriores</span>
-          </summary>
-          <ul className={styles.chips}>
-            {rest.map((person) => (
-              <li key={person.id}>
-                <button
-                  type="button"
-                  disabled={disabled}
-                  aria-label={`Añadir a ${person.displayName}`}
-                  onClick={() => onChoose([...chosen, person.id])}
-                >
-                  <PlusIcon size={14} aria-hidden="true" /> {person.displayName}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
+      </div>
+      <details className={styles.names}>
+        <summary>
+          <span className={styles.link}>Poner nombres (opcional)</span>
+        </summary>
+        <div>
+          {chosen.map((id) => {
+            const name =
+              people.find((person) => person.id === id)?.displayName ?? "";
+            const saved = unnamed(name) ? "" : name;
+            return (
+              <input
+                key={id}
+                aria-label={`Nombre de ${name}`}
+                placeholder={saved ? "Sin nombre" : name}
+                list="loose-names"
+                autoComplete="off"
+                maxLength={100}
+                disabled={disabled}
+                defaultValue={saved}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  const next = event.currentTarget.nextElementSibling;
+                  if (next instanceof HTMLInputElement) next.focus();
+                  else event.currentTarget.blur();
+                }}
+                onBlur={(event) => {
+                  const field = event.target;
+                  const value = field.value.trim();
+                  if (value === saved) return;
+                  void onName(id, value).then((done) => {
+                    if (!done) field.value = saved;
+                  });
+                }}
+              />
+            );
+          })}
+          <datalist id="loose-names">
+            {people
+              .filter(
+                (person) =>
+                  !unnamed(person.displayName) && !chosen.includes(person.id),
+              )
+              .map((person) => (
+                <option key={person.id} value={person.displayName} />
+              ))}
+          </datalist>
+        </div>
+      </details>
     </div>
   );
 }
