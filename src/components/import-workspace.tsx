@@ -2,7 +2,7 @@
 import { canActFor, useSpaceApi } from "./space-client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CaretDownIcon,
   ChatTextIcon,
@@ -14,6 +14,7 @@ import ExpenseChat, { type ChatHandle } from "./expense-chat";
 import ExpenseConfirmationModal from "./expense-confirmation-modal";
 import ExpenseRow, {
   chatExpense,
+  decimal,
   editable,
   equalParts,
   manualExpense,
@@ -26,6 +27,7 @@ import ExpenseRow, {
   type EditableRow,
   type Session,
 } from "./expense-row";
+import LoosePeople from "./loose-people";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import { parseCsv, CSV_LIMITS, CsvError, type CsvTable } from "@/domain/csv";
 import {
@@ -49,6 +51,8 @@ type Method = "manual" | "ai";
 /** What survives when the space changes: people and splits belong to each space. */
 export type EntryCarry = {
   method: Method | null;
+  /** Everything was reviewed before moving: go straight to the confirmation. */
+  review?: boolean;
   rows: Pick<
     EditableRow,
     "description" | "spentOn" | "amountText" | "amountMinor" | "currency"
@@ -86,10 +90,18 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     );
   return data as T;
 }
+/** Only the chosen people take part in a one-off expense. */
+const taking = (account: Session, chosen: string[]): Session => ({
+  ...account,
+  participants: [...new Set([account.participantId, ...chosen])].flatMap(
+    (id) => account.participants.find((person) => person.id === id) ?? [],
+  ),
+});
 export default function ImportWorkspace({
   spaceId,
   spaceName,
   personal = false,
+  loose = false,
   spaces,
   carry,
   onSpaceChange,
@@ -99,8 +111,10 @@ export default function ImportWorkspace({
   spaceId?: string;
   spaceName: string;
   personal?: boolean;
+  /** One-off expenses with people without access, chosen for each one. */
+  loose?: boolean;
   /** On the home page the space is chosen here. */
-  spaces?: { id: string; name: string }[];
+  spaces?: { id: string; name: string; personal?: boolean }[];
   carry?: EntryCarry;
   onSpaceChange?: (id: string, carry: EntryCarry) => void;
   /** Without it this is a page of its own. */
@@ -117,7 +131,13 @@ export default function ImportWorkspace({
 
   const expireSession = useTripNavigation()?.expire;
   const router = useRouter();
-  const [session, setSession] = useState<Session | null>(null);
+  const [account, setAccount] = useState<Session | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const chosenPeople = picked.filter((id) => id !== account?.participantId);
+  const session = useMemo(
+    () => (account && loose ? taking(account, picked) : account),
+    [account, loose, picked],
+  );
   const [job, setJob] = useState<ImportJob | null>(null);
   const [rows, setRows] = useState<EditableRow[]>([]);
   const [sourceType, setSourceType] =
@@ -147,7 +167,7 @@ export default function ImportWorkspace({
     (cause: unknown) => {
       if (cause instanceof ApiError && cause.status === 401) {
         expireSession?.();
-        setSession(null);
+        setAccount(null);
         setRows([]);
         setJob(null);
         setPending(null);
@@ -168,6 +188,16 @@ export default function ImportWorkspace({
   const acceptJob = useCallback((value: ImportJob) => {
     setJob(value);
     setRows(value.rows.map(editable));
+    // A recovered draft brings back the people it was shared with.
+    setPicked((current) => [
+      ...new Set([
+        ...current,
+        ...value.rows.flatMap((row) => [
+          row.payerId,
+          ...row.splits.map((part) => part.participantId),
+        ]),
+      ]),
+    ]);
     setSourceType(value.sourceType);
     setDirty(false);
   }, []);
@@ -181,7 +211,7 @@ export default function ImportWorkspace({
           pendingScope,
         );
         if (!active) return;
-        setSession(s);
+        setAccount(s);
         if (saved) {
           setPending(saved);
           setUncertain(true);
@@ -189,19 +219,21 @@ export default function ImportWorkspace({
             "/api/imports?id=" + encodeURIComponent(saved.command.id),
           );
           if (active) acceptJob(response.job);
-        } else
+        } else {
+          const start = loose ? taking(s, []) : s;
           setRows(
             initial.current?.rows.length
               ? initial.current.rows.map((values, index) => {
-                  const row = manualExpense(s, index + 1);
+                  const row = manualExpense(start, index + 1);
                   return {
                     ...row,
                     ...values,
                     splits: equalParts(row.beneficiaries, values.amountText),
                   };
                 })
-              : [manualExpense(s)],
+              : [manualExpense(start)],
           );
+        }
       })
       .catch(fail)
       .finally(() => {
@@ -210,7 +242,7 @@ export default function ImportWorkspace({
     return () => {
       active = false;
     };
-  }, [acceptJob, api, fail, pendingScope]);
+  }, [acceptJob, api, fail, loose, pendingScope]);
   useEffect(() => {
     let active = true;
     // The form works the same when the assistant is off or cannot be reached.
@@ -285,6 +317,7 @@ export default function ImportWorkspace({
             !r.keepBoth),
       )
     : true;
+  const drafts = selected.filter(started);
   const totals = { PEN: 0n, USD: 0n };
   for (const row of selected)
     if (
@@ -321,6 +354,67 @@ export default function ImportWorkspace({
     setError("");
     setMessage("");
   }
+  function choosePeople(ids: string[], known: Session | null = account) {
+    if (!known) return;
+    const next = taking(known, ids).participants.map((person) => person.id);
+    const before = session?.participants.length;
+    setPicked(ids);
+    setRows((current) =>
+      current.map((row) => {
+        if (completed.has(row.id)) return row;
+        // An expense shared by everyone stays shared by everyone.
+        const beneficiaries =
+          !row.custom && row.beneficiaries.length === before
+            ? next
+            : row.beneficiaries.filter((id) => next.includes(id));
+        return {
+          ...row,
+          beneficiaries,
+          payerId:
+            !row.payerId || next.includes(row.payerId)
+              ? row.payerId
+              : (known.participantId ?? ""),
+          splits: row.custom
+            ? row.splits.filter((part) => next.includes(part.participantId))
+            : equalParts(beneficiaries, row.amountText),
+          reviewed: false,
+          keepBoth: false,
+        };
+      }),
+    );
+    setReview(false);
+    setError("");
+    setMessage("");
+  }
+  async function addPeople(names: string[]) {
+    if (locked) return false;
+    setBusy(true);
+    setError("");
+    try {
+      const { people } = await api<{ people: string[] }>("/api/spaces", {
+        method: "POST",
+        headers: requestHeaders(crypto.randomUUID()),
+        body: JSON.stringify({ operation: "loose", names }),
+      });
+      const known = await api<Session>("/api/session");
+      setAccount(known);
+      choosePeople(
+        [
+          ...new Set([
+            ...chosenPeople,
+            ...people.filter((id) => id !== known.participantId),
+          ]),
+        ],
+        known,
+      );
+      return true;
+    } catch (cause) {
+      fail(cause);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
   function addRow() {
     if (!session || rows.length >= 200) return;
     const value = manualExpense(
@@ -353,6 +447,7 @@ export default function ImportWorkspace({
         signal: AbortSignal.timeout(62000),
         body: JSON.stringify({
           ...turn,
+          ...(loose ? { people: chosenPeople } : {}),
           drafts: drafts.map((row): ChatExpense => ({
             description: row.description,
             spentOn: row.spentOn,
@@ -548,6 +643,59 @@ export default function ImportWorkspace({
         })),
     });
   }
+  const own = spaces?.find((space) => space.personal);
+  /** Nobody owes anything: only my part is recorded, in Personal. */
+  async function keepOwnPart() {
+    if (locked || invalid || !own || !onSpaceChange) return;
+    const mine = drafts.map((row) => ({
+      row,
+      part: row.splits.find(
+        (part) => part.participantId === session?.participantId,
+      )?.amountMinor,
+    }));
+    const without = mine.find(({ part }) => !part);
+    if (without) {
+      setError(
+        `No tienes una parte en «${without.row.description}». Quítalo o guárdalo completo.`,
+      );
+      return;
+    }
+    if (job && !(await discardJob())) return;
+    onSpaceChange(own.id, {
+      method: "manual",
+      review: true,
+      rows: mine.map(({ row, part }) => ({
+        description: `${row.description.trim().slice(0, 229)} (mi parte)`,
+        spentOn: row.spentOn,
+        amountText: decimal(part!),
+        amountMinor: part!,
+        currency: row.currency,
+      })),
+    });
+  }
+  async function copySummary() {
+    if (!session) return;
+    const name = (id: string) =>
+      session.participants.find((person) => person.id === id)?.displayName;
+    const text = drafts
+      .map((row) =>
+        [
+          `${row.description} (${row.spentOn}): ${partMoney(row.amountMinor, row.currency)}, pagó ${name(row.payerId)}`,
+          ...row.splits.map(
+            (part) =>
+              `${name(part.participantId)}: ${partMoney(part.amountMinor, row.currency)}`,
+          ),
+        ].join("\n"),
+      )
+      .join("\n\n");
+    setError("");
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage("Resumen copiado. Pégalo en WhatsApp o donde quieras.");
+    } catch {
+      setError("No se pudo copiar el resumen en este dispositivo.");
+    }
+  }
   function requestHeaders(key: string) {
     return {
       "Content-Type": "application/json",
@@ -736,7 +884,37 @@ export default function ImportWorkspace({
   const method: Method | null =
     chat === false || (job && !chosen) ? "manual" : chosen;
   const ready = !!session && !loading && chat !== null;
-  const drafts = selected.filter(started);
+  // A one-off expense starts with the people: everything else depends on them.
+  const peopled = !loose || chosenPeople.length > 0;
+  const extras =
+    loose && drafts.length && !invalid ? (
+      <div className={styles.extras}>
+        <button
+          type="button"
+          className={styles.link}
+          disabled={locked}
+          onClick={() => void copySummary()}
+        >
+          Copiar resumen para enviar
+        </button>
+        {own ? (
+          <button
+            type="button"
+            className={styles.link}
+            disabled={locked}
+            onClick={() => void keepOwnPart()}
+          >
+            No llevar la cuenta: guardar solo mi parte
+          </button>
+        ) : null}
+      </div>
+    ) : null;
+  // Moved here with everything reviewed: only the confirmation is missing.
+  useEffect(() => {
+    if (!initial.current?.review || !ready || !rows.length) return;
+    initial.current = { ...initial.current, review: false };
+    void prepare();
+  });
   const submit = (
     <button
       type="button"
@@ -795,7 +973,10 @@ export default function ImportWorkspace({
           </Link>
         </div>
       ) : null}
-      <div className={styles.body} data-method={ready && method ? method : ""}>
+      <div
+        className={styles.body}
+        data-method={ready && peopled && method ? method : ""}
+      >
         <div className={styles.side}>
           {spaces ? (
             <label className={styles.space}>
@@ -818,7 +999,18 @@ export default function ImportWorkspace({
           {!ready && (loading || session) ? (
             <p role="status">Cargando…</p>
           ) : null}
-          {ready && chat && open ? (
+          {loose && account && !loading && open ? (
+            <LoosePeople
+              people={account.participants.filter(
+                (person) => person.id !== account.participantId,
+              )}
+              chosen={chosenPeople}
+              disabled={locked}
+              onChoose={choosePeople}
+              onAdd={addPeople}
+            />
+          ) : null}
+          {ready && peopled && chat && open ? (
             <div
               className={styles.methods}
               role="group"
@@ -852,7 +1044,7 @@ export default function ImportWorkspace({
             </div>
           ) : null}
         </div>
-        {ready && method ? (
+        {ready && peopled && method ? (
           <div className={styles.main}>
             {chat && open ? (
               <div hidden={method !== "ai"}>
@@ -922,6 +1114,7 @@ export default function ImportWorkspace({
                         </button>
                         {submit}
                       </div>
+                      {extras}
                     </div>
                   ) : null}
                 </ExpenseChat>
@@ -1026,13 +1219,14 @@ export default function ImportWorkspace({
                       </button>
                       {submit}
                     </div>
+                    {extras}
                   </>
                 ) : null}
               </>
             ) : null}
           </div>
         ) : null}
-        {ready && method && open ? (
+        {ready && peopled && method && open ? (
           <div className={styles.template}>
             <p>
               ¿Son muchos? Usa la plantilla Excel

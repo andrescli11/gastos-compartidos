@@ -41,6 +41,11 @@ const command = z.discriminatedUnion("operation", [
     data: z.base64().max(87384).nullable(),
   }),
   z.strictObject({
+    operation: z.literal("loose"),
+    /** Without access; PostgreSQL reuses the ones it already has. */
+    names: z.array(z.string().trim().min(1).max(100)).max(30),
+  }),
+  z.strictObject({
     operation: z.literal("account"),
     name: z.string().trim().min(1).max(100),
     pin: z.string().regex(/^\d{3}$/),
@@ -155,6 +160,13 @@ export async function spacesApi(request: Request) {
           input.space,
           input.person,
           input.guest ?? null,
+        ]),
+      );
+    if (input.operation === "loose")
+      return jsonResponse(
+        await rpc("select app_api.loose_people($1,$2) as result", [
+          hash,
+          input.names,
         ]),
       );
     if (input.operation === "image")

@@ -100,6 +100,10 @@ Ingresar → dashboard → «Ingresar gastos» → elegir «Manual» o «Asisten
 
 Abrir enlace → dashboard → «Ingresar gastos» → «Manual» → descargar la plantilla y subirla llena, o adjuntar cualquier archivo al «Asistente IA» → revisar candidatos junto a su evidencia → corregir y asignar beneficiarios → confirmar selección → ver resultado por fila y totales PEN/USD.
 
+### Gasto suelto con personas que no usan la app
+
+Dashboard → «Ingresar gastos» → «Gasto suelto con otras personas» → escribir los nombres → completar el gasto → «Revisar y agregar», que deja los saldos en el inicio, o «No llevar la cuenta», que guarda solo la parte propia en Personal ([ADR038](decisions.md#adr038--gastos-sueltos-con-personas-que-no-usan-la-app)).
+
 ### Liquidar el viaje
 
 Revisar gastos → resolver advertencias → elegir modo de liquidación → si aplica, definir tipo de cambio → generar plan → realizar pagos fuera de la aplicación → registrar y confirmar pagos → alcanzar saldos cero.

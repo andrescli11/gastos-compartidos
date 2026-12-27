@@ -31,6 +31,8 @@ export type Space = {
   id: string;
   name: string;
   kind: "personal" | "shared";
+  /** The private ledger of one-off expenses: not listed as a space. */
+  loose?: boolean;
   owner: boolean;
   /** Version of the current image. */
   image?: string | null;
@@ -103,6 +105,7 @@ const monthOptions = Array.from({ length: currentYear - 1998 }, (_, offset) => {
   };
 });
 const scope = "cross-space" as const;
+const looseOption = "loose";
 const detail = (value: string, currency: Currency) => {
   const amount = BigInt(value);
   return (
@@ -615,6 +618,27 @@ export default function SpacesHome() {
     { PEN: 0n, USD: 0n },
   );
   const entrySpace = data?.spaces.find((space) => space.id === entry?.space);
+  const spaces = useMemo(
+    () => (state?.dashboard.spaces ?? []).filter((space) => !space.loose),
+    [state],
+  );
+  const looseId = data?.spaces.find((space) => space.loose)?.id ?? looseOption;
+  /** The first time, its private ledger is created here. */
+  async function changeEntrySpace(space: string, carry: EntryCarry) {
+    if (space !== looseOption) return setEntry({ space, carry });
+    setError("");
+    try {
+      const created = await spaceCommand<{ space: string }>(
+        state!.csrfToken,
+        crypto.randomUUID(),
+        { operation: "loose", names: [] },
+      );
+      await load();
+      setEntry({ space: created.space, carry });
+    } catch (cause) {
+      setError((cause as Error).message);
+    }
+  }
   const currentReview = pending?.command.review ?? review;
   return (
     <TripNavigation.Provider value={navigation}>
@@ -655,9 +679,19 @@ export default function SpacesHome() {
               spaceId={entry.space}
               spaceName={entrySpace.name}
               personal={entrySpace.kind === "personal"}
-              spaces={data.spaces}
+              loose={entrySpace.loose}
+              spaces={[
+                ...spaces.map((space) => ({
+                  id: space.id,
+                  name: space.name,
+                  personal: space.kind === "personal",
+                })),
+                { id: looseId, name: "Gasto suelto con otras personas" },
+              ]}
               carry={entry.carry}
-              onSpaceChange={(space, carry) => setEntry({ space, carry })}
+              onSpaceChange={(space, carry) =>
+                void changeEntrySpace(space, carry)
+              }
               onClose={closeEntry}
               onSaved={() => {
                 closeEntry();
@@ -712,7 +746,7 @@ export default function SpacesHome() {
           {!data && !error && <p role="status">Cargando tus espacios…</p>}
           {data && (
             <DashboardLists
-              spaces={data.spaces}
+              spaces={spaces}
               balances={data.balances}
               canLeave={canLeave}
               onCreate={() => {
@@ -810,7 +844,11 @@ export default function SpacesHome() {
                             if (!canLeave()) event.preventDefault();
                           }}
                         >
-                          Abrir espacio
+                          {data.spaces.find(
+                            (space) => space.id === expense.spaceId,
+                          )?.loose
+                            ? "Ver gastos sueltos"
+                            : "Abrir espacio"}
                         </Link>
                       </details>
                     </li>

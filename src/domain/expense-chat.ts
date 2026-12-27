@@ -24,6 +24,8 @@ export type ChatRequest = {
   messages: ChatMessage[];
   drafts: ChatExpense[];
   files: ChatFile[];
+  /** Who takes part, when the ledger has more people than this expense. */
+  people?: string[];
 };
 export type ChatReply = { reply: string; expenses: ChatExpense[] };
 
