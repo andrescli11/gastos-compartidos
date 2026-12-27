@@ -115,8 +115,9 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
       spaceName={space.name}
       spaceImage={space.image}
       personal={space.kind === "personal"}
+      loose={space.loose}
       imageControl={
-        space.owner ? (
+        space.owner && !space.loose ? (
           <SpaceImageControl
             hasImage={!!space.image}
             busy={busy}
@@ -135,6 +136,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
           spaceId={id}
           spaceName={space.name}
           personal={space.kind === "personal"}
+          loose={space.loose}
         />
       ) : mode === "payments" ? (
         space.kind === "shared" ? (
@@ -147,7 +149,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
         )
       ) : (
         <>
-          {space.owner && space.kind === "shared" && (
+          {space.owner && space.kind === "shared" && !space.loose && (
             <div className="space-navigation">
               <button
                 type="button"

@@ -297,3 +297,19 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 **Asistente:** cada persona se identifica ante el modelo con un código que incluye su nombre, y el esquema solo admite esos códigos; con códigos sin nombre se observaron repartos asignados a otra persona. El modelo transcribe la boleta línea por línea, señala las marcadas a mano y la app suma. Si las líneas no dan el total, se le pide una sola relectura; si sigue sin cuadrar, el borrador queda con la advertencia que exige revisión. En una prueba con una boleta real con marcas a mano, 12 lecturas identificaron bien quién consumió menos en 11 casos, pero el importe exacto solo en 3: el reparto por marcas debe comprobarse siempre.
 
 **Activación y rollback:** no hay migración ni variables nuevas. La versión anterior puede volver a publicarse sin cambios en los datos.
+
+## ADR038 — Gastos sueltos con personas que no usan la app
+
+**Decisión del propietario:** un gasto ocasional se puede repartir con personas que no están en la app sin crear un espacio. En «Espacio» se elige «Gasto suelto con otras personas» y se escriben sus nombres.
+
+**Datos:** cada cuenta tiene como máximo un libro privado de gastos sueltos (`trip.loose`), que se crea la primera vez. Reutiliza el libro de un espacio compartido, así que el reparto, los saldos, los cobros y la edición no cambian. Las personas son participantes sin acceso y su titular actúa por ellas según ADR034. Dentro del libro el nombre identifica a la persona: escribirlo otra vez no la duplica, y dos personas con el mismo nombre deben distinguirse. No se unen con participantes del mismo nombre de otros espacios.
+
+**Acceso:** solo su titular puede abrirlo. PostgreSQL lo impide a cualquier otra cuenta, incluso si una de esas personas recibe acceso después, y no permite añadir a quien ya tiene acceso; para compartir con usuarios de la app se usa un espacio.
+
+**Inicio:** no aparece en «Tus espacios». Sus gastos cuentan en el gasto del mes y lo pendiente aparece en «Saldos», donde se confirma el cobro.
+
+**No llevar la cuenta:** guarda únicamente la parte propia como gasto en Personal, tras la misma confirmación. No se registra quién más participó ni quién debe. «Copiar resumen para enviar» copia el reparto como texto.
+
+**Asistente:** solo recibe los nombres de quienes participan en ese gasto. Para cada parte indica «todos», «todos menos» o «solo», y la app calcula las personas: al enumerarlas él mismo entre ocho, atribuyó la parte menor a quien no correspondía en 8 de 12 lecturas de una boleta; con el cambio no ocurrió en 16, aunque una quedó sin importes. La lectura de los importes puede fallar y debe compararse.
+
+**Migración y rollback:** `20261227000000_loose_expenses.sql` es aditiva y debe aplicarse antes de publicar. La app anterior mostraría el libro como un espacio más.

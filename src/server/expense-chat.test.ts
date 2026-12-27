@@ -85,6 +85,50 @@ describe("chat de gastos", () => {
     expect(body).toContain("Hoy es 2026-12-26");
   });
 
+  it("calcula quiénes quedan cuando el asistente solo nombra a los excluidos", async () => {
+    const { options } = provider(() =>
+      answer({
+        reply: "Listo",
+        expenses: [
+          {
+            ...item,
+            amount: "90",
+            parts: [
+              {
+                what: "entradas, sin Bruno",
+                amount: "30",
+                who: "EVERYONE_EXCEPT",
+                people: ["p2 Bruno"],
+              },
+              { what: "el resto", amount: null, who: "EVERYONE", people: [] },
+            ],
+          },
+        ],
+      }),
+    );
+    const { expenses } = await answerChat(turn(), context, options);
+    expect(expenses[0].customAmounts).toEqual({
+      [ana]: "35.00",
+      [bruno]: "20.00",
+      [guest]: "35.00",
+    });
+  });
+
+  it("limita el gasto a quienes participan sin ampliar el acceso", async () => {
+    const { calls, options } = provider(() =>
+      answer({ reply: "Listo", expenses: [{ ...item, parts: [] }] }),
+    );
+    const { expenses } = await answerChat(
+      turn({ people: [guest, "10000000-0000-4000-8000-00000000000f"] }),
+      context,
+      options,
+    );
+    expect(expenses[0].beneficiaries).toEqual([ana, guest]);
+    const body = String(calls[0].init.body);
+    expect(body).toContain("p2 Invitada");
+    expect(body).not.toContain("p2 Bruno");
+  });
+
   it("deja vacío lo desconocido, inválido o no permitido", async () => {
     const { options } = provider(() =>
       answer({
@@ -284,7 +328,7 @@ describe("chat de gastos", () => {
     expect(body).toContain("data:image/jpeg;base64,");
     expect(body).toContain('"file_id":"file-api-1"');
     expect(body).toContain(
-      '{\\"what\\":\\"su parte\\",\\"amount\\":\\"15\\",\\"people\\":[\\"p2 Bruno\\"]}',
+      '{\\"what\\":\\"su parte\\",\\"amount\\":\\"15\\",\\"who\\":\\"ONLY\\",\\"people\\":[\\"p2 Bruno\\"]}',
     );
     expect(calls[2]).toMatchObject({
       url: "https://api.deepseek.com/v1/files/file-api-1",

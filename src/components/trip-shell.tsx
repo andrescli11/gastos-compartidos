@@ -25,6 +25,7 @@ export default function TripShell({
   spaceName,
   spaceImage,
   personal = false,
+  loose = false,
   imageControl,
 }: {
   children: ReactNode;
@@ -32,6 +33,7 @@ export default function TripShell({
   spaceName?: string;
   spaceImage?: string | null;
   personal?: boolean;
+  loose?: boolean;
   /** Shown over the space image to whoever may change it. */
   imageControl?: ReactNode;
 }) {
@@ -267,6 +269,7 @@ export default function TripShell({
               spaceId={spaceId}
               spaceName={title}
               personal={personal}
+              loose={loose}
               onClose={closeEntry}
               onSaved={() => {
                 closeEntry();
