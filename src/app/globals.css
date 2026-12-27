@@ -1531,6 +1531,63 @@ fieldset {
   border-radius: 50%;
   object-fit: cover;
 }
+.trip-logo-box {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+/* The whole image is the target; only the pencil is drawn. */
+.space-image-edit {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+.space-image-edit span {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid #839580;
+  border-radius: 50%;
+  background: #f6f5ef;
+  color: #234b35;
+}
+.space-image-edit:hover span {
+  background: #e3e7dd;
+}
+.space-image-options {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 10px);
+  left: 0;
+  display: grid;
+  padding: 6px;
+  border: 1px solid #cdd6c6;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 6px 20px rgb(36 61 53 / 16%);
+}
+.space-image-options button {
+  min-height: 44px;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: #234b35;
+  text-align: left;
+  white-space: nowrap;
+}
+.space-image-options button:hover {
+  background: #e9eddf;
+}
 span.trip-logo {
   font-size: 28px;
 }

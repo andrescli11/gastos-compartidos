@@ -8,6 +8,7 @@ import PaymentWorkspace from "./payment-workspace";
 import TripShell from "./trip-shell";
 import { currentMonth } from "./space-client";
 import { reduceImage } from "./space-image";
+import { SpaceImageControl } from "./space-image-control";
 import { spaceApi, spaceCommand, SpaceError, type Space } from "./spaces-home";
 
 type Mode = "expenses" | "add" | "payments";
@@ -20,7 +21,6 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const submitKey = useRef<string | null>(null);
-  const imageInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const controller = new AbortController();
     void spaceApi<{ dashboard: { spaces: Space[] }; csrfToken: string }>(
@@ -115,7 +115,21 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
       spaceName={space.name}
       spaceImage={space.image}
       personal={space.kind === "personal"}
+      imageControl={
+        space.owner ? (
+          <SpaceImageControl
+            hasImage={!!space.image}
+            busy={busy}
+            onChange={(file) => void changeImage(file)}
+          />
+        ) : null
+      }
     >
+      {notice && (
+        <div className="space-navigation" role="status">
+          {notice}
+        </div>
+      )}
       {mode === "add" ? (
         <ImportWorkspace
           spaceId={id}
@@ -133,50 +147,15 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
         )
       ) : (
         <>
-          {space.owner && (
+          {space.owner && space.kind === "shared" && (
             <div className="space-navigation">
-              {space.kind === "shared" && (
-                <button
-                  type="button"
-                  onClick={() => (people ? setPeople(null) : void showPeople())}
-                  aria-expanded={people !== null}
-                >
-                  Participantes
-                </button>
-              )}
               <button
                 type="button"
-                disabled={busy}
-                onClick={() => imageInput.current?.click()}
+                onClick={() => (people ? setPeople(null) : void showPeople())}
+                aria-expanded={people !== null}
               >
-                {space.image ? "Cambiar imagen" : "Agregar imagen"}
+                Participantes
               </button>
-              {space.image && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void changeImage(null)}
-                >
-                  Quitar imagen
-                </button>
-              )}
-              <input
-                ref={imageInput}
-                type="file"
-                accept="image/*"
-                aria-label="Imagen del espacio"
-                hidden
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (file) void changeImage(file);
-                }}
-              />
-            </div>
-          )}
-          {notice && (
-            <div className="space-navigation" role="status">
-              {notice}
             </div>
           )}
           {people && (

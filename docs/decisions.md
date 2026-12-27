@@ -266,7 +266,7 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 **Decisión del propietario:** dentro de un espacio se muestra la ruta «Inicio › espacio › vista», con un enlace directo al inicio en todas las vistas. Respeta las mismas protecciones de cambios sin guardar que el resto de la navegación. En móvil se omite el nombre del espacio, que ya es el título. Cada espacio puede tener una imagen como la de Adiós Yacolino; sin ella se muestra su inicial.
 
-**Imagen:** el navegador recorta el centro y la reduce a un JPEG de 256 píxeles, lo que descarta los metadatos de la foto, como la ubicación. PostgreSQL la guarda en `space_images`, limita su tamaño a 64 KB y solo admite JPEG. No se usa un almacenamiento externo ni direcciones públicas. Solo quien creó el espacio puede cambiarla o quitarla; solo sus miembros pueden leerla. La imagen de Adiós Yacolino sigue siendo la aprobada en ADR030, porque ese espacio no tiene dueño.
+**Imagen:** el navegador recorta el centro y la reduce a un JPEG de 256 píxeles, lo que descarta los metadatos de la foto, como la ubicación. PostgreSQL la guarda en `space_images`, limita su tamaño a 64 KB y solo admite JPEG. No se usa un almacenamiento externo ni direcciones públicas. Solo quien creó el espacio puede cambiarla o quitarla; solo sus miembros pueden leerla. La imagen de Adiós Yacolino sigue siendo la aprobada en ADR030, porque ese espacio no tiene dueño. El control es un lápiz sobre la imagen: sin imagen abre la selección y con imagen ofrece cambiarla o quitarla.
 
 **Migración y rollback:** `20261226000006_space_images.sql` es aditiva y debe aplicarse antes de publicar. La app anterior ignora la versión de imagen que añade el inicio.
 

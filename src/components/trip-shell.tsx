@@ -25,12 +25,15 @@ export default function TripShell({
   spaceName,
   spaceImage,
   personal = false,
+  imageControl,
 }: {
   children: ReactNode;
   spaceId?: string;
   spaceName?: string;
   spaceImage?: string | null;
   personal?: boolean;
+  /** Shown over the space image to whoever may change it. */
+  imageControl?: ReactNode;
 }) {
   const pathname = usePathname();
   const title = spaceName ?? "Adiós Yacolino";
@@ -190,14 +193,17 @@ export default function TripShell({
               </ol>
             </nav>
             <div className="trip-brand">
-              <SpaceImage
-                space={
-                  spaceId
-                    ? { id: spaceId, name: title, image: spaceImage }
-                    : undefined
-                }
-                className="trip-logo"
-              />
+              <div className="trip-logo-box">
+                <SpaceImage
+                  space={
+                    spaceId
+                      ? { id: spaceId, name: title, image: spaceImage }
+                      : undefined
+                  }
+                  className="trip-logo"
+                />
+                {imageControl}
+              </div>
               <h1>{title}</h1>
             </div>
             <AccountControls
