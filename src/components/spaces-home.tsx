@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PlusIcon } from "@phosphor-icons/react";
 import { useRouter } from "next/navigation";
 import {
   useCallback,
@@ -576,10 +577,11 @@ export default function SpacesHome() {
                 onLogout={() => void logout()}
               />
               <button
-                className={styles.primary}
+                className={`${styles.primary} ${styles.addExpense}`}
                 onClick={() => open({ kind: "add" })}
               >
-                + Agregar gasto
+                <PlusIcon size={19} weight="bold" aria-hidden="true" /> Ingresar
+                gastos
               </button>
             </div>
           )}
@@ -739,7 +741,7 @@ export default function SpacesHome() {
                 <li key={space.id}>
                   <Link
                     className={styles.link}
-                    href={`/espacios/${space.id}/nuevo`}
+                    href={`/espacios/${space.id}#ingresar`}
                   >
                     {space.name}
                   </Link>

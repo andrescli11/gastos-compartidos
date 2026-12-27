@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { answerChat, parseChatRequest } from "./expense-chat";
 import type { ChatRequest } from "../domain/expense-chat";
 
@@ -158,6 +158,27 @@ describe("chat de gastos", () => {
     expect(expenses.map((value) => value.warnings.length)).toEqual([
       0, 0, 1, 0, 0, 0, 0,
     ]);
+  });
+
+  it("limpia la clave y distingue una clave rechazada sin registrar contenido", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { calls, options } = provider(
+      () => new Response('{"error":"secreto"}', { status: 401 }),
+    );
+    await expect(
+      answerChat(turn(), context, { ...options, key: ' "Bearer sk-prueba"\n' }),
+    ).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining("rechazó la clave"),
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].init.headers).toMatchObject({
+      Authorization: "Bearer sk-prueba",
+    });
+    expect(log.mock.calls).toEqual([
+      ["chat: DeepSeek /beta/chat/completions 401"],
+    ]);
+    log.mockRestore();
   });
 
   it("envía el borrador, la imagen y el texto, y borra el PDF aunque falle", async () => {

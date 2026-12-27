@@ -1017,7 +1017,11 @@ export default function ImportWorkspace({
           sourceType === "manual" &&
           (!job || job.state === "preview") ? (
             <div hidden={modal && (review || uncertain)}>
-              <ExpenseChat disabled={locked} onSend={sendChat}>
+              <ExpenseChat
+                personal={personal}
+                disabled={locked}
+                onSend={sendChat}
+              >
                 {selected.some((row) => row.description || row.amountText) ? (
                   <div className={chatStyles.drafts}>
                     <h3>Borrador, sin guardar</h3>
