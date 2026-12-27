@@ -429,61 +429,31 @@ label.person {
   gap: 8px;
   min-width: 0;
 }
-.people > span {
+.people > label {
   font-size: 14px;
   font-weight: 700;
 }
-.people form {
+.people > label span {
+  font-weight: 400;
+  color: #45584e;
+}
+.stepper {
   display: flex;
   gap: 8px;
 }
-.panel.panel .people form input {
-  flex: 1;
-}
-.panel.panel .people form button {
+.panel.panel .stepper button {
+  width: 46px;
   min-height: 46px;
-  flex: none;
-}
-.panel.panel .chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.panel.panel .chips li {
-  display: flex;
-  align-items: center;
-  min-height: 36px;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: 0 12px;
-  border-radius: 18px;
-  background: #e5ead9;
-  color: #234b35;
-  font-size: 15px;
-  overflow-wrap: anywhere;
-}
-.panel.panel .chips li:has(button) {
-  padding-right: 0;
-}
-.panel.panel .chips button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 36px;
-  min-height: 36px;
-  padding: 0 10px;
-  border: 0;
-  background: none;
-  color: #234b35;
-  font-size: 15px;
-}
-.panel.panel .earlier .chips li {
   padding: 0;
-  background: #fff;
-  border: 1px solid #a8b8a4;
 }
-.panel.panel .earlier .chips {
+.panel.panel .stepper input {
+  width: 72px;
+  text-align: center;
+}
+.names > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
   margin-top: 8px;
 }
 .extras {

@@ -114,6 +114,26 @@ describe("chat de gastos", () => {
     });
   });
 
+  it("explica quiénes son las personas sin nombre, en el orden del formulario", async () => {
+    const { calls, options } = provider(() =>
+      answer({ reply: "Listo", expenses: [] }),
+    );
+    const participants = [
+      { id: bruno, displayName: "Persona 3", managed: true },
+      context.participants[0],
+      { id: guest, displayName: "Persona 2", managed: true },
+    ];
+    await answerChat(
+      turn({ people: [guest, bruno] }),
+      { ...context, participants },
+      options,
+    );
+    const body = String(calls[0].init.body);
+    expect(body).toContain("p2 Persona 2");
+    expect(body).toContain("p3 Persona 3");
+    expect(body).toContain("hay 3 personas contando a quien escribe");
+  });
+
   it("limita el gasto a quienes participan sin ampliar el acceso", async () => {
     const { calls, options } = provider(() =>
       answer({ reply: "Listo", expenses: [{ ...item, parts: [] }] }),

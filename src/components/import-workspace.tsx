@@ -27,7 +27,7 @@ import ExpenseRow, {
   type EditableRow,
   type Session,
 } from "./expense-row";
-import LoosePeople from "./loose-people";
+import LoosePeople, { unnamed } from "./loose-people";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import { parseCsv, CSV_LIMITS, CsvError, type CsvTable } from "@/domain/csv";
 import {
@@ -97,6 +97,24 @@ const taking = (account: Session, chosen: string[]): Session => ({
     (id) => account.participants.find((person) => person.id === id) ?? [],
   ),
 });
+/** Ids of the people asked for; PostgreSQL creates the ones it lacks. */
+async function loosePeople(
+  api: <T>(url: string, init?: RequestInit) => Promise<T>,
+  csrfToken: string,
+  command: { names: string[]; unnamed?: number },
+) {
+  return (
+    await api<{ people: string[] }>("/api/spaces", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrfToken,
+        "Idempotency-Key": crypto.randomUUID(),
+      },
+      body: JSON.stringify({ operation: "loose", ...command }),
+    })
+  ).people;
+}
 export default function ImportWorkspace({
   spaceId,
   spaceName,
@@ -138,6 +156,16 @@ export default function ImportWorkspace({
     () => (account && loose ? taking(account, picked) : account),
     [account, loose, picked],
   );
+  /** The latest group, for changes that wait for the previous one. */
+  const group = useRef<string[]>([]);
+  const ledger = useRef<Session | null>(null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const waiting = useRef<number | undefined>(undefined);
+  const [count, setCount] = useState(2);
+  const [settling, setSettling] = useState(0);
+  const [wanted, setWanted] = useState(false);
+  const adjusting =
+    settling > 0 || (loose && count !== chosenPeople.length + 1);
   const [job, setJob] = useState<ImportJob | null>(null);
   const [rows, setRows] = useState<EditableRow[]>([]);
   const [sourceType, setSourceType] =
@@ -188,16 +216,20 @@ export default function ImportWorkspace({
   const acceptJob = useCallback((value: ImportJob) => {
     setJob(value);
     setRows(value.rows.map(editable));
-    // A recovered draft brings back the people it was shared with.
-    setPicked((current) => [
-      ...new Set([
-        ...current,
+    if (ledger.current) {
+      // A recovered draft brings back the people it was shared with.
+      const all = new Set([
+        ...group.current,
         ...value.rows.flatMap((row) => [
           row.payerId,
           ...row.splits.map((part) => part.participantId),
         ]),
-      ]),
-    ]);
+      ]);
+      all.delete(ledger.current.participantId ?? "");
+      group.current = [...all];
+      setPicked(group.current);
+      setCount(group.current.length + 1);
+    }
     setSourceType(value.sourceType);
     setDirty(false);
   }, []);
@@ -211,6 +243,21 @@ export default function ImportWorkspace({
           pendingScope,
         );
         if (!active) return;
+        // Two people until told otherwise: nobody has to be named.
+        let first: string[] = [];
+        if (loose && !saved) {
+          first = await loosePeople(api, s.csrfToken, {
+            names: [],
+            unnamed: 1,
+          });
+          s = await api<Session>("/api/session");
+          if (!active) return;
+        }
+        if (loose) {
+          ledger.current = s;
+          group.current = first;
+          setPicked(first);
+        }
         setAccount(s);
         if (saved) {
           setPending(saved);
@@ -220,7 +267,7 @@ export default function ImportWorkspace({
           );
           if (active) acceptJob(response.job);
         } else {
-          const start = loose ? taking(s, []) : s;
+          const start = loose ? taking(s, first) : s;
           setRows(
             initial.current?.rows.length
               ? initial.current.rows.map((values, index) => {
@@ -354,10 +401,14 @@ export default function ImportWorkspace({
     setError("");
     setMessage("");
   }
-  function choosePeople(ids: string[], known: Session | null = account) {
-    if (!known) return;
+  /** `swap` gives somebody's part to another person: it only changes who it is. */
+  function regroup(ids: string[], known: Session, swap?: [string, string]) {
+    const before = group.current.length + 1;
     const next = taking(known, ids).participants.map((person) => person.id);
-    const before = session?.participants.length;
+    const now = (id: string) => (swap?.[0] === id ? swap[1] : id);
+    group.current = ids;
+    ledger.current = known;
+    setAccount(known);
     setPicked(ids);
     setRows((current) =>
       current.map((row) => {
@@ -366,16 +417,28 @@ export default function ImportWorkspace({
         const beneficiaries =
           !row.custom && row.beneficiaries.length === before
             ? next
-            : row.beneficiaries.filter((id) => next.includes(id));
+            : row.beneficiaries.map(now).filter((id) => next.includes(id));
+        const payerId = now(row.payerId);
         return {
           ...row,
           beneficiaries,
           payerId:
-            !row.payerId || next.includes(row.payerId)
-              ? row.payerId
+            !payerId || next.includes(payerId)
+              ? payerId
               : (known.participantId ?? ""),
+          customAmounts: Object.fromEntries(
+            Object.entries(row.customAmounts).map(([id, text]) => [
+              now(id),
+              text,
+            ]),
+          ),
           splits: row.custom
-            ? row.splits.filter((part) => next.includes(part.participantId))
+            ? row.splits
+                .map((part) => ({
+                  ...part,
+                  participantId: now(part.participantId),
+                }))
+                .filter((part) => next.includes(part.participantId))
             : equalParts(beneficiaries, row.amountText),
           reviewed: false,
           keepBoth: false,
@@ -386,34 +449,91 @@ export default function ImportWorkspace({
     setError("");
     setMessage("");
   }
-  async function addPeople(names: string[]) {
-    if (locked) return false;
-    setBusy(true);
-    setError("");
-    try {
-      const { people } = await api<{ people: string[] }>("/api/spaces", {
-        method: "POST",
-        headers: requestHeaders(crypto.randomUUID()),
-        body: JSON.stringify({ operation: "loose", names }),
-      });
-      const known = await api<Session>("/api/session");
-      setAccount(known);
-      choosePeople(
-        [
-          ...new Set([
-            ...chosenPeople,
-            ...people.filter((id) => id !== known.participantId),
-          ]),
-        ],
-        known,
-      );
-      return true;
-    } catch (cause) {
+  /** One change at a time, without blocking the form while it is saved. */
+  function settle(work: () => Promise<boolean>) {
+    setSettling((value) => value + 1);
+    const result = queue.current.then(work).catch((cause) => {
       fail(cause);
       return false;
-    } finally {
-      setBusy(false);
-    }
+    });
+    queue.current = result.then(() => setSettling((value) => value - 1));
+    return result;
+  }
+  async function people(command: { names: string[]; unnamed?: number }) {
+    const found = await loosePeople(api, session?.csrfToken ?? "", command);
+    return { found, known: await api<Session>("/api/session") };
+  }
+  /** Unnamed people that this expense is not using yet. */
+  async function spare(extra: number, known: Session) {
+    const using = group.current.filter((id) =>
+      unnamed(
+        known.participants.find((person) => person.id === id)?.displayName ??
+          "",
+      ),
+    );
+    const answer = await people({ names: [], unnamed: using.length + extra });
+    return {
+      known: answer.known,
+      ids: answer.found
+        .filter((id) => !group.current.includes(id))
+        .slice(0, extra),
+    };
+  }
+  function changeCount(total: number) {
+    setCount(total);
+    clearTimeout(waiting.current);
+    waiting.current = window.setTimeout(() => {
+      waiting.current = undefined;
+      void settle(async () => {
+        const known = ledger.current;
+        if (!known) return false;
+        const missing = total - 1 - group.current.length;
+        if (missing > 0) {
+          const { ids, known: fresh } = await spare(missing, known);
+          regroup([...group.current, ...ids], fresh);
+        } else if (missing < 0) {
+          // People with a name leave last.
+          const ids = [...group.current];
+          for (let left = -missing; left > 0; left--) {
+            const at = ids
+              .map((id) =>
+                unnamed(
+                  known.participants.find((person) => person.id === id)
+                    ?.displayName ?? "",
+                ),
+              )
+              .lastIndexOf(true);
+            ids.splice(at < 0 ? ids.length - 1 : at, 1);
+          }
+          regroup(ids, known);
+        }
+        return true;
+      }).then((done) => {
+        if (!done && !waiting.current) setCount(group.current.length + 1);
+      });
+    }, 400);
+  }
+  function namePerson(id: string, name: string) {
+    return settle(async () => {
+      if (!ledger.current || !group.current.includes(id)) return false;
+      const { ids, known } = name
+        ? await people({ names: [name] }).then(({ found, known }) => ({
+            ids: found,
+            known,
+          }))
+        : await spare(1, ledger.current);
+      if (ids[0] === id) return true;
+      if (ids[0] === known.participantId || group.current.includes(ids[0])) {
+        setError(`${name} ya está en este gasto. Escribe otro nombre.`);
+        return false;
+      }
+      regroup(
+        group.current.map((item) => (item === id ? ids[0] : item)),
+        known,
+        [id, ids[0]],
+      );
+      return true;
+    });
   }
   function addRow() {
     if (!session || rows.length >= 200) return;
@@ -430,7 +550,7 @@ export default function ImportWorkspace({
   }
   /** The model only fills this form: saving still needs Agregar and Confirmar. */
   async function sendChat(turn: Omit<ChatRequest, "drafts">) {
-    if (!session || locked) throw new Error("Espera un momento.");
+    if (!session || locked || adjusting) throw new Error("Espera un momento.");
     const saved = rows.filter((row) => completed.has(row.id));
     const drafts = rows.filter((row) => !completed.has(row.id) && started(row));
     if (drafts.length > CHAT_LIMITS.expenses)
@@ -704,6 +824,10 @@ export default function ImportWorkspace({
     };
   }
   async function prepare() {
+    if (adjusting) {
+      setWanted(true);
+      return;
+    }
     if (!session || locked || !selected.length || invalid) return;
     modalReturnFocus.current =
       document.activeElement instanceof HTMLElement
@@ -892,7 +1016,7 @@ export default function ImportWorkspace({
         <button
           type="button"
           className={styles.link}
-          disabled={locked}
+          disabled={locked || adjusting}
           onClick={() => void copySummary()}
         >
           Copiar resumen para enviar
@@ -901,7 +1025,7 @@ export default function ImportWorkspace({
           <button
             type="button"
             className={styles.link}
-            disabled={locked}
+            disabled={locked || adjusting}
             onClick={() => void keepOwnPart()}
           >
             No llevar la cuenta: guardar solo mi parte
@@ -915,6 +1039,16 @@ export default function ImportWorkspace({
     initial.current = { ...initial.current, review: false };
     void prepare();
   });
+  // Pressed while the people were still being saved.
+  useEffect(() => {
+    if (!wanted || adjusting) return;
+    const timer = setTimeout(() => {
+      setWanted(false);
+      void prepare();
+    });
+    return () => clearTimeout(timer);
+  });
+  useEffect(() => () => clearTimeout(waiting.current), []);
   const submit = (
     <button
       type="button"
@@ -1006,8 +1140,9 @@ export default function ImportWorkspace({
               )}
               chosen={chosenPeople}
               disabled={locked}
-              onChoose={choosePeople}
-              onAdd={addPeople}
+              count={count}
+              onCount={changeCount}
+              onName={namePerson}
             />
           ) : null}
           {ready && peopled && chat && open ? (
@@ -1052,6 +1187,7 @@ export default function ImportWorkspace({
                   ref={chatHandle}
                   personal={personal}
                   disabled={locked}
+                  waiting={adjusting}
                   onSend={sendChat}
                   onTemplate={readTemplate}
                 >

@@ -537,7 +537,7 @@ test("cambiar de espacio conserva lo escrito y usa las personas del nuevo", asyn
   });
 });
 
-test("un gasto suelto se reparte por nombres y admite guardar solo mi parte", async ({
+test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admite guardar solo mi parte", async ({
   page,
   isMobile,
   context,
@@ -551,23 +551,34 @@ test("un gasto suelto se reparte por nombres y admite guardar solo mi parte", as
     owner: true,
     loose: true,
   };
-  const marta = "10000000-0000-4000-8000-0000000000ab";
   let created = false;
-  let guests: { id: string; displayName: string; managed: true }[] = [];
-  const names: string[][] = [];
+  const guests: { id: string; displayName: string; managed: true }[] = [];
+  const asked: unknown[] = [];
+  const guest = (number: number) => ({
+    id: `10000000-0000-4000-8000-0000000001${String(number).padStart(2, "0")}`,
+    displayName: `Persona ${number}`,
+    managed: true as const,
+  });
   await page.route("**/api/spaces**", (route) => {
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON();
       expect(body.operation).toBe("loose");
-      names.push(body.names);
+      asked.push(body.unnamed ?? body.names);
       created = true;
-      if (body.names.length)
-        guests = [
-          { id: friend, displayName: "Luis", managed: true },
-          { id: marta, displayName: "Marta", managed: true },
-        ];
+      const found = body.unnamed
+        ? Array.from({ length: body.unnamed }, (_, index) => guest(index + 2))
+        : body.names.map((displayName: string) => ({
+            id: friend,
+            displayName,
+            managed: true,
+          }));
+      for (const person of found)
+        if (!guests.some(({ id }) => id === person.id)) guests.push(person);
       return route.fulfill({
-        json: { space: looseSpace.id, people: guests.map(({ id }) => id) },
+        json: {
+          space: looseSpace.id,
+          people: found.map(({ id }: { id: string }) => id),
+        },
       });
     }
     const value = home();
@@ -630,33 +641,47 @@ test("un gasto suelto se reparte por nombres y admite guardar solo mi parte", as
   await page
     .getByLabel("Espacio", { exact: true })
     .selectOption({ label: "Gasto suelto con otras personas" });
-  const field = page.getByLabel("Nombres de las personas");
-  await expect(field).toBeVisible();
-  // The people come first, and the ledger is not one more space.
-  await expect(page.getByRole("button", { name: /^Manual/ })).toHaveCount(0);
+  const count = page.getByLabel(/¿Entre cuántas personas\?/);
+  await expect(count).toHaveValue("2");
   await expect(
     page.locator(`a[href="/espacios/${looseSpace.id}"]`),
   ).toHaveCount(0);
-  await field.fill("Luis, Marta");
-  await field.press("Enter");
-  await expect(page.getByLabel("Participan")).toContainText("TúLuisMarta");
-  expect(names).toEqual([[], ["Luis", "Marta"]]);
+  // Nothing else is needed to go on.
   await page.getByRole("button", { name: /^Manual/ }).click();
   await page
     .getByLabel("Descripción gasto 1", { exact: true })
     .fill("Almuerzo");
   await page.getByLabel("Importe gasto 1", { exact: true }).fill("90.00");
+  await count.fill("8");
+  await expect(page.getByText("Reparto: entre los 8")).toBeVisible();
+  await page.getByRole("button", { name: "Una persona menos" }).click();
+  await expect(page.getByText("Reparto: entre los 7")).toBeVisible();
+  await count.fill("3");
   await expect(page.getByText("Reparto: entre los 3")).toBeVisible();
-  await page.getByRole("button", { name: "Quitar a Marta" }).click();
-  await expect(page.getByText("Reparto: entre los 2")).toBeVisible();
-  await page.getByText("Personas anteriores").click();
-  await page.getByRole("button", { name: "Añadir a Marta" }).click();
-  await expect(page.getByText("Reparto: entre los 3")).toBeVisible();
+  expect(asked).toEqual([[], 1, 7]);
+  // A name given later keeps the part that person already had.
+  await page.getByLabel("Cambiar reparto gasto 1").click();
+  await page.getByLabel("Tipo de reparto gasto 1").selectOption("custom");
+  await page.getByLabel("Parte de Dueña gasto 1").fill("50");
+  await page.getByLabel("Parte de Persona 3 gasto 1").fill("10");
+  await page.getByText("Poner nombres (opcional)").click();
+  await page.getByLabel("Nombre de Persona 3").fill("Luis");
+  await page.getByLabel("Nombre de Persona 3").press("Enter");
+  await expect(page.getByLabel("Parte de Luis gasto 1")).toHaveValue("10");
+  await expect(page.getByLabel("Parte de Persona 2 gasto 1")).toHaveValue(
+    "30.00",
+  );
+  // The same name twice is one person.
+  await page.getByLabel("Nombre de Persona 2").fill("Luis");
+  await page.getByLabel("Nombre de Persona 2").press("Enter");
+  await expect(page.getByText("Luis ya está en este gasto")).toBeVisible();
+  await expect(page.getByLabel("Nombre de Persona 2")).toHaveValue("");
+  await page.getByLabel("Tipo de reparto gasto 1").selectOption("equal");
   if (!isMobile) {
     await page.getByRole("button", { name: "Copiar resumen" }).click();
     await expect(page.getByText("Resumen copiado")).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-      "Marta: S/ 30.00",
+      "Luis: S/ 30.00",
     );
   }
   await page.getByRole("button", { name: "Revisar y agregar" }).click();
