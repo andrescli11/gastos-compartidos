@@ -138,6 +138,8 @@ describe("chat de gastos", () => {
           }),
           split([part("100", "p2"), part(null, "p1")]),
           split([part(null, "p2"), part(null, "p1")]),
+          split([part("30", "p2")]),
+          split([part(item.amount, "p2")]),
         ],
       }),
     );
@@ -149,9 +151,12 @@ describe("chat de gastos", () => {
       { [bruno]: "90.00", [ana]: "5.00" },
       { [bruno]: "", [ana]: "" },
       { [bruno]: "", [ana]: "" },
+      // Only part of the expense is assigned: the form asks for the rest.
+      { [bruno]: "30.00" },
+      null,
     ]);
     expect(expenses.map((value) => value.warnings.length)).toEqual([
-      0, 0, 1, 0, 0,
+      0, 0, 1, 0, 0, 0, 0,
     ]);
   });
 

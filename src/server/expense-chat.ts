@@ -517,7 +517,11 @@ function toReply(
         }))
         .filter((part) => part.people.length || part.amount !== null);
       const amount = money(item.amount);
-      const custom = parts.length > 1;
+      // One part below the total is an incomplete split, not the whole expense.
+      const only = money(parts[0]?.amount ?? null);
+      const custom =
+        parts.length > 1 ||
+        (!!only && !!amount && parseMoney(only) !== parseMoney(amount));
       const beneficiaries = [...new Set(parts.flatMap((part) => part.people))];
       return {
         description: item.description.trim().slice(0, 240),
