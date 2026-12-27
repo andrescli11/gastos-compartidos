@@ -16,7 +16,7 @@ begin
   end loop;
   space:=(app_api.space_create(h->>owner::text,gen_random_uuid(),'Cena')->>'id')::uuid;
   perform app_api.space_member_add(h->>owner::text,space,friend,null);
-  perform app_api.space_member_add(h->>owner::text,space,null,'Inés');
+  perform app_api.space_member_add(h->>owner::text,space,gen_random_uuid(),'Inés');
   perform set_config('app.space_id',space::text,true);
   me:=(app_api.session_context(h->>owner::text)->>'participantId')::uuid;
   select id into guest from app_private.participants where trip_id=space and display_name='Inés';
