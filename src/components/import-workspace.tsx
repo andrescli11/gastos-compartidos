@@ -14,6 +14,7 @@ import ExpenseChat, { type ChatHandle } from "./expense-chat";
 import ExpenseConfirmationModal from "./expense-confirmation-modal";
 import ExpenseRow, {
   chatExpense,
+  readingSplit,
   decimal,
   editable,
   equalParts,
@@ -215,7 +216,12 @@ export default function ImportWorkspace({
   );
   const acceptJob = useCallback((value: ImportJob) => {
     setJob(value);
-    setRows(value.rows.map(editable));
+    setRows((current) =>
+      value.rows.map((row) => ({
+        ...editable(row),
+        reading: current.find((old) => old.id === row.id)?.reading,
+      })),
+    );
     if (ledger.current) {
       // A recovered draft brings back the people it was shared with.
       const all = new Set([
@@ -390,6 +396,9 @@ export default function ImportWorkspace({
           ...row,
           ...values,
           ...(financial ? { reviewed: false, keepBoth: false } : {}),
+          ...("splits" in values || "amountText" in values
+            ? { reading: undefined }
+            : {}),
         };
         return next.payerId && next.beneficiaries.length
           ? { ...next, notes: [] }
@@ -418,9 +427,17 @@ export default function ImportWorkspace({
           !row.custom && row.beneficiaries.length === before
             ? next
             : row.beneficiaries.map(now).filter((id) => next.includes(id));
+        const reading = row.reading && {
+          ...row.reading,
+          parts: row.reading.parts.map((part) => ({
+            ...part,
+            people: part.people.map(now),
+          })),
+        };
         const payerId = now(row.payerId);
-        return {
+        const changed = {
           ...row,
+          reading,
           beneficiaries,
           payerId:
             !payerId || next.includes(payerId)
@@ -443,6 +460,10 @@ export default function ImportWorkspace({
           reviewed: false,
           keepBoth: false,
         };
+        // The assistant's split is worked out again for whoever is left.
+        return reading
+          ? { ...changed, ...readingSplit(row.amountText, reading, next) }
+          : changed;
       }),
     );
     setReview(false);
@@ -575,6 +596,7 @@ export default function ImportWorkspace({
             currency: row.currency,
             payerId: row.payerId,
             beneficiaries: row.beneficiaries,
+            reading: row.reading,
             customAmounts: row.custom
               ? Object.fromEntries(
                   row.beneficiaries.map((id) => [
