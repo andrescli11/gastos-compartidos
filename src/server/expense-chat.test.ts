@@ -14,14 +14,19 @@ const context = {
     { id: guest, displayName: "Invitada", managed: true },
   ],
 };
+const line = (amount: string, marked = false) => ({
+  item: "Plato",
+  amount,
+  marked,
+});
 const item = {
   description: "Cena",
   date: "2026-12-26",
   amount: "96.50",
   currency: "PEN",
-  payer: "p1",
-  parts: [{ amount: null, people: ["p1", "p2"] }],
-  printed_amounts: [] as string[],
+  payer: "p1 Ana",
+  parts: [{ what: "todo", amount: null, people: ["p1 Ana", "p2 Bruno"] }],
+  lines: [] as ReturnType<typeof line>[],
   is_expense: true,
 };
 const answer = (value: unknown, finish_reason = "tool_calls") =>
@@ -90,14 +95,14 @@ describe("chat de gastos", () => {
             date: "2026-02-30",
             amount: "1,234.50",
             currency: "UNKNOWN",
-            payer: "p2",
+            payer: "p2 Bruno",
             parts: [
-              { amount: "-3", people: ["p1"] },
-              { amount: "4", people: ["p9"] },
+              { what: "", amount: "-3", people: ["p1 Ana"] },
+              { what: "", amount: "4", people: ["p2 Ana"] },
             ],
             is_expense: false,
           },
-          { ...item, payer: "p3" },
+          { ...item, payer: "p3 Invitada" },
         ],
       }),
     );
@@ -116,33 +121,35 @@ describe("chat de gastos", () => {
 
   it("calcula en la app los repartos y si el documento cuadra", async () => {
     const part = (amount: string | null, ...people: string[]) => ({
+      what: "",
       amount,
       people,
     });
     const split = (parts: object[], over = {}) => ({ ...item, parts, ...over });
-    const { options } = provider(() =>
+    const read = () =>
       answer({
         reply: "Listo",
         expenses: [
           split(
             [
-              part("42.00", "p1"),
-              part("42", "p2"),
-              part("12.50", "p1", "p2", "p3"),
+              part("42.00", "p1 Ana"),
+              part("42", "p2 Bruno"),
+              part("12.50", "p1 Ana", "p2 Bruno", "p3 Invitada"),
             ],
-            { printed_amounts: ["84.00", "17.50", "-5.00"] },
+            { lines: [line("84.00"), line("17.50"), line("-5.00")] },
           ),
-          split([part("30", "p2"), part(null, "p1", "p3")]),
-          split([part("90", "p2"), part("5", "p1")], {
-            printed_amounts: ["30"],
+          split([part("30", "p2 Bruno"), part(null, "p1 Ana", "p3 Invitada")]),
+          split([part("90", "p2 Bruno"), part("5", "p1 Ana")], {
+            lines: [line("30")],
           }),
-          split([part("100", "p2"), part(null, "p1")]),
-          split([part(null, "p2"), part(null, "p1")]),
-          split([part("30", "p2")]),
-          split([part(item.amount, "p2")]),
+          split([part("100", "p2 Bruno"), part(null, "p1 Ana")]),
+          split([part(null, "p2 Bruno"), part(null, "p1 Ana")]),
+          split([part("30", "p2 Bruno")]),
+          split([part(item.amount, "p2 Bruno")]),
         ],
-      }),
-    );
+      });
+    // It is asked to read again, and still does not add up.
+    const { options } = provider(read, read);
     const { expenses } = await answerChat(turn(), context, options);
     expect(expenses.map((value) => value.customAmounts)).toEqual([
       { [ana]: "46.17", [bruno]: "46.17", [guest]: "4.16" },
@@ -158,6 +165,58 @@ describe("chat de gastos", () => {
     expect(expenses.map((value) => value.warnings.length)).toEqual([
       0, 0, 1, 0, 0, 0, 0,
     ]);
+  });
+
+  it("relee una boleta que no cuadra y suma lo marcado en la app", async () => {
+    const receipt = (...lines: ReturnType<typeof line>[]) =>
+      answer({
+        reply: "Listo",
+        expenses: [
+          {
+            ...item,
+            lines,
+            parts: [
+              {
+                what: "lo marcado, sin Bruno",
+                amount: "MARKED",
+                people: ["p1 Ana", "p3 Invitada"],
+              },
+              {
+                what: "el resto",
+                amount: null,
+                people: ["p1 Ana", "p2 Bruno", "p3 Invitada"],
+              },
+            ],
+          },
+        ],
+      });
+    const { calls, options } = provider(
+      () => receipt(line("40.00", true), line("36.50")),
+      () => receipt(line("40.00", true), line("20", true), line("36.50")),
+    );
+    const { expenses, reply } = await answerChat(turn(), context, options);
+    expect(reply).toBe(
+      "Listo\nMarcados que leí: Plato 40.00, Plato 20. Suman 60.00: compáralo.",
+    );
+    expect(expenses[0]).toMatchObject({
+      customAmounts: { [ana]: "42.17", [guest]: "42.16", [bruno]: "12.17" },
+      warnings: [],
+    });
+    expect(calls).toHaveLength(2);
+    expect(String(calls[1].init.body)).toContain("suman 20.00 de menos");
+    // A failed second reading keeps the first one, with its warning.
+    const failed = provider(
+      () => receipt(line("36.50")),
+      () => new Response("{}", { status: 400 }),
+    );
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const kept = await answerChat(turn(), context, failed.options);
+    log.mockRestore();
+    // Nothing is marked: the amounts stay empty instead of guessed.
+    expect(kept.expenses[0]).toMatchObject({
+      customAmounts: { [ana]: "", [bruno]: "", [guest]: "" },
+      warnings: ["INCONSISTENT_TOTALS"],
+    });
   });
 
   it("limpia la clave y distingue una clave rechazada sin registrar contenido", async () => {
@@ -224,7 +283,9 @@ describe("chat de gastos", () => {
     expect(body).toContain("Café;10");
     expect(body).toContain("data:image/jpeg;base64,");
     expect(body).toContain('"file_id":"file-api-1"');
-    expect(body).toContain('{\\"amount\\":\\"15\\",\\"people\\":[\\"p2\\"]}');
+    expect(body).toContain(
+      '{\\"what\\":\\"su parte\\",\\"amount\\":\\"15\\",\\"people\\":[\\"p2 Bruno\\"]}',
+    );
     expect(calls[2]).toMatchObject({
       url: "https://api.deepseek.com/v1/files/file-api-1",
       init: { method: "DELETE" },

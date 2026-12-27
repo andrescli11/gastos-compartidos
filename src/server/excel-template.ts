@@ -1,13 +1,9 @@
 /** Generic workbook: no participants, links, credentials or financial examples. */
 import { createHash } from "node:crypto";
+import { TEMPLATE_HEADERS } from "../domain/expense-template.ts";
 const CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-export const EXCEL_TEMPLATE_HEADERS = [
-  "descripción",
-  "fecha",
-  "importe",
-  "moneda",
-] as const;
+export { TEMPLATE_HEADERS as EXCEL_TEMPLATE_HEADERS };
 function xml(value: string) {
   return value
     .replaceAll("&", "&amp;")
@@ -79,20 +75,21 @@ function textCell(address: string, value: string, style = 1) {
   return `<c r="${address}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xml(value)}</t></is></c>`;
 }
 export function createExcelTemplate(): Buffer {
-  const header = `<row r="1">${EXCEL_TEMPLATE_HEADERS.map((value, index) => textCell(`${"ABCD"[index]}1`, value, 2)).join("")}</row>`;
+  const header = `<row r="1">${TEMPLATE_HEADERS.map((value, index) => textCell(`${"ABCDEF"[index]}1`, value, 2)).join("")}</row>`;
   const empty = Array.from(
     { length: 20 },
     (_, i) =>
-      `<row r="${i + 2}">${[..."ABCD"].map((column) => textCell(`${column}${i + 2}`, "")).join("")}</row>`,
+      `<row r="${i + 2}">${[..."ABCDEF"].map((column) => textCell(`${column}${i + 2}`, "")).join("")}</row>`,
   ).join("");
   const instructions = [
     "Cómo completar la plantilla",
     "Completa una fila por gasto en la hoja Gastos. Puedes añadir más filas; máximo 200 candidatos por importación.",
     "descripción: escribe qué se pagó. No añadas números de cuenta, tarjeta, documentos ni otros datos innecesarios.",
-    "fecha: usa AAAA-MM-DD. Las celdas están configuradas como texto para conservar lo escrito.",
+    "fecha: usa AAAA-MM-DD o DD/MM/AAAA. Las celdas están configuradas como texto para conservar lo escrito.",
     "importe: escribe un número positivo con punto decimal y hasta dos decimales, sin símbolos de moneda ni separador de miles. Conserva el formato Texto.",
     "moneda: escribe PEN o USD. No mezcles monedas ni conviertas importes durante la carga.",
-    "El pagador y las personas beneficiarias se asignan en la revisión de la app; el archivo no necesita nombres del grupo.",
+    "pagado por (opcional): escribe el nombre como aparece en la app. Si lo dejas vacío, figura quien sube el archivo.",
+    "repartir entre (opcional): escribe Todos o los nombres separados por comas, por ejemplo: Ana, Luis. Si lo dejas vacío, se reparte entre todos en partes iguales.",
     "No uses fórmulas, macros, enlaces externos ni archivos protegidos. El límite de carga Excel es 4 MB.",
     "La carga no registra gastos: revisa cada fila, los repartos y los totales PEN/USD antes de confirmar.",
     "El archivo original se procesa temporalmente y se descarta; los borradores privados de revisión expiran a los 7 días. Puedes borrar tu copia local cuando ya no la necesites.",
@@ -134,7 +131,7 @@ export function createExcelTemplate(): Buffer {
     [
       "xl/worksheets/sheet1.xml",
       declaration +
-        `<worksheet xmlns="${ns}"><dimension ref="A1:D21"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="40" customWidth="1" style="1"/><col min="2" max="3" width="20" customWidth="1" style="1"/><col min="4" max="4" width="14" customWidth="1" style="1"/></cols><sheetData>${header}${empty}</sheetData><autoFilter ref="A1:D21"/></worksheet>`,
+        `<worksheet xmlns="${ns}"><dimension ref="A1:F21"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="40" customWidth="1" style="1"/><col min="2" max="3" width="20" customWidth="1" style="1"/><col min="4" max="4" width="14" customWidth="1" style="1"/><col min="5" max="5" width="20" customWidth="1" style="1"/><col min="6" max="6" width="32" customWidth="1" style="1"/></cols><sheetData>${header}${empty}</sheetData><autoFilter ref="A1:F21"/></worksheet>`,
     ],
     [
       "xl/worksheets/sheet2.xml",
@@ -148,8 +145,7 @@ export function excelTemplateResponse(): Response {
   return new Response(new Uint8Array(bytes), {
     headers: {
       "Content-Type": CONTENT_TYPE,
-      "Content-Disposition":
-        'attachment; filename="plantilla-gastos-cusco.xlsx"',
+      "Content-Disposition": 'attachment; filename="plantilla-gastos.xlsx"',
       "Content-Length": String(bytes.byteLength),
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",

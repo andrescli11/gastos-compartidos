@@ -75,7 +75,9 @@ test("Agregar abre el modal y solo Confirmar registra gastos; cancelar conserva 
   ]) {
     await expect(page.getByText(obsolete, { exact: true })).toHaveCount(0);
   }
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   const modal = page.getByRole("dialog", {
     name: "Confirmar gasto",
     exact: true,
@@ -93,7 +95,7 @@ test("Agregar abre el modal y solo Confirmar registra gastos; cancelar conserva 
   await modal.getByRole("button", { name: "Cancelar", exact: true }).click();
   await expect(modal).not.toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Agregar", exact: true }),
+    page.getByRole("button", { name: "Revisar y agregar", exact: true }),
   ).toBeFocused();
   await expect(
     page.getByLabel("Descripción gasto 1", { exact: true }),
@@ -108,7 +110,9 @@ test("Agregar abre el modal y solo Confirmar registra gastos; cancelar conserva 
       { participantId: "b", amountMinor: "500" },
     ],
   });
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   await expect(
     page.getByRole("dialog", { name: /^Confirmar gastos?$/ }),
   ).toBeVisible();
@@ -161,11 +165,12 @@ test("el reparto personalizado valida cada céntimo y descarta importes anterior
   });
   await page.goto("/gastos/nuevo");
   await fillRow(page);
+  await page.getByLabel("Cambiar reparto gasto 1", { exact: true }).click();
   const type = page.getByLabel("Tipo de reparto gasto 1", { exact: true });
   const ana = page.getByLabel("Parte de Ana gasto 1", { exact: true });
   const bruno = page.getByLabel("Parte de Bruno gasto 1", { exact: true });
   const review = page.getByRole("button", {
-    name: "Agregar",
+    name: "Revisar y agregar",
     exact: true,
   });
   await expect(type).toHaveValue("equal");
@@ -241,7 +246,7 @@ test("repartir entre permite elegir participantes o seleccionarlos a todos", asy
   );
   await page.goto("/gastos/nuevo");
   await fillRow(page);
-  await page.getByLabel("Repartir entre gasto 1", { exact: true }).click();
+  await page.getByLabel("Cambiar reparto gasto 1", { exact: true }).click();
   await page.getByLabel("Bruno en gasto 1", { exact: true }).uncheck();
   await expect(
     page.getByLabel("Parte de Ana gasto 1", { exact: true }),
@@ -285,7 +290,7 @@ test("un mismo flujo permite añadir, quitar y confirmar dos gastos", async ({
   await page.goto("/gastos/nuevo");
   await fillRow(page);
   await page
-    .getByRole("button", { name: "Añadir otro gasto", exact: true })
+    .getByRole("button", { name: "Agregar otro gasto", exact: true })
     .click();
   await fillRow(page, 2);
   await page
@@ -295,11 +300,13 @@ test("un mismo flujo permite añadir, quitar y confirmar dos gastos", async ({
     page.getByLabel("Descripción gasto 2", { exact: true }),
   ).toHaveCount(0);
   await page
-    .getByRole("button", { name: "Añadir otro gasto", exact: true })
+    .getByRole("button", { name: "Agregar otro gasto", exact: true })
     .click();
   await fillRow(page, 2);
   expect(commands).toHaveLength(0);
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   await expect(
     page.getByRole("dialog", { name: /^Confirmar gastos?$/ }),
   ).toBeVisible();
@@ -353,7 +360,9 @@ test("uncertain confirmation is recovered after reload with the same key and com
   });
   await page.goto("/gastos/nuevo");
   await fillRow(page);
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   await page
     .getByRole("button", {
       name: "Confirmar",
@@ -405,7 +414,9 @@ test("una advertencia nueva del servidor exige revisión antes de confirmar", as
   });
   await page.goto("/gastos/nuevo");
   await fillRow(page);
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   await expect(
     page.getByLabel("He revisado gasto 1", { exact: true }),
   ).not.toBeChecked();
@@ -413,11 +424,13 @@ test("una advertencia nueva del servidor exige revisión antes de confirmar", as
     page.getByRole("dialog", { name: /^Confirmar gastos?$/ }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Agregar", exact: true }),
+    page.getByRole("button", { name: "Revisar y agregar", exact: true }),
   ).toBeDisabled();
   expect(operations).toEqual(["create"]);
   await page.getByLabel("He revisado gasto 1", { exact: true }).check();
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   await expect(
     page.getByRole("dialog", { name: /^Confirmar gastos?$/ }),
   ).toBeVisible();
@@ -460,14 +473,16 @@ test("editing a duplicate row invalidates review and the keep-both decision", as
   });
   await page.goto("/gastos/nuevo");
   await fillRow(page);
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   await expect(
-    page.getByRole("button", { name: "Agregar", exact: true }),
+    page.getByRole("button", { name: "Revisar y agregar", exact: true }),
   ).toBeDisabled();
   await page.getByLabel("Mantener ambos en gasto 1", { exact: true }).check();
   await page.getByLabel("He revisado gasto 1", { exact: true }).check();
   await expect(
-    page.getByRole("button", { name: "Agregar", exact: true }),
+    page.getByRole("button", { name: "Revisar y agregar", exact: true }),
   ).toBeEnabled();
   await page
     .getByLabel("Descripción gasto 1", { exact: true })
@@ -479,43 +494,84 @@ test("editing a duplicate row invalidates review and the keep-both decision", as
     page.getByLabel("He revisado gasto 1", { exact: true }),
   ).not.toBeChecked();
   await expect(
-    page.getByRole("button", { name: "Agregar", exact: true }),
+    page.getByRole("button", { name: "Revisar y agregar", exact: true }),
   ).toBeDisabled();
   await expect(
     page.getByLabel("Pagado por gasto 1", { exact: true }),
   ).toBeDisabled();
 });
 
-test("template download and Spanish tabular headers never auto-save", async ({
+test("la plantilla se lee sin IA, señala lo dudoso y nunca guarda sola", async ({
   page,
 }) => {
-  let writes = 0;
+  const writes: { rows: ImportRow[]; sourceType: string }[] = [];
   await page.route("**/api/session", (r) => r.fulfill({ json: session }));
   await page.route("**/api/imports**", (r) => {
-    if (r.request().method() !== "GET") writes++;
-    return r.fulfill({ json: { jobs: [] } });
+    writes.push(r.request().postDataJSON());
+    return r.fulfill({
+      json: {
+        job: { ...draft(writes.at(-1)!.rows), sourceType: "csv" },
+      },
+    });
   });
   await page.goto("/gastos/nuevo");
-  await page.getByText("¿Prefieres usar Excel?", { exact: true }).click();
   await expect(
     page.getByRole("link", { name: "Descargar plantilla Excel", exact: true }),
   ).toHaveAttribute("href", "/api/imports/template");
-  await page
-    .getByLabel("Pegar tabla con encabezados")
-    .fill("descripción\tfecha\timporte\tmoneda\nCena\t2026-10-30\t12.01\tPEN");
-  await page
-    .getByRole("button", { name: "Preparar datos pegados", exact: true })
-    .click();
+  const upload = (text: string, name = "gastos.csv") =>
+    page.getByLabel("Subir plantilla Excel").setInputFiles({
+      name,
+      mimeType: "text/csv",
+      buffer: Buffer.from(text, "latin1"),
+    });
+  const head =
+    "descripción;fecha;importe;moneda;pagado por;repartir entre\nTaxi;30/10/2026;24;PEN;;Todos\n";
+  await upload(head + "Cena;2026-10-30;12.01;PEN;Ana;Brumo");
+  await expect(
+    page.getByText(/Leí la plantilla: 2 gastos\. Hay 1/),
+  ).toBeVisible();
+  await expect(page.getByText(/No encontré a «Brumo»/)).toBeVisible();
+  await expect(
+    page.getByLabel("Descripción gasto 1", { exact: true }),
+  ).toBeHidden();
+  const review = page.getByRole("button", { name: "Revisar y agregar" });
+  await expect(review).toBeDisabled();
+  // The corrected file replaces what the first one had brought.
+  await upload(head + "Cena;2026-10-30;12.01;PEN;Ana;Bruno");
+  await expect(
+    page.getByText(/Leí la plantilla: 2 gastos\. Rev/),
+  ).toBeVisible();
+  await expect(page.getByLabel("Quitar gasto 3")).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+  await review.click();
+  await expect(
+    page.getByRole("dialog", { name: "Confirmar gastos" }),
+  ).toContainText("Bruno, en partes iguales");
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    sourceType: "csv",
+    rows: [
+      { spentOn: "2026-10-30", amountMinor: "2400", payerId: "a" },
+      { splits: [{ participantId: "b", amountMinor: "1201" }] },
+    ],
+  });
+});
+
+test("un archivo que no es la plantilla no cambia el formulario", async ({
+  page,
+}) => {
+  await page.route("**/api/session", (r) => r.fulfill({ json: session }));
+  await page.goto("/gastos/nuevo");
+  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Cena");
+  await page.getByLabel("Subir plantilla Excel").setInputFiles({
+    name: "banco.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Fecha,Cargo\n2026-10-30,12"),
+  });
+  await expect(page.getByText(/no es la plantilla/)).toBeVisible();
   await expect(
     page.getByLabel("Descripción gasto 1", { exact: true }),
   ).toHaveValue("Cena");
-  await expect(page.getByLabel("Importe gasto 1", { exact: true })).toHaveValue(
-    "12.01",
-  );
-  await expect(
-    page.getByLabel("He revisado gasto 1", { exact: true }),
-  ).not.toBeChecked();
-  expect(writes).toBe(0);
 });
 
 test("cancelar el registro cancela el snapshot preparado y vuelve al dashboard", async ({
@@ -542,13 +598,15 @@ test("cancelar el registro cancela el snapshot preparado y vuelve al dashboard",
   });
   await page.goto("/gastos/nuevo");
   await fillRow(page);
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   await page
     .getByRole("dialog", { name: "Confirmar gasto", exact: true })
     .getByRole("button", { name: "Cancelar", exact: true })
     .click();
   page.on("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Cancelar", exact: true }).click();
+  await page.getByRole("button", { name: "Cerrar registro de gastos" }).click();
   await expect(page).toHaveURL("/gastos");
   expect(commands).toEqual(["create", "cancel"]);
   expect(listReads).toBe(0);
@@ -612,10 +670,12 @@ test("un resultado parcial permite corregir y confirmar únicamente el gasto fal
   await page.goto("/gastos/nuevo");
   await fillRow(page);
   await page
-    .getByRole("button", { name: "Añadir otro gasto", exact: true })
+    .getByRole("button", { name: "Agregar otro gasto", exact: true })
     .click();
   await fillRow(page, 2);
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   await page
     .getByRole("dialog", { name: "Confirmar gastos", exact: true })
     .getByRole("button", { name: "Confirmar", exact: true })
@@ -625,7 +685,7 @@ test("un resultado parcial permite corregir y confirmar únicamente el gasto fal
   ).toBeVisible();
   await expect(page.locator(".expense-confirmation-modal")).not.toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Agregar", exact: true }),
+    page.getByRole("button", { name: "Revisar y agregar", exact: true }),
   ).toBeFocused();
   await page
     .getByLabel("Descripción gasto 2", { exact: true })
@@ -633,7 +693,9 @@ test("un resultado parcial permite corregir y confirmar únicamente el gasto fal
   await expect(
     page.getByLabel("Descripción gasto 2", { exact: true }),
   ).toHaveValue("Taxi corregido");
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   const modal = page.getByRole("dialog", {
     name: "Confirmar gasto",
     exact: true,

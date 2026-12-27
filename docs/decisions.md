@@ -280,6 +280,20 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 **Límites:** seis archivos y 3 MB por conversación, 60 gastos por borrador y 20 mensajes por minuto y sesión. El gasto máximo es el saldo prepagado de la cuenta de DeepSeek; no hay un presupuesto por persona.
 
-**Acceso único:** el inicio y cada espacio usan la misma acción «+ Ingresar gastos», con el mismo aspecto. Desde el inicio se elige primero el espacio y se abre la misma ventana sobre él. `/nuevo` se conserva para enlaces directos.
+**Acceso único (reemplazado por ADR037):** el inicio y cada espacio usan la misma acción «+ Ingresar gastos», con el mismo aspecto. Desde el inicio se elige primero el espacio y se abre la misma ventana sobre él. `/nuevo` se conserva para enlaces directos.
 
 **Activación y rollback:** no hay migración. Sin `DEEPSEEK_API_KEY` el chat no aparece; quitarla lo desactiva. El corpus y los umbrales de Gate E siguen pendientes: la lectura de cada documento debe revisarse siempre.
+
+## ADR037 — Ingreso de gastos en un solo panel con dos métodos
+
+**Decisión del propietario:** «+ Ingresar gastos» despliega un panel en la misma pantalla, tanto en el inicio como dentro de un espacio. Ofrece «Manual» y «Asistente IA» con el mismo peso visual y sin ninguno elegido. Reemplaza la ventana que mostraba a la vez chat, formulario y archivo.
+
+**Espacio:** desde el inicio es un campo más del panel y se puede cambiar sin perder lo escrito. Al cambiarlo se recalculan las personas; las que no pertenecen al nuevo espacio se quitan. La confirmación nombra el espacio.
+
+**Excel:** la plantilla tiene seis columnas: descripción, fecha, importe, moneda, pagado por y repartir entre. Las dos últimas son opcionales. La app la reconoce por sus encabezados y la lee sin IA, también si se adjunta al asistente. Una persona desconocida o ambigua no se adivina: queda vacía y bloquea la confirmación. Un archivo que no es la plantilla se puede pasar al asistente. Se retiran el pegado de tablas y la asignación manual de columnas.
+
+**Revisión:** las filas de la plantilla se revisan en conjunto en la lista y en la confirmación. Solo las filas con advertencias o posibles duplicados exigen marcarse una por una. PostgreSQL conserva sus validaciones.
+
+**Asistente:** cada persona se identifica ante el modelo con un código que incluye su nombre, y el esquema solo admite esos códigos; con códigos sin nombre se observaron repartos asignados a otra persona. El modelo transcribe la boleta línea por línea, señala las marcadas a mano y la app suma. Si las líneas no dan el total, se le pide una sola relectura; si sigue sin cuadrar, el borrador queda con la advertencia que exige revisión. En una prueba con una boleta real con marcas a mano, 12 lecturas identificaron bien quién consumió menos en 11 casos, pero el importe exacto solo en 3: el reparto por marcas debe comprobarse siempre.
+
+**Activación y rollback:** no hay migración ni variables nuevas. La versión anterior puede volver a publicarse sin cambios en los datos.

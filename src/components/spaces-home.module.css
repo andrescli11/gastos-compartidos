@@ -222,6 +222,13 @@
   .wrap {
     width: calc(100% - 32px);
   }
+  .account {
+    display: contents;
+  }
+  .page .addExpense {
+    justify-content: center;
+    width: 100%;
+  }
 }
 @media (max-height: 570px) {
   .page main {

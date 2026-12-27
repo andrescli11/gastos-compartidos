@@ -465,7 +465,7 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
     await aBrowser.page
       .getByLabel("Moneda gasto 1", { exact: true })
       .selectOption("PEN");
-    const repartition = aBrowser.page.getByLabel("Repartir entre gasto 1", {
+    const repartition = aBrowser.page.getByLabel("Cambiar reparto gasto 1", {
       exact: true,
     });
     await repartition.click();
@@ -481,7 +481,7 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
     stage = "expense review";
     const initialReview = await command(aBrowser.page, "/api/imports", () =>
       aBrowser.page
-        .getByRole("button", { name: "Agregar", exact: true })
+        .getByRole("button", { name: "Revisar y agregar", exact: true })
         .click(),
     );
     if (initialReview.job.rows.some((row) => row.selected && !row.reviewed)) {
@@ -505,7 +505,7 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
         .getByLabel("He revisado gasto 1", { exact: true })
         .check();
       const canReview = await aBrowser.page
-        .getByRole("button", { name: "Agregar", exact: true })
+        .getByRole("button", { name: "Revisar y agregar", exact: true })
         .isEnabled();
       assert.equal(
         canReview,
@@ -514,7 +514,7 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
       );
       await command(aBrowser.page, "/api/imports", () =>
         aBrowser.page
-          .getByRole("button", { name: "Agregar", exact: true })
+          .getByRole("button", { name: "Revisar y agregar", exact: true })
           .click(),
       );
     }
@@ -660,9 +660,6 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
     stage = "Excel template download";
     await aBrowser.page.goto(`${base}/gastos/nuevo`);
     await aBrowser.page
-      .getByText("¿Prefieres usar Excel?", { exact: true })
-      .click();
-    await aBrowser.page
       .getByRole("link", { name: "Descargar plantilla Excel", exact: true })
       .waitFor();
     const template = await aBrowser.page.request.get(
@@ -671,7 +668,7 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
     assert.equal(template.status(), 200);
     assert.match(
       template.headers()["content-disposition"],
-      /plantilla-gastos-cusco\.xlsx/,
+      /plantilla-gastos\.xlsx/,
     );
     const importedDescription = `Browser Excel ${suffix}`;
     const filled = spawnSync(
@@ -709,7 +706,7 @@ sys.stdout.buffer.write(out.getvalue())
         r.request().method() === "POST",
     );
     await aBrowser.page
-      .getByLabel("Archivo CSV o Excel", { exact: true })
+      .getByLabel("Subir plantilla Excel", { exact: true })
       .setInputFiles({
         name: "gastos.xlsx",
         mimeType:
@@ -717,27 +714,16 @@ sys.stdout.buffer.write(out.getvalue())
         buffer: filled.stdout,
       });
     assert.equal((await sourceReply).status(), 200);
-    await aBrowser.page
-      .getByRole("button", { name: "Preparar hoja seleccionada", exact: true })
-      .click();
-    await aBrowser.page
-      .getByLabel("Descripción gasto 1", { exact: true })
-      .waitFor();
+    await aBrowser.page.getByText(/Leí la plantilla: 1 gasto/).waitFor();
     assert.equal(
       await aBrowser.page
         .getByLabel("Descripción gasto 1", { exact: true })
         .inputValue(),
       importedDescription,
     );
-    await aBrowser.page
-      .getByLabel("Seleccionar gasto 1", { exact: true })
-      .check();
-    await aBrowser.page
-      .getByLabel("He revisado gasto 1", { exact: true })
-      .check();
     const excelReview = await command(aBrowser.page, "/api/imports", () =>
       aBrowser.page
-        .getByRole("button", { name: "Agregar", exact: true })
+        .getByRole("button", { name: "Revisar y agregar", exact: true })
         .click(),
     );
     assert.equal(
@@ -760,7 +746,7 @@ sys.stdout.buffer.write(out.getvalue())
         .check();
       await command(aBrowser.page, "/api/imports", () =>
         aBrowser.page
-          .getByRole("button", { name: "Agregar", exact: true })
+          .getByRole("button", { name: "Revisar y agregar", exact: true })
           .click(),
       );
     }

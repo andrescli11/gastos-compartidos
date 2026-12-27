@@ -357,7 +357,7 @@ test("home lleva directamente al gasto inicial y no muestra la lista total en el
   await expect(
     page.getByLabel("Descripción gasto 1", { exact: true }),
   ).toBeVisible();
-  const entryModal = page.getByRole("dialog", {
+  const entryModal = page.getByRole("region", {
     name: "Ingresar gastos",
     exact: true,
   });
@@ -372,7 +372,7 @@ test("home lleva directamente al gasto inicial y no muestra la lista total en el
   ).toHaveCount(0);
   await expect(entryModal.getByRole("table")).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Añadir otro gasto", exact: true }),
+    page.getByRole("button", { name: "Agregar otro gasto", exact: true }),
   ).toBeVisible();
   expect(financialWrites).toBe(0);
   expect(
@@ -430,14 +430,14 @@ test("salir del ingreso protege los gastos sin guardar", async ({ page }) => {
     .fill("Borrador local");
   page.once("dialog", (dialog) => dialog.dismiss());
   await page
-    .getByRole("link", { name: "Volver al dashboard", exact: true })
+    .getByRole("button", { name: "Cerrar registro de gastos", exact: true })
     .click();
   await expect(
     page.getByLabel("Descripción gasto 1", { exact: true }),
   ).toHaveValue("Borrador local");
   page.once("dialog", (dialog) => dialog.accept());
   await page
-    .getByRole("link", { name: "Volver al dashboard", exact: true })
+    .getByRole("button", { name: "Cerrar registro de gastos", exact: true })
     .click();
   await expect(page).toHaveURL("/gastos");
 });

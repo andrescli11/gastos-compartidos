@@ -57,7 +57,7 @@ assert.equal(
 );
 assert.equal(
   response.headers.get("content-disposition"),
-  'attachment; filename="plantilla-gastos-cusco.xlsx"',
+  'attachment; filename="plantilla-gastos.xlsx"',
 );
 assert.equal(response.headers.get("cache-control"), "no-store");
 assert.equal(response.headers.get("content-length"), String(bytes.length));

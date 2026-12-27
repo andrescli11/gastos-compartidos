@@ -33,16 +33,18 @@ export function canActFor(actor: Actor, participantId: string | null) {
   );
 }
 
-/** Uses the configured accounting timezone, independent of the device's UTC offset. */
-export function currentMonth() {
+/** AAAA-MM-DD in the configured accounting timezone, independent of the device. */
+export function today() {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Lima",
     year: "numeric",
     month: "2-digit",
+    day: "2-digit",
   }).formatToParts();
-  return (
-    parts.find((part) => part.type === "year")?.value +
-    "-" +
-    parts.find((part) => part.type === "month")?.value
-  );
+  return ["year", "month", "day"]
+    .map((type) => parts.find((part) => part.type === type)?.value)
+    .join("-");
+}
+export function currentMonth() {
+  return today().slice(0, 7);
 }

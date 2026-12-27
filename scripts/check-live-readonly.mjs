@@ -64,7 +64,7 @@ try {
         .getByRole("link", { name: "Descargar plantilla Excel", exact: true })
         .click(),
     ]);
-    assert.equal(download.suggestedFilename(), "plantilla-gastos-cusco.xlsx");
+    assert.equal(download.suggestedFilename(), "plantilla-gastos.xlsx");
     const filename = await download.path();
     assert(filename);
     stage = "Excel source parsing without persistence";

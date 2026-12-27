@@ -2,64 +2,63 @@
 import { canActFor, useSpaceApi } from "./space-client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
-import ExpenseChat from "./expense-chat";
-import chatStyles from "./expense-chat.module.css";
+  CaretDownIcon,
+  ChatTextIcon,
+  NoteIcon,
+  PlusIcon,
+  XIcon,
+} from "@phosphor-icons/react";
+import ExpenseChat, { type ChatHandle } from "./expense-chat";
 import ExpenseConfirmationModal from "./expense-confirmation-modal";
-import ExpenseEntrySurface from "./expense-entry-surface";
+import ExpenseRow, {
+  chatExpense,
+  editable,
+  equalParts,
+  manualExpense,
+  needsAcknowledgement,
+  partMoney,
+  payload,
+  rowErrors,
+  splitText,
+  started,
+  type EditableRow,
+  type Session,
+} from "./expense-row";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
+import { parseCsv, CSV_LIMITS, CsvError, type CsvTable } from "@/domain/csv";
 import {
-  csvCandidates,
-  parseCsv,
-  CSV_LIMITS,
-  type CsvHeaderMap,
-  type CsvSeparator,
-  type CsvTable,
-} from "@/domain/csv";
-import type {
-  ChatExpense,
-  ChatReply,
-  ChatRequest,
+  CHAT_LIMITS,
+  type ChatExpense,
+  type ChatReply,
+  type ChatRequest,
 } from "@/domain/expense-chat";
-import {
-  equalSplit,
-  formatMoney,
-  parseMoney,
-  validateCustomSplit,
-  type Currency,
-} from "@/domain/money";
+import { isTemplate, templateRows } from "@/domain/expense-template";
+import { formatMoney } from "@/domain/money";
 import {
   forgetPending,
   recoverPending,
   rememberPending,
   type PendingOperation,
 } from "@/domain/pending-operation";
-import type { ImportJob, ImportRow } from "@/server/import-contract";
+import type { ImportJob } from "@/server/import-contract";
+import styles from "./expense-entry.module.css";
 
-type Session = {
-  role: "participant" | "admin";
-  participantId: string | null;
-  participants: { id: string; displayName: string; managed?: boolean }[];
-  csrfToken: string;
+type Method = "manual" | "ai";
+/** What survives when the space changes: people and splits belong to each space. */
+export type EntryCarry = {
+  method: Method | null;
+  rows: Pick<
+    EditableRow,
+    "description" | "spentOn" | "amountText" | "amountMinor" | "currency"
+  >[];
 };
 type ConfirmCommand = {
   operation: "confirm";
   id: string;
   expectedVersion: number;
 };
-type EditableRow = ImportRow & {
-  amountText: string;
-  beneficiaries: string[];
-  custom: boolean;
-  customAmounts: Record<string, string>;
-};
-type Sheet = { id: string; name: string; table: CsvTable; warnings?: string[] };
 class ApiError extends Error {
   constructor(
     public status: number,
@@ -87,218 +86,26 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     );
   return data as T;
 }
-function decimal(minor: string) {
-  if (!/^\d+$/.test(minor)) return "";
-  const value = BigInt(minor);
-  return `${value / 100n}.${(value % 100n).toString().padStart(2, "0")}`;
-}
-function partMoney(minor: string | undefined, currency: ImportRow["currency"]) {
-  return currency && minor && /^[0-9]{1,20}$/.test(minor)
-    ? formatMoney(BigInt(minor), currency)
-    : "—";
-}
-function editable(row: ImportRow): EditableRow {
-  let custom = false;
-  try {
-    const equal = equalSplit(
-      BigInt(row.amountMinor),
-      row.splits.map((s) => s.participantId),
-    );
-    custom = equal.some(
-      (s) =>
-        row.splits.find((v) => v.participantId === s.participantId)
-          ?.amountMinor !== s.amountMinor.toString(),
-    );
-  } catch {
-    custom = row.splits.length > 0;
-  }
-  return {
-    ...row,
-    amountText: decimal(row.amountMinor),
-    beneficiaries: row.splits.map((s) => s.participantId),
-    custom,
-    customAmounts: Object.fromEntries(
-      row.splits.map((s) => [s.participantId, decimal(s.amountMinor)]),
-    ),
-  };
-}
-function payload(row: EditableRow): ImportRow {
-  return {
-    id: row.id,
-    description: row.description,
-    spentOn: row.spentOn,
-    amountMinor: row.amountMinor,
-    currency: row.currency,
-    payerId: row.payerId,
-    splits: row.splits,
-    selected: row.selected,
-    reviewed: row.reviewed,
-    keepBoth: row.keepBoth,
-    evidence: row.evidence,
-    sourceRow: row.sourceRow,
-    ...(row.sourceSheet ? { sourceSheet: row.sourceSheet } : {}),
-    warnings: row.warnings,
-    duplicateExpenseIds: row.duplicateExpenseIds,
-  };
-}
-
-function rowErrors(row: EditableRow, session: Session): string[] {
-  const errors: string[] = [];
-  if (!row.description.trim() || row.description.length > 240)
-    errors.push("Falta una descripción de hasta 240 caracteres.");
-  if (
-    !/^\d{4}-\d{2}-\d{2}$/.test(row.spentOn) ||
-    row.spentOn < "2000-01-01" ||
-    row.spentOn > "2100-12-31" ||
-    !Number.isFinite(Date.parse(row.spentOn + "T00:00:00Z")) ||
-    new Date(row.spentOn + "T00:00:00Z").toISOString().slice(0, 10) !==
-      row.spentOn
-  )
-    errors.push("Revisa la fecha real en formato AAAA-MM-DD.");
-  if (!["PEN", "USD"].includes(row.currency))
-    errors.push("Selecciona PEN o USD.");
-  if (!session.participants.some((p) => p.id === row.payerId))
-    errors.push("Selecciona el pagador.");
-  try {
-    const amount = parseMoney(row.amountText);
-    validateCustomSplit(
-      amount,
-      row.splits.map((s) => ({
-        participantId: s.participantId,
-        amountMinor: BigInt(s.amountMinor),
-      })),
-    );
-    if (
-      row.splits.length !== row.beneficiaries.length ||
-      row.beneficiaries.some(
-        (id) => !row.splits.some((part) => part.participantId === id),
-      ) ||
-      row.splits.some(
-        (s) => !session.participants.some((p) => p.id === s.participantId),
-      )
-    )
-      throw new Error();
-  } catch {
-    errors.push(
-      "Revisa el importe y las partes: deben ser positivas y sumar el total al céntimo.",
-    );
-  }
-  return errors;
-}
-const warningText: Record<string, string> = {
-  FORMULA_LIKE_CONTENT:
-    "Hay contenido parecido a una fórmula; no se ha ejecutado.",
-  OUTSIDE_TRIP_DATES: "La fecha está fuera de las fechas del viaje.",
-  NON_EXPENSE_MOVEMENT:
-    "El origen no identifica inequívocamente un gasto. Confirma su naturaleza.",
-  INCONSISTENT_TOTALS: "El origen presenta totales inconsistentes.",
-  REQUIRES_REVIEW: "Requiere revisión humana.",
-  TRIP_DATES_NOT_CONFIGURED:
-    "Las fechas del viaje no están configuradas: revisa la fecha manualmente.",
-  TRIP_DATES_UNKNOWN:
-    "Las fechas del viaje no están configuradas: revisa la fecha manualmente.",
-  DUPLICATE_IN_BATCH:
-    "Otra fila seleccionada de este lote tiene la misma fecha, importe y moneda.",
-};
-function manualExpense(session: Session, sourceRow = 1): EditableRow {
-  const row = editable({
-    id: crypto.randomUUID(),
-    description: "",
-    spentOn: "",
-    amountMinor: "",
-    currency: "PEN",
-    payerId: session.participantId ?? session.participants[0]?.id ?? "",
-    splits: [],
-    selected: true,
-    reviewed: false,
-    keepBoth: false,
-    evidence: "Entrada manual",
-    sourceRow,
-    warnings: [],
-    duplicateExpenseIds: [],
-  });
-  row.beneficiaries = session.participants.map((p) => p.id);
-  return row;
-}
-function chatExpense(
-  session: Session,
-  item: ChatExpense,
-  sourceRow: number,
-): EditableRow {
-  const row = manualExpense(session, sourceRow);
-  let amountMinor = "";
-  let splits: ImportRow["splits"] = [];
-  try {
-    const amount = parseMoney(item.amount);
-    amountMinor = amount.toString();
-    if (!item.customAmounts)
-      splits = equalSplit(amount, item.beneficiaries).map((part) => ({
-        participantId: part.participantId,
-        amountMinor: part.amountMinor.toString(),
-      }));
-  } catch {}
-  if (item.customAmounts)
-    splits = item.beneficiaries.map((participantId) => {
-      let minor = "";
-      try {
-        minor = parseMoney(item.customAmounts![participantId] ?? "").toString();
-      } catch {}
-      return { participantId, amountMinor: minor };
-    });
-  return {
-    ...row,
-    description: item.description,
-    spentOn: item.spentOn,
-    amountText: item.amount,
-    amountMinor,
-    currency: item.currency,
-    payerId: item.payerId,
-    beneficiaries: item.beneficiaries,
-    custom: item.customAmounts !== null,
-    customAmounts: item.customAmounts ?? {},
-    splits,
-    evidence: "Preparado en el chat",
-    warnings: item.warnings,
-  };
-}
-/** Who shares the expense, in words, for the summaries. */
-function splitText(row: EditableRow, session: Session) {
-  const name = (id: string) =>
-    session.participants.find((person) => person.id === id)?.displayName ?? "";
-  return row.custom
-    ? row.splits
-        .map(
-          (part) =>
-            `${name(part.participantId)} ${partMoney(part.amountMinor, row.currency)}`,
-        )
-        .join(", ")
-    : row.beneficiaries.length === session.participants.length
-      ? "Todos, en partes iguales"
-      : `${row.beneficiaries.map(name).join(", ")}, en partes iguales`;
-}
-function needsAcknowledgement(row: EditableRow, sourceType: string) {
-  return (
-    sourceType !== "manual" ||
-    row.warnings.length > 0 ||
-    row.duplicateExpenseIds.length > 0
-  );
-}
 export default function ImportWorkspace({
-  modal = false,
   spaceId,
   spaceName,
   personal = false,
+  spaces,
+  carry,
+  onSpaceChange,
   onClose,
   onSaved,
-  returnFocusRef,
 }: {
-  modal?: boolean;
   spaceId?: string;
-  spaceName?: string;
+  spaceName: string;
   personal?: boolean;
+  /** On the home page the space is chosen here. */
+  spaces?: { id: string; name: string }[];
+  carry?: EntryCarry;
+  onSpaceChange?: (id: string, carry: EntryCarry) => void;
+  /** Without it this is a page of its own. */
   onClose?: () => void;
   onSaved?: () => void;
-  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const scopedRequest = useSpaceApi(spaceId);
   const api = useCallback(
@@ -313,34 +120,29 @@ export default function ImportWorkspace({
   const [session, setSession] = useState<Session | null>(null);
   const [job, setJob] = useState<ImportJob | null>(null);
   const [rows, setRows] = useState<EditableRow[]>([]);
-  const [sourceType, setSourceType] = useState<"manual" | "csv" | "excel">(
-    "manual",
-  );
-  const [dirty, setDirty] = useState(false),
+  const [sourceType, setSourceType] =
+    useState<ImportJob["sourceType"]>("manual");
+  const [dirty, setDirty] = useState(!!carry?.rows.length),
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true);
   const [error, setError] = useState(""),
     [message, setMessage] = useState("");
   const [review, setReview] = useState(false);
-  const [chat, setChat] = useState(false);
+  /** Null until known. */
+  const [chat, setChat] = useState<boolean | null>(null);
+  const [chosen, setChosen] = useState<Method | null>(carry?.method ?? null);
+  /** A file that is not the template, offered to the assistant. */
+  const [other, setOther] = useState<File | null>(null);
+  const chatHandle = useRef<ChatHandle>(null);
+  const upload = useRef<HTMLInputElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const picker = useRef<HTMLSelectElement>(null);
+  const initial = useRef(carry);
   const modalReturnFocus = useRef<HTMLElement | null>(null);
   const leaving = useRef(false);
   const [pending, setPending] =
     useState<PendingOperation<ConfirmCommand> | null>(null);
   const [uncertain, setUncertain] = useState(false);
-  const [paste, setPaste] = useState("");
-  const [separator, setSeparator] = useState<CsvSeparator>(";");
-  const [headers, setHeaders] = useState<CsvHeaderMap>({
-    description: "description",
-    date: "date",
-    amount: "amount",
-    currency: "currency",
-  });
-  const [sheets, setSheets] = useState<Sheet[]>([]),
-    [sheetId, setSheetId] = useState("");
-  const [excelOpen, setExcelOpen] = useState(false);
-  const [sourceNote, setSourceNote] = useState("");
-  const [sourceWarnings, setSourceWarnings] = useState<string[]>([]);
   const fail = useCallback(
     (cause: unknown) => {
       if (cause instanceof ApiError && cause.status === 401) {
@@ -387,7 +189,19 @@ export default function ImportWorkspace({
             "/api/imports?id=" + encodeURIComponent(saved.command.id),
           );
           if (active) acceptJob(response.job);
-        } else setRows([manualExpense(s)]);
+        } else
+          setRows(
+            initial.current?.rows.length
+              ? initial.current.rows.map((values, index) => {
+                  const row = manualExpense(s, index + 1);
+                  return {
+                    ...row,
+                    ...values,
+                    splits: equalParts(row.beneficiaries, values.amountText),
+                  };
+                })
+              : [manualExpense(s)],
+          );
       })
       .catch(fail)
       .finally(() => {
@@ -404,11 +218,20 @@ export default function ImportWorkspace({
       .then((value) => {
         if (active) setChat(value.enabled === true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setChat(false);
+      });
     return () => {
       active = false;
     };
   }, [api]);
+  useEffect(() => {
+    if (initial.current) picker.current?.focus();
+    else {
+      window.scrollTo({ top: 0 });
+      title.current?.focus({ preventScroll: true });
+    }
+  }, []);
   const hasUnsaved = dirty || job?.state === "preview";
   useEffect(() => {
     if (!hasUnsaved && !busy && !uncertain && !review) return;
@@ -420,15 +243,6 @@ export default function ImportWorkspace({
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
   }, [hasUnsaved, busy, uncertain, review]);
-  useEffect(() => {
-    if (loading || !session) return;
-    const id = window.location.hash.slice(1);
-    if (id === "manual-rows" || id === "prepare-data") {
-      const section = document.getElementById(id);
-      if (section instanceof HTMLDetailsElement) section.open = true;
-      section?.scrollIntoView();
-    }
-  }, [loading, session]);
   useTripNavigationGuard(() => {
     if (busy || uncertain || review) {
       setError(
@@ -465,7 +279,7 @@ export default function ImportWorkspace({
     ? selected.some(
         (r) =>
           rowErrors(r, session).length ||
-          (needsAcknowledgement(r, sourceType) && !r.reviewed) ||
+          (needsAcknowledgement(r) && !r.reviewed) ||
           ((r.duplicateExpenseIds.length > 0 ||
             r.warnings.includes("DUPLICATE_IN_BATCH")) &&
             !r.keepBoth),
@@ -484,91 +298,28 @@ export default function ImportWorkspace({
     setDirty(false);
     setReview(false);
     setSourceType("manual");
-    setPaste("");
-    setSheetId("");
+    setOther(null);
     setError("");
     setMessage("");
-    setSourceNote("");
-    setSourceWarnings([]);
-    setSheets([]);
   }
   function change(id: string, values: Partial<EditableRow>, financial = true) {
     setRows((current) =>
-      current.map((row) =>
-        row.id === id
-          ? {
-              ...row,
-              ...values,
-              ...(financial ? { reviewed: false, keepBoth: false } : {}),
-            }
-          : row,
-      ),
+      current.map((row) => {
+        if (row.id !== id) return row;
+        const next = {
+          ...row,
+          ...values,
+          ...(financial ? { reviewed: false, keepBoth: false } : {}),
+        };
+        return next.payerId && next.beneficiaries.length
+          ? { ...next, notes: [] }
+          : next;
+      }),
     );
     setDirty(true);
     setReview(false);
     setError("");
     setMessage("");
-  }
-  function equalParts(
-    row: EditableRow,
-    ids: string[],
-    amountText = row.amountText,
-  ) {
-    try {
-      return equalSplit(parseMoney(amountText), ids).map((s) => ({
-        participantId: s.participantId,
-        amountMinor: s.amountMinor.toString(),
-      }));
-    } catch {
-      return [];
-    }
-  }
-  function selectPeople(row: EditableRow, ids: string[]) {
-    const customAmounts = { ...row.customAmounts };
-    const splits = row.custom
-      ? ids.map((participantId) => {
-          const text =
-            customAmounts[participantId] ??
-            decimal(
-              row.splits.find((p) => p.participantId === participantId)
-                ?.amountMinor ?? "",
-            );
-          customAmounts[participantId] = text;
-          let amountMinor = "";
-          try {
-            amountMinor = parseMoney(text).toString();
-          } catch {}
-          return { participantId, amountMinor };
-        })
-      : equalParts(row, ids);
-    change(row.id, { beneficiaries: ids, splits, customAmounts });
-  }
-  function splitStatus(row: EditableRow) {
-    try {
-      const total = parseMoney(row.amountText);
-      const assigned = row.splits.reduce(
-        (sum, part) =>
-          sum +
-          parseMoney(
-            row.customAmounts[part.participantId] ?? decimal(part.amountMinor),
-          ),
-        0n,
-      );
-      const difference = total - assigned;
-      if (!difference)
-        return "Reparto completo: " + partMoney(total.toString(), row.currency);
-      return (
-        (difference > 0n
-          ? "Falta repartir: "
-          : "El reparto excede el gasto en: ") +
-        partMoney(
-          (difference < 0n ? -difference : difference).toString(),
-          row.currency,
-        )
-      );
-    } catch {
-      return "Introduce importes válidos para repartir el total exacto.";
-    }
   }
   function addRow() {
     if (!session || rows.length >= 200) return;
@@ -587,11 +338,11 @@ export default function ImportWorkspace({
   async function sendChat(turn: Omit<ChatRequest, "drafts">) {
     if (!session || locked) throw new Error("Espera un momento.");
     const saved = rows.filter((row) => completed.has(row.id));
-    const drafts = rows.filter(
-      (row) =>
-        !completed.has(row.id) &&
-        (row.description || row.amountText || row.spentOn),
-    );
+    const drafts = rows.filter((row) => !completed.has(row.id) && started(row));
+    if (drafts.length > CHAT_LIMITS.expenses)
+      throw new Error(
+        `El asistente trabaja con hasta ${CHAT_LIMITS.expenses} gastos a la vez. Corrige estos con «Editar».`,
+      );
     setBusy(true);
     setError("");
     setMessage("");
@@ -636,6 +387,7 @@ export default function ImportWorkspace({
             ? next
             : [manualExpense(session, start)]),
         ]);
+        setSourceType(job?.sourceType ?? "manual");
         setDirty(true);
       }
       return reply;
@@ -649,126 +401,152 @@ export default function ImportWorkspace({
       setBusy(false);
     }
   }
-  function applyTable(table: CsvTable, type: "csv" | "excel", sheet?: string) {
-    if (!session) return;
-    const first = table.rows[0]?.cells.map((cell) =>
-      cell.text.trim().toLowerCase(),
-    );
-    const templateHeaders =
-      first?.length === 4 &&
-      first.join("|") === "descripción|fecha|importe|moneda";
-    const mapping: CsvHeaderMap = templateHeaders
-      ? {
-          description: "descripción",
-          date: "fecha",
-          amount: "importe",
-          currency: "moneda",
-        }
-      : headers;
-    if (templateHeaders) setHeaders(mapping);
-    const preview = csvCandidates(table, mapping);
-    const ids = session.participants.map((p) => p.id);
-    const next = preview.candidates.map((candidate) => {
-      const amount = candidate.amountMinor ?? "";
-      let splits: ImportRow["splits"] = [];
-      try {
-        splits = equalSplit(BigInt(amount), ids).map((s) => ({
-          participantId: s.participantId,
-          amountMinor: s.amountMinor.toString(),
-        }));
-      } catch {}
-      const value = editable({
-        id: crypto.randomUUID(),
-        description: candidate.description ?? "",
-        spentOn: candidate.date ?? "",
-        amountMinor: amount,
-        currency: candidate.currency ?? "",
-        payerId: session.participantId ?? session.participants[0]?.id ?? "",
-        splits,
-        selected: false,
-        reviewed: false,
-        keepBoth: false,
-        evidence: Object.entries(candidate.fields)
-          .map(
-            ([key, cell]) =>
-              `${key}: ${cell.literal} (fila ${cell.row}, columna ${cell.columnIndex})`,
-          )
-          .join("\n")
-          .slice(0, 2000),
-        sourceRow: candidate.sourceRow,
-        ...(sheet ? { sourceSheet: sheet } : {}),
-        warnings: candidate.warnings,
-        duplicateExpenseIds: [],
-      });
-      value.beneficiaries = ids;
-      if (!amount) value.amountText = candidate.fields.amount.text;
-      return value;
-    });
-    setRows(next);
-    setSourceType(type);
-    setDirty(true);
-    setReview(false);
-    setSourceNote(
-      `${next.length} candidatos; ${preview.omittedEmptyRows.length} filas vacías omitidas. ${preview.omittedColumns.length ? `Columnas no utilizadas: ${preview.omittedColumns.join(", ")}.` : "Todas las columnas se utilizaron."}`,
-    );
-    setError("");
-  }
-  async function openFile(file: File) {
-    setBusy(true);
-    setError("");
-    try {
+  /** Reads the template exactly and without AI. Null when the file is something else. */
+  async function readTemplate(file: File): Promise<string | null> {
+    if (!session || locked) throw new Error("Espera un momento.");
+    let sheets: { name: string; table: CsvTable }[];
+    const type = /\.csv$/i.test(file.name) ? "csv" : "excel";
+    if (type === "csv") {
       if (file.size > CSV_LIMITS.bytes)
-        throw new ApiError(400, "El archivo supera el límite de 15 MB.");
-      if (/\.csv$/i.test(file.name)) {
-        const text = new TextDecoder("utf-8", { fatal: true }).decode(
-          await file.arrayBuffer(),
-        );
-        applyTable(parseCsv(text, separator), "csv");
-        setSourceWarnings([]);
-        setSheets([]);
-      } else if (/\.xlsx$/i.test(file.name)) {
-        if (file.size > 4 * 1024 * 1024)
-          throw new ApiError(
-            400,
-            "Excel admite hasta 4 MB en esta carga. Para un libro mayor, guarda la hoja como CSV UTF-8 y cárgala aquí (hasta 15 MB).",
-          );
-        const result = await api<{ sheets: Sheet[]; warnings?: string[] }>(
+        throw new Error("El archivo supera el límite de 15 MB.");
+      const bytes = await file.arrayBuffer();
+      let text: string;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        // Excel on Windows still saves CSV with the older encoding.
+        text = new TextDecoder("windows-1252").decode(bytes);
+      }
+      sheets = ([";", ",", "\t"] as const).flatMap((separator) => {
+        try {
+          return [{ name: "", table: parseCsv(text, separator) }];
+        } catch {
+          return [];
+        }
+      });
+    } else {
+      if (file.size > 4 * 1024 * 1024)
+        throw new Error("El archivo de Excel supera el límite de 4 MB.");
+      sheets = (
+        await api<{ sheets: { name: string; table: CsvTable }[] }>(
           "/api/imports/source",
           {
             method: "POST",
             headers: {
               "Content-Type":
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-              "X-CSRF-Token": session?.csrfToken ?? "",
+              "X-CSRF-Token": session.csrfToken,
             },
             body: file,
           },
-        );
-        setSheets(result.sheets);
-        setSourceWarnings([
-          ...(result.warnings ?? []),
-          ...result.sheets.flatMap((sheet) =>
-            (sheet.warnings ?? []).map(
-              (warning) => `${sheet.name}: ${warning}`,
-            ),
-          ),
-        ]);
-        setSheetId(result.sheets[0]?.id ?? "");
-        setSourceNote(
-          "Selecciona una hoja y confirma el mapeo antes de preparar candidatos. El original se procesa y se descarta; no se adjunta a los gastos.",
-        );
-      } else
-        throw new ApiError(
-          400,
-          "Selecciona CSV UTF-8 o Excel .xlsx. No se admiten macros ni imágenes.",
+        )
+      ).sheets;
+    }
+    const sheet = sheets.find(({ table }) => isTemplate(table));
+    if (!sheet) return null;
+    const source = [file.name, sheet.name]
+      .filter(Boolean)
+      .join(" · ")
+      .slice(-120);
+    let found;
+    try {
+      found = templateRows(sheet.table, {
+        participants: session.participants,
+        participantId: session.participantId,
+        canPay: (id) => canActFor(session, id),
+      });
+    } catch (cause) {
+      throw new Error(
+        cause instanceof CsvError && cause.code === "TOO_MANY_CANDIDATES"
+          ? "La plantilla admite hasta 200 gastos por archivo."
+          : `No se pudo leer la fila ${cause instanceof CsvError ? (cause.row ?? 1) : 1} de la plantilla.`,
+      );
+    }
+    if (!found.length)
+      throw new Error("La plantilla está vacía. Escribe un gasto por fila.");
+    // Uploading the corrected file again replaces what it had brought.
+    const keep = (list: EditableRow[]) =>
+      list.filter(
+        (row) =>
+          completed.has(row.id) || (started(row) && row.sourceSheet !== source),
+      );
+    if (keep(rows).length + found.length > 200)
+      throw new Error("Puedes registrar hasta 200 gastos a la vez.");
+    const next = found.map(
+      ({ notes, amountText, beneficiaries, ...values }) => {
+        const row: EditableRow = {
+          ...editable({
+            ...values,
+            id: crypto.randomUUID(),
+            splits: equalParts(beneficiaries, amountText),
+            selected: true,
+            reviewed: false,
+            keepBoth: false,
+            sourceSheet: source,
+            duplicateExpenseIds: [],
+          }),
+          amountText,
+          beneficiaries,
+          custom: false,
+          customAmounts: {},
+          notes,
+        };
+        row.flagged =
+          !!notes.length ||
+          !!row.warnings.length ||
+          !!rowErrors(row, session).length;
+        return row;
+      },
+    );
+    setRows((current) => [...keep(current), ...next]);
+    setSourceType(job?.sourceType ?? type);
+    setDirty(true);
+    setReview(false);
+    setOther(null);
+    const flagged = next.filter((row) => row.flagged).length;
+    return `Leí la plantilla: ${next.length === 1 ? "1 gasto" : `${next.length} gastos`}. ${
+      flagged
+        ? `${flagged === 1 ? "Hay 1 que necesita" : `Hay ${flagged} que necesitan`} una corrección.`
+        : "Revísalos y agrégalos."
+    }`;
+  }
+  async function openFile(file: File) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    setOther(null);
+    try {
+      if (!/\.(xlsx|csv)$/i.test(file.name))
+        throw new Error("Sube la plantilla en Excel (.xlsx) o CSV.");
+      const text = await readTemplate(file);
+      if (text) setMessage(text);
+      else if (chat) setOther(file);
+      else
+        setError(
+          "Este archivo no es la plantilla. Descárgala, copia tus gastos en ella y vuelve a subirla.",
         );
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "No se pudo leer el archivo.",
-      );
+      if (cause instanceof ApiError) fail(cause);
+      else setError((cause as Error).message);
     } finally {
       setBusy(false);
     }
+  }
+  async function changeSpace(id: string) {
+    if (locked || !onSpaceChange) return;
+    if (job && !(await discardJob())) return;
+    onSpaceChange(id, {
+      method: chosen,
+      rows: rows
+        .filter(started)
+        .map(({ description, spentOn, amountText, amountMinor, currency }) => ({
+          description,
+          spentOn,
+          amountText,
+          amountMinor,
+          currency,
+        })),
+    });
   }
   function requestHeaders(key: string) {
     return {
@@ -794,9 +572,7 @@ export default function ImportWorkspace({
             expectedVersion: job.version,
             rows: rows.map((row) => {
               const value = payload(row);
-              return sourceType === "manual" &&
-                !needsAcknowledgement(row, sourceType) &&
-                row.selected
+              return !needsAcknowledgement(row) && row.selected
                 ? { ...value, reviewed: true }
                 : value;
             }),
@@ -806,9 +582,7 @@ export default function ImportWorkspace({
             sourceType,
             rows: rows.map((row) => {
               const value = payload(row);
-              return sourceType === "manual" &&
-                !needsAcknowledgement(row, sourceType) &&
-                row.selected
+              return !needsAcknowledgement(row) && row.selected
                 ? { ...value, reviewed: true }
                 : value;
             }),
@@ -893,9 +667,9 @@ export default function ImportWorkspace({
           ? `Resultado parcial: ${failed} filas requieren corrección. Las filas guardadas no se volverán a importar.`
           : "Gastos guardados.",
       );
-      if (!failed && response.job.state === "persisted" && modal) {
+      if (!failed && response.job.state === "persisted" && onSaved) {
         leaving.current = true;
-        onSaved?.();
+        onSaved();
       }
     } catch (cause) {
       if (
@@ -915,14 +689,9 @@ export default function ImportWorkspace({
       setBusy(false);
     }
   }
-  async function cancel() {
-    if (busy || uncertain || review) return;
-    if (!job) {
-      leaving.current = true;
-      if (modal) onClose?.();
-      else router.replace(spaceId ? `/espacios/${spaceId}` : "/gastos");
-      return;
-    }
+  /** Removes the private draft kept on the server. */
+  async function discardJob() {
+    if (!job || job.state !== "preview") return true;
     setBusy(true);
     setError("");
     try {
@@ -939,895 +708,465 @@ export default function ImportWorkspace({
           })
         ).job,
       );
-      leaving.current = true;
-      if (modal) onClose?.();
-      else router.replace(spaceId ? `/espacios/${spaceId}` : "/gastos");
+      return true;
     } catch (cause) {
       fail(cause);
+      return false;
     } finally {
       setBusy(false);
     }
   }
-  return (
-    <ExpenseEntrySurface
-      modal={modal}
-      reviewing={review || uncertain}
-      locked={busy || uncertain}
-      onCancel={() => void requestClose()}
-      returnFocusRef={returnFocusRef}
+  async function cancel() {
+    if (busy || uncertain || review || !(await discardJob())) return;
+    leaving.current = true;
+    if (onClose) onClose();
+    else router.replace(spaceId ? `/espacios/${spaceId}` : "/gastos");
+  }
+  function edit(id: string) {
+    setChosen("manual");
+    requestAnimationFrame(() => {
+      const field = document.getElementById(`description-${id}`);
+      const card = field?.closest("details");
+      if (card) card.open = true;
+      field?.focus();
+    });
+  }
+  const open = !job || job.state === "preview";
+  // Without the assistant there is nothing to choose.
+  const method: Method | null =
+    chat === false || (job && !chosen) ? "manual" : chosen;
+  const ready = !!session && !loading && chat !== null;
+  const drafts = selected.filter(started);
+  const submit = (
+    <button
+      type="button"
+      className={styles.primary}
+      disabled={locked || !selected.length || invalid}
+      onClick={() => void prepare()}
     >
-      <section
-        className="intro entry-intro"
-        hidden={modal && (review || uncertain)}
-      >
-        {!modal ? (
-          <Link
-            href={spaceId ? `/espacios/${spaceId}` : "/gastos"}
-            onNavigate={(event) => {
-              if (
-                busy ||
-                uncertain ||
-                review ||
-                (dirty &&
-                  !window.confirm(
-                    "Hay cambios sin guardar. ¿Quieres descartarlos y volver al dashboard?",
-                  ))
-              )
-                event.preventDefault();
-            }}
-          >
-            Volver al dashboard
-          </Link>
-        ) : null}
-        <p className="eyebrow">{spaceName ?? "CUENTAS DEL VIAJE"}</p>
-        <h2 id="expense-entry-title" tabIndex={-1}>
+      {busy ? "Procesando…" : "Revisar y agregar"}
+    </button>
+  );
+  const panel = (
+    <section
+      data-entry
+      className={styles.panel}
+      aria-labelledby="expense-entry-title"
+    >
+      <div className={styles.head}>
+        <h2 id="expense-entry-title" ref={title} tabIndex={-1}>
           Ingresar gastos
         </h2>
-        <p>
-          Registra un gasto y confírmalo, o añade más con el botón +. Revisarás
-          el reparto antes de guardar.
-        </p>
-      </section>
-      {loading ? <p role="status">Cargando registro de gastos…</p> : null}
+        <button
+          type="button"
+          className={styles.close}
+          aria-label="Cerrar registro de gastos"
+          title="Cerrar"
+          disabled={locked && open}
+          onClick={() => void requestClose()}
+        >
+          <XIcon size={22} aria-hidden="true" />
+        </button>
+      </div>
       {error ? (
         <p role="alert" className="error">
           {error}
         </p>
       ) : null}
       {message ? <p role="status">{message}</p> : null}
-      {job?.state === "persisted" ? (
-        <p>
-          <Link
-            className="primary-link"
-            href={spaceId ? `/espacios/${spaceId}` : "/gastos"}
-          >
-            Ver gastos en el dashboard
-          </Link>
-          <button disabled={busy || uncertain} onClick={reset}>
-            Nuevo registro
-          </button>
-        </p>
-      ) : null}
       {!loading && !session ? (
         <p>Ingresa con tu PIN para registrar gastos.</p>
       ) : null}
-      {session ? (
-        <>
-          {chat &&
-          sourceType === "manual" &&
-          (!job || job.state === "preview") ? (
-            <div hidden={modal && (review || uncertain)}>
-              <ExpenseChat
-                personal={personal}
+      {job?.state === "persisted" ? (
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className={styles.secondary}
+            disabled={busy || uncertain}
+            onClick={reset}
+          >
+            Nuevo registro
+          </button>
+          <Link
+            className={styles.link}
+            href={spaceId ? `/espacios/${spaceId}` : "/gastos"}
+          >
+            Ver gastos
+          </Link>
+        </div>
+      ) : null}
+      <div className={styles.body} data-method={ready && method ? method : ""}>
+        <div className={styles.side}>
+          {spaces ? (
+            <label className={styles.space}>
+              Espacio
+              <select
+                ref={picker}
+                aria-label="Espacio"
+                value={spaceId}
                 disabled={locked}
-                onSend={sendChat}
+                onChange={(event) => void changeSpace(event.target.value)}
               >
-                {selected.some((row) => row.description || row.amountText) ? (
-                  <div className={chatStyles.drafts}>
-                    <h3>Borrador, sin guardar</h3>
-                    <ul>
-                      {selected.map((row) => (
-                        <li key={row.id}>
-                          <strong>
-                            {row.description || "Sin descripción"} ·{" "}
-                            {partMoney(row.amountMinor, row.currency)}
-                          </strong>
-                          <span>
-                            {row.spentOn || "Sin fecha"} · Pagado por{" "}
-                            {session.participants.find(
-                              (person) => person.id === row.payerId,
-                            )?.displayName ?? "—"}
-                          </span>
-                          {!personal ? (
-                            <span>Reparto: {splitText(row, session)}</span>
-                          ) : null}
-                          {rowErrors(row, session).map((text) => (
-                            <span key={text} className={chatStyles.missing}>
-                              {text}
-                            </span>
-                          ))}
-                          {row.warnings.length ||
-                          row.duplicateExpenseIds.length ? (
-                            <span className={chatStyles.missing}>
-                              Tiene advertencias: revísalo en el formulario.
-                            </span>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                    <div className={chatStyles.actions}>
-                      <button
-                        type="button"
-                        disabled={locked || invalid}
-                        onClick={() => void prepare()}
-                      >
-                        Revisar y agregar
-                      </button>
-                      <button
-                        type="button"
-                        className={chatStyles.secondary}
-                        disabled={locked}
-                        onClick={() =>
-                          document
-                            .getElementById(`description-${selected[0].id}`)
-                            ?.focus()
-                        }
-                      >
-                        Editar en el formulario
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
-              </ExpenseChat>
+                {spaces.map((space) => (
+                  <option key={space.id} value={space.id}>
+                    {space.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {!ready && (loading || session) ? (
+            <p role="status">Cargando…</p>
+          ) : null}
+          {ready && chat && open ? (
+            <div
+              className={styles.methods}
+              role="group"
+              aria-labelledby="entry-method"
+            >
+              <span id="entry-method">¿Cómo quieres ingresarlos?</span>
+              <div>
+                {(
+                  [
+                    ["manual", "Manual", "Completa el formulario", NoteIcon],
+                    ["ai", "Asistente IA", "Conversa y adjunta", ChatTextIcon],
+                  ] as const
+                ).map(([value, name, hint, Icon]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={method === value}
+                    disabled={locked}
+                    onClick={() => {
+                      setChosen(value);
+                      setMessage("");
+                    }}
+                  >
+                    <strong>
+                      <Icon size={18} aria-hidden="true" /> {name}
+                    </strong>
+                    {method ? null : <span>{hint}</span>}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
-          <section
-            className="settlement entry-manual-section"
-            id="manual-rows"
-            hidden={modal && (review || uncertain)}
-          >
-            <h2>Tus gastos</h2>
-            <fieldset disabled={locked} style={{ minWidth: 0 }}>
-              {rows.map((row, index) => (
-                <article
-                  className="expense-card entry-expense-card"
-                  key={row.id}
+        </div>
+        {ready && method ? (
+          <div className={styles.main}>
+            {chat && open ? (
+              <div hidden={method !== "ai"}>
+                <ExpenseChat
+                  ref={chatHandle}
+                  personal={personal}
+                  disabled={locked}
+                  onSend={sendChat}
+                  onTemplate={readTemplate}
                 >
-                  <div className="entry-card-header">
-                    <h3>
-                      Gasto {index + 1}
-                      {completed.has(row.id) ? " · Guardado" : ""}
-                    </h3>
-                    {!completed.has(row.id) ? (
-                      <button
-                        className="entry-remove-expense"
-                        type="button"
-                        disabled={locked || rows.length === 1}
-                        aria-label={`Quitar gasto ${index + 1}`}
-                        onClick={() => {
-                          setRows((current) =>
-                            current.filter((r) => r.id !== row.id),
-                          );
-                          setDirty(true);
-                          setReview(false);
-                        }}
-                      >
-                        Quitar gasto
-                      </button>
-                    ) : null}
-                  </div>
-                  {!completed.has(row.id) ? (
-                    <>
-                      <div className="entry-card-heading-actions">
-                        {sourceType !== "manual" ? (
-                          <label>
-                            <input
-                              type="checkbox"
-                              aria-label={`Seleccionar gasto ${index + 1}`}
-                              checked={row.selected}
-                              onChange={(e) =>
-                                change(
-                                  row.id,
-                                  { selected: e.target.checked },
-                                  false,
-                                )
-                              }
-                            />{" "}
-                            Incluir este gasto
-                          </label>
-                        ) : null}
-                      </div>
-                      <div className="entry-expense-fields entry-financial-fields">
-                        <label htmlFor={`payer-${row.id}`}>
-                          Pagado por
-                          <select
-                            id={`payer-${row.id}`}
-                            aria-label={`Pagado por gasto ${index + 1}`}
-                            disabled={
-                              session.participants.filter((person) =>
-                                canActFor(session, person.id),
-                              ).length < 2
-                            }
-                            value={row.payerId}
-                            onChange={(e) =>
-                              change(row.id, { payerId: e.target.value })
-                            }
-                          >
-                            {!row.payerId ? (
-                              <option value="">Seleccionar</option>
+                  {drafts.length ? (
+                    <div className={styles.drafts}>
+                      <h3>Borrador, sin guardar</h3>
+                      <ul>
+                        {drafts.map((row) => (
+                          <li key={row.id}>
+                            <strong>
+                              <span>
+                                {row.description || "Sin descripción"}
+                              </span>
+                              <span>
+                                {partMoney(row.amountMinor, row.currency)}
+                              </span>
+                            </strong>
+                            <span>
+                              {row.spentOn || "Sin fecha"} · Pagado por{" "}
+                              {session.participants.find(
+                                (person) => person.id === row.payerId,
+                              )?.displayName ?? "—"}
+                            </span>
+                            {!personal && row.beneficiaries.length ? (
+                              <span>Reparto: {splitText(row, session)}</span>
                             ) : null}
-                            {session.participants.map((person) => (
-                              <option
-                                key={person.id}
-                                value={person.id}
-                                disabled={!canActFor(session, person.id)}
-                              >
-                                {person.displayName}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label htmlFor={`amount-${row.id}`}>
-                          Importe
-                          <input
-                            id={`amount-${row.id}`}
-                            aria-label={`Importe gasto ${index + 1}`}
-                            inputMode="decimal"
-                            value={row.amountText}
-                            onChange={(e) => {
-                              const text = e.target.value;
-                              let minor = "";
-                              try {
-                                minor = parseMoney(text).toString();
-                              } catch {}
-                              change(row.id, {
-                                amountText: text,
-                                amountMinor: minor,
-                                ...(!row.custom
-                                  ? {
-                                      splits: equalParts(
-                                        row,
-                                        row.beneficiaries,
-                                        text,
-                                      ),
-                                    }
-                                  : {}),
-                              });
-                            }}
-                          />
-                        </label>
-                        <label htmlFor={`currency-${row.id}`}>
-                          Moneda
-                          <select
-                            id={`currency-${row.id}`}
-                            aria-label={`Moneda gasto ${index + 1}`}
-                            value={row.currency}
-                            onChange={(e) =>
-                              change(row.id, {
-                                currency: e.target.value as Currency,
-                              })
-                            }
-                          >
-                            <option value="">Seleccionar</option>
-                            <option>PEN</option>
-                            <option>USD</option>
-                          </select>
-                        </label>
-                      </div>
-                      <div className="entry-expense-fields entry-description-fields">
-                        <label htmlFor={`date-${row.id}`}>
-                          Fecha
-                          <input
-                            id={`date-${row.id}`}
-                            aria-label={`Fecha gasto ${index + 1}`}
-                            type="date"
-                            min="2000-01-01"
-                            max="2100-12-31"
-                            value={row.spentOn}
-                            onChange={(e) =>
-                              change(row.id, { spentOn: e.target.value })
-                            }
-                          />
-                        </label>
-                        <label htmlFor={`description-${row.id}`}>
-                          Descripción
-                          <input
-                            id={`description-${row.id}`}
-                            aria-label={`Descripción gasto ${index + 1}`}
-                            maxLength={240}
-                            value={row.description}
-                            onChange={(e) =>
-                              change(row.id, { description: e.target.value })
-                            }
-                          />
-                        </label>
-                      </div>
-                    </>
-                  ) : (
-                    <p>
-                      {row.description} · {row.spentOn} ·{" "}
-                      {partMoney(row.amountMinor, row.currency)}
-                    </p>
-                  )}
-                  {sourceType !== "manual" ? (
-                    <details>
-                      <summary>Origen y evidencia de gasto {index + 1}</summary>
-                      <p>
-                        {row.sourceSheet ? `Hoja ${row.sourceSheet} · ` : ""}
-                        Fila de origen {row.sourceRow}
-                      </p>
-                      <pre className="literal">{row.evidence}</pre>
-                    </details>
-                  ) : null}
-                  {!completed.has(row.id) ? (
-                    <>
-                      <label
-                        className="entry-split-mode"
-                        hidden={personal}
-                        htmlFor={`split-mode-${row.id}`}
-                      >
-                        Tipo de reparto
-                        <select
-                          id={`split-mode-${row.id}`}
-                          aria-label={`Tipo de reparto gasto ${index + 1}`}
-                          value={row.custom ? "custom" : "equal"}
-                          onChange={(e) => {
-                            const custom = e.target.value === "custom";
-                            const splits = custom
-                              ? row.splits
-                              : equalParts(row, row.beneficiaries);
-                            change(row.id, {
-                              custom,
-                              splits,
-                              customAmounts: Object.fromEntries(
-                                splits.map((part) => [
-                                  part.participantId,
-                                  decimal(part.amountMinor),
-                                ]),
+                            {[...row.notes, ...rowErrors(row, session)].map(
+                              (text) => (
+                                <span key={text} className={styles.missing}>
+                                  {text}
+                                </span>
                               ),
-                            });
-                          }}
-                        >
-                          <option value="equal">Equitativo</option>
-                          <option value="custom">Personalizado</option>
-                        </select>
-                      </label>
-                      {!row.custom ? (
-                        <details
-                          className="entry-people-picker"
-                          hidden={personal}
-                        >
-                          <summary
-                            aria-label={`Repartir entre gasto ${index + 1}`}
-                          >
-                            Repartir entre ·{" "}
-                            {row.beneficiaries.length ===
-                            session.participants.length
-                              ? "Todos"
-                              : `${row.beneficiaries.length} personas`}
-                          </summary>
-                          <label className="person">
-                            <span>Seleccionar todos</span>
-                            <input
-                              type="checkbox"
-                              aria-label={`Seleccionar todos gasto ${index + 1}`}
-                              checked={
-                                row.beneficiaries.length ===
-                                session.participants.length
-                              }
-                              onChange={(e) =>
-                                selectPeople(
-                                  row,
-                                  e.target.checked
-                                    ? session.participants.map(
-                                        (person) => person.id,
-                                      )
-                                    : [],
-                                )
-                              }
-                            />
-                          </label>
-                          {session.participants.map((person) => (
-                            <label className="person" key={person.id}>
-                              <span>{person.displayName}</span>
-                              <input
-                                type="checkbox"
-                                aria-label={`${person.displayName} en gasto ${index + 1}`}
-                                checked={row.beneficiaries.includes(person.id)}
-                                onChange={(e) =>
-                                  selectPeople(
-                                    row,
-                                    e.target.checked
-                                      ? [...row.beneficiaries, person.id]
-                                      : row.beneficiaries.filter(
-                                          (id) => id !== person.id,
-                                        ),
-                                  )
-                                }
-                              />
-                            </label>
-                          ))}
-                        </details>
-                      ) : null}
-                      <fieldset className="entry-shares" hidden={personal}>
-                        <legend>
-                          {row.custom
-                            ? "Repartir entre"
-                            : "Importes por persona"}
-                        </legend>
-                        {session.participants
-                          .filter(
-                            (person) =>
-                              row.custom ||
-                              row.beneficiaries.includes(person.id),
-                          )
-                          .map((person) => (
-                            <div
-                              className="person entry-person-share"
-                              key={person.id}
-                            >
-                              {row.custom ? (
-                                <label>
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`${person.displayName} en gasto ${index + 1}`}
-                                    checked={row.beneficiaries.includes(
-                                      person.id,
-                                    )}
-                                    onChange={(e) =>
-                                      selectPeople(
-                                        row,
-                                        e.target.checked
-                                          ? [...row.beneficiaries, person.id]
-                                          : row.beneficiaries.filter(
-                                              (id) => id !== person.id,
-                                            ),
-                                      )
-                                    }
-                                  />
-                                  {person.displayName}
-                                </label>
-                              ) : (
-                                <span>{person.displayName}</span>
-                              )}
-                              <input
-                                className="custom-amount"
-                                aria-label={`Parte de ${person.displayName} gasto ${index + 1}`}
-                                inputMode="decimal"
-                                maxLength={15}
-                                readOnly={!row.custom}
-                                disabled={
-                                  !row.beneficiaries.includes(person.id)
-                                }
-                                value={
-                                  row.custom
-                                    ? (row.customAmounts[person.id] ??
-                                      decimal(
-                                        row.splits.find(
-                                          (part) =>
-                                            part.participantId === person.id,
-                                        )?.amountMinor ?? "",
-                                      ))
-                                    : decimal(
-                                        row.splits.find(
-                                          (part) =>
-                                            part.participantId === person.id,
-                                        )?.amountMinor ?? "",
-                                      )
-                                }
-                                onChange={(e) => {
-                                  let amountMinor = "";
-                                  try {
-                                    amountMinor = parseMoney(
-                                      e.target.value,
-                                    ).toString();
-                                  } catch {}
-                                  change(row.id, {
-                                    customAmounts: {
-                                      ...row.customAmounts,
-                                      [person.id]: e.target.value,
-                                    },
-                                    splits: [
-                                      ...row.splits.filter(
-                                        (part) =>
-                                          part.participantId !== person.id,
-                                      ),
-                                      { participantId: person.id, amountMinor },
-                                    ],
-                                  });
-                                }}
-                              />
-                            </div>
-                          ))}
-                      </fieldset>
-                      {row.custom ? (
-                        <p role="status" className="entry-split-status">
-                          {splitStatus(row)}. El reparto debe sumar exactamente
-                          el importe del gasto.
-                        </p>
-                      ) : null}
-                      {(row.description || row.amountText || row.spentOn) &&
-                      rowErrors(row, session).length ? (
-                        <ul className="error">
-                          {rowErrors(row, session).map((text) => (
-                            <li key={text}>{text}</li>
-                          ))}
-                        </ul>
-                      ) : null}
-                      {row.warnings.length ? (
-                        <ul>
-                          {row.warnings.map((code) => (
-                            <li key={code}>{warningText[code] ?? code}</li>
-                          ))}
-                        </ul>
-                      ) : null}
-                      {row.duplicateExpenseIds.length ||
-                      row.warnings.includes("DUPLICATE_IN_BATCH") ? (
-                        <div className="notice">
-                          <p>
-                            Hay posibles duplicados por fecha, importe y moneda:{" "}
-                            {row.duplicateExpenseIds.length} gastos existentes
-                            {row.warnings.includes("DUPLICATE_IN_BATCH")
-                              ? " y otras filas de este lote"
-                              : ""}
-                            . Revisa las coincidencias antes de conservar ambos.
-                          </p>
-                          <label>
-                            <input
-                              type="checkbox"
-                              checked={row.keepBoth}
-                              onChange={(e) =>
-                                change(
-                                  row.id,
-                                  {
-                                    keepBoth: e.target.checked,
-                                    reviewed: false,
-                                  },
-                                  false,
-                                )
-                              }
-                            />
-                            Mantener ambos en gasto {index + 1}
-                          </label>
-                        </div>
-                      ) : null}
-                      {needsAcknowledgement(row, sourceType) ? (
-                        <label className="person">
-                          <span>
-                            He revisado datos, reparto y advertencias del gasto{" "}
-                            {index + 1}; representa un gasto.
-                          </span>
-                          <input
-                            type="checkbox"
-                            aria-label={`He revisado gasto ${index + 1}`}
-                            checked={row.reviewed}
-                            onChange={(e) =>
-                              change(
-                                row.id,
-                                { reviewed: e.target.checked },
-                                false,
-                              )
-                            }
-                          />
-                        </label>
-                      ) : null}
-                    </>
-                  ) : null}
-                  {job?.results
-                    .filter((result) => result.rowId === row.id)
-                    .map((result) => (
-                      <p key={result.rowId}>
-                        {result.status === "persisted"
-                          ? "Gasto guardado."
-                          : `No guardada: ${result.code ?? "revisa esta fila"}.`}
-                      </p>
-                    ))}
-                </article>
-              ))}
-            </fieldset>
-            <button
-              className="entry-add-expense"
-              aria-label="Añadir otro gasto"
-              disabled={locked || rows.length >= 200}
-              onClick={addRow}
-            >
-              <span aria-hidden="true">+</span> Añadir otro gasto
-            </button>
-            <div className="notice">
-              <strong>
-                {selected.length}{" "}
-                {selected.length === 1
-                  ? "gasto para registrar"
-                  : "gastos para registrar"}
-              </strong>
-              <p>
-                PEN: {formatMoney(totals.PEN, "PEN")} · USD:{" "}
-                {formatMoney(totals.USD, "USD")}
-              </p>
-            </div>
-            <div className="actions">
-              <button
-                disabled={locked || !selected.length || invalid}
-                onClick={() => void prepare()}
-              >
-                {busy ? "Procesando…" : "Agregar"}
-              </button>
-              <button
-                disabled={
-                  locked ||
-                  job?.state === "persisted" ||
-                  job?.state === "cancelled" ||
-                  job?.state === "expired"
-                }
-                onClick={() => void requestClose()}
-              >
-                Cancelar
-              </button>
-            </div>
-          </section>
-          <ExpenseConfirmationModal
-            inline={modal}
-            open={review || uncertain}
-            locked={busy || uncertain}
-            returnFocusRef={modalReturnFocus}
-            onCancel={() => setReview(false)}
-          >
-            <h2 id="confirm-import-title" tabIndex={-1}>
-              {uncertain
-                ? "Confirmación pendiente de comprobar"
-                : selected.length === 1
-                  ? "Confirmar gasto"
-                  : "Confirmar gastos"}
-            </h2>
-            {uncertain ? (
-              <p>
-                La conexión se interrumpió. Reintenta la misma confirmación para
-                comprobar el resultado sin duplicar gastos.
-              </p>
-            ) : (
-              <>
-                <p>
-                  Se{" "}
-                  {selected.length === 1
-                    ? "agregará 1 gasto"
-                    : `agregarán ${selected.length} gastos`}{" "}
-                  por {formatMoney(totals.PEN, "PEN")} y{" "}
-                  {formatMoney(totals.USD, "USD")}.
-                </p>
-                <ul className="entry-confirmation-summary">
-                  {selected.map((row) => (
-                    <li key={row.id}>
-                      <strong>{row.description}</strong>
-                      <span>
-                        {partMoney(row.amountMinor, row.currency)} ·{" "}
-                        {row.spentOn}
-                      </span>
-                      <span>
-                        Pagado por{" "}
-                        {
-                          session.participants.find((p) => p.id === row.payerId)
-                            ?.displayName
-                        }
-                      </span>
-                      {!personal ? (
-                        <span>Reparto: {splitText(row, session)}</span>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-            {error ? (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            ) : null}
-            <div className="actions">
-              <button disabled={busy} onClick={() => void confirm(uncertain)}>
-                {busy
-                  ? "Agregando…"
-                  : uncertain
-                    ? "Reintentar la misma confirmación"
-                    : "Confirmar"}
-              </button>
-              <button
-                disabled={busy || uncertain}
-                onClick={() => setReview(false)}
-              >
-                Cancelar
-              </button>
-            </div>
-          </ExpenseConfirmationModal>
-          {!job || job.state === "preview" ? (
-            <details
-              className="entry-excel-secondary"
-              hidden={modal && (review || uncertain)}
-              id="prepare-data"
-              open={excelOpen}
-              onToggle={(event) => setExcelOpen(event.currentTarget.open)}
-            >
-              <summary>¿Prefieres usar Excel?</summary>
-              <h2>Importar desde Excel o CSV</h2>
-              <p>
-                ¿Prefieres llenar tus gastos en Excel y subirlos? Descarga la
-                plantilla.
-              </p>
-              <p>
-                <a
-                  href="/api/imports/template"
-                  download="plantilla-gastos-cusco.xlsx"
-                >
-                  Descargar plantilla Excel
-                </a>
-              </p>
-              <p>
-                Completa la hoja Gastos y cárgala aquí. Revisarás el reparto
-                antes de guardar. La plantilla incluye instrucciones.
-              </p>
-              {sourceType === "manual" &&
-              rows.some((r) => r.description || r.spentOn || r.amountText) ? (
-                <p className="notice">
-                  Para cargar un archivo, termina este registro o descarta sus
-                  cambios primero.
-                </p>
-              ) : null}
-              <fieldset
-                disabled={
-                  locked ||
-                  !!job ||
-                  rows.some((r) => r.description || r.spentOn || r.amountText)
-                }
-              >
-                <p>
-                  CSV (hasta 15 MB) se procesa en este navegador. Excel (hasta 4
-                  MB) se procesa en el servidor, sin ejecutar fórmulas ni
-                  macros; se descarta el archivo original al terminar. Solo el
-                  contenido necesario para confirmar los gastos se guarda de
-                  forma privada.
-                </p>
-                <div className="filters">
-                  <label htmlFor="import-separator">
-                    Separador CSV
-                    <select
-                      id="import-separator"
-                      value={separator}
-                      onChange={(e) =>
-                        setSeparator(e.target.value as CsvSeparator)
-                      }
-                    >
-                      <option value=";">Punto y coma</option>
-                      <option value=",">Coma</option>
-                      <option value={"\t"}>Tabulación</option>
-                    </select>
-                  </label>
-                  {(["description", "date", "amount", "currency"] as const).map(
-                    (field) => (
-                      <label key={field} htmlFor={`import-column-${field}`}>
-                        Columna{" "}
-                        {
-                          {
-                            description: "descripción",
-                            date: "fecha",
-                            amount: "importe",
-                            currency: "moneda",
-                          }[field]
-                        }
-                        <input
-                          id={`import-column-${field}`}
-                          value={headers[field]}
-                          onChange={(e) =>
-                            setHeaders((current) => ({
-                              ...current,
-                              [field]: e.target.value,
-                            }))
-                          }
-                        />
-                      </label>
-                    ),
-                  )}
-                </div>
-                <label htmlFor="import-file">
-                  Archivo CSV o Excel
-                  <input
-                    id="import-file"
-                    type="file"
-                    accept=".csv,.xlsx"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) void openFile(file);
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
-                {sheets.length ? (
-                  <div className="filters">
-                    <label htmlFor="import-sheet">
-                      Hoja Excel
-                      <select
-                        id="import-sheet"
-                        value={sheetId}
-                        onChange={(e) => setSheetId(e.target.value)}
-                      >
-                        {sheets.map((sheet) => (
-                          <option key={sheet.id} value={sheet.id}>
-                            {sheet.name}
-                          </option>
+                            )}
+                            {needsAcknowledgement(row) && !row.reviewed ? (
+                              <span className={styles.missing}>
+                                Tiene advertencias: revísalo con «Editar».
+                              </span>
+                            ) : null}
+                          </li>
                         ))}
-                      </select>
-                    </label>
-                    <button
-                      onClick={() => {
-                        try {
-                          const sheet = sheets.find((s) => s.id === sheetId);
-                          if (sheet)
-                            applyTable(sheet.table, "excel", sheet.name);
-                        } catch (cause) {
-                          setError(
-                            cause instanceof Error
-                              ? cause.message
-                              : "No se pudo interpretar la hoja.",
-                          );
+                      </ul>
+                      <div className={styles.actions}>
+                        <button
+                          type="button"
+                          className={styles.secondary}
+                          disabled={locked}
+                          onClick={() =>
+                            edit(
+                              (
+                                drafts.find(
+                                  (row) =>
+                                    row.flagged ||
+                                    rowErrors(row, session).length,
+                                ) ?? drafts[0]
+                              ).id,
+                            )
+                          }
+                        >
+                          Editar
+                        </button>
+                        {submit}
+                      </div>
+                    </div>
+                  ) : null}
+                </ExpenseChat>
+              </div>
+            ) : null}
+            {method === "manual" ? (
+              <>
+                <fieldset className={styles.rows} disabled={locked}>
+                  {rows.map((row, index) => {
+                    const number = index + 1;
+                    const done = completed.has(row.id);
+                    const text = `${row.description || "Sin descripción"} · ${row.spentOn || "Sin fecha"} · ${partMoney(row.amountMinor, row.currency)}`;
+                    const fields = (
+                      <ExpenseRow
+                        row={row}
+                        number={number}
+                        session={session}
+                        personal={personal}
+                        onChange={(values, financial) =>
+                          change(row.id, values, financial)
                         }
-                      }}
-                    >
-                      Preparar hoja seleccionada
-                    </button>
-                  </div>
+                      />
+                    );
+                    return (
+                      <article key={row.id}>
+                        {rows.length > 1 || done ? (
+                          <div className={styles.rowHead}>
+                            <h3>
+                              Gasto {number}
+                              {done ? " · Guardado" : ""}
+                            </h3>
+                            {!done ? (
+                              <button
+                                className={styles.link}
+                                type="button"
+                                disabled={locked || rows.length === 1}
+                                aria-label={`Quitar gasto ${number}`}
+                                onClick={() => {
+                                  setRows((current) =>
+                                    current.filter((r) => r.id !== row.id),
+                                  );
+                                  setDirty(true);
+                                }}
+                              >
+                                Quitar
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {done ? (
+                          <p>{text}</p>
+                        ) : row.imported ? (
+                          <details className={styles.folded} open={row.flagged}>
+                            <summary>
+                              <span>{text}</span>
+                              <CaretDownIcon size={18} aria-hidden="true" />
+                            </summary>
+                            <p>
+                              {row.sourceSheet ? `${row.sourceSheet} · ` : ""}
+                              Fila {row.sourceRow}
+                            </p>
+                            {fields}
+                          </details>
+                        ) : (
+                          fields
+                        )}
+                        {job?.results
+                          .filter((result) => result.rowId === row.id)
+                          .map((result) => (
+                            <p key={result.rowId}>
+                              {result.status === "persisted"
+                                ? "Gasto guardado."
+                                : `No guardado: ${result.code ?? "revisa este gasto"}.`}
+                            </p>
+                          ))}
+                      </article>
+                    );
+                  })}
+                </fieldset>
+                {open ? (
+                  <>
+                    {selected.length > 1 ? (
+                      <p className={styles.total}>
+                        {selected.length} gastos ·{" "}
+                        {(["PEN", "USD"] as const)
+                          .filter((currency) => totals[currency])
+                          .map((currency) =>
+                            formatMoney(totals[currency], currency),
+                          )
+                          .join(" · ")}
+                      </p>
+                    ) : null}
+                    <div className={styles.actions}>
+                      <button
+                        type="button"
+                        className={styles.secondary}
+                        disabled={locked || rows.length >= 200}
+                        onClick={addRow}
+                      >
+                        <PlusIcon size={18} weight="bold" aria-hidden="true" />{" "}
+                        Agregar otro gasto
+                      </button>
+                      {submit}
+                    </div>
+                  </>
                 ) : null}
-                <label htmlFor="import-paste">
-                  Pegar tabla con encabezados
-                  <textarea
-                    id="import-paste"
-                    rows={5}
-                    value={paste}
-                    maxLength={1000000}
-                    onChange={(e) => setPaste(e.target.value)}
-                    placeholder={
-                      "description\tdate\tamount\tcurrency\nCena\t2026-01-01\t100.00\tPEN"
-                    }
-                    style={{ display: "block", width: "100%" }}
-                  />
-                </label>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+        {ready && method && open ? (
+          <div className={styles.template}>
+            <p>
+              ¿Son muchos? Usa la plantilla Excel
+              {method === "ai" ? " y adjúntala aquí" : ""}
+            </p>
+            <div>
+              <a
+                className={styles.link}
+                aria-label="Descargar plantilla Excel"
+                href="/api/imports/template"
+                download="plantilla-gastos.xlsx"
+              >
+                {method === "ai" ? "Descargar plantilla" : "Descargar"}
+              </a>
+              {method === "manual" ? (
                 <button
+                  type="button"
+                  className={styles.link}
+                  disabled={locked}
+                  onClick={() => upload.current?.click()}
+                >
+                  Subir archivo
+                </button>
+              ) : null}
+              <input
+                ref={upload}
+                type="file"
+                hidden
+                aria-label="Subir plantilla Excel"
+                accept=".xlsx,.csv"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void openFile(file);
+                }}
+              />
+            </div>
+            {other && method === "manual" ? (
+              <div role="status" className={styles.other}>
+                <p>
+                  «{other.name}» no es la plantilla. El asistente IA puede
+                  interpretarlo.
+                </p>
+                <button
+                  type="button"
+                  className={styles.link}
                   onClick={() => {
-                    try {
-                      applyTable(parseCsv(paste, "\t"), "csv");
-                      setSheets([]);
-                    } catch (cause) {
-                      setError(
-                        cause instanceof Error
-                          ? cause.message
-                          : "No se pudo interpretar la tabla.",
-                      );
-                    }
+                    setChosen("ai");
+                    chatHandle.current?.attach([other]);
+                    setOther(null);
                   }}
                 >
-                  Preparar datos pegados
+                  Pasarlo al asistente IA
                 </button>
-              </fieldset>
-              <p className="hint">
-                Fechas AAAA-MM-DD; importes decimales sin símbolo ni separador
-                de miles; moneda explícita PEN o USD. Máximo 200 filas
-                candidatas por lote.
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+      {session ? (
+        <ExpenseConfirmationModal
+          open={review || uncertain}
+          locked={busy || uncertain}
+          returnFocusRef={modalReturnFocus}
+          onCancel={() => setReview(false)}
+        >
+          <h2 id="confirm-import-title" tabIndex={-1}>
+            {uncertain
+              ? "Confirmación pendiente de comprobar"
+              : selected.length === 1
+                ? "Confirmar gasto"
+                : "Confirmar gastos"}
+          </h2>
+          {uncertain ? (
+            <p>
+              La conexión se interrumpió. Reintenta la misma confirmación para
+              comprobar el resultado sin duplicar gastos.
+            </p>
+          ) : (
+            <>
+              <p>
+                Se{" "}
+                {selected.length === 1
+                  ? "agregará 1 gasto"
+                  : `agregarán ${selected.length} gastos`}{" "}
+                por {formatMoney(totals.PEN, "PEN")} y{" "}
+                {formatMoney(totals.USD, "USD")} en <strong>{spaceName}</strong>
+                .
               </p>
-              {sourceNote ? (
-                <p role="status">
-                  {sourceNote} La evidencia temporal de cada fila se limita a
-                  2.000 caracteres.
-                </p>
-              ) : null}
-              {sourceWarnings.length ? (
-                <ul>
-                  {sourceWarnings.map((warning, index) => (
-                    <li key={index}>{warning}</li>
-                  ))}
-                </ul>
-              ) : null}
-            </details>
+              <ul className={styles.summary}>
+                {selected.map((row) => (
+                  <li key={row.id}>
+                    <strong>{row.description}</strong>
+                    <span>
+                      {partMoney(row.amountMinor, row.currency)} · {row.spentOn}
+                    </span>
+                    <span>
+                      Pagado por{" "}
+                      {
+                        session.participants.find((p) => p.id === row.payerId)
+                          ?.displayName
+                      }
+                    </span>
+                    {!personal ? (
+                      <span>Reparto: {splitText(row, session)}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {error ? (
+            <p className="error" role="alert">
+              {error}
+            </p>
           ) : null}
-        </>
+          <div className="actions">
+            <button disabled={busy} onClick={() => void confirm(uncertain)}>
+              {busy
+                ? "Agregando…"
+                : uncertain
+                  ? "Reintentar la misma confirmación"
+                  : "Confirmar"}
+            </button>
+            <button
+              disabled={busy || uncertain}
+              onClick={() => setReview(false)}
+            >
+              Cancelar
+            </button>
+          </div>
+        </ExpenseConfirmationModal>
       ) : null}
-      <footer>REGISTRO DE GASTOS</footer>
-    </ExpenseEntrySurface>
+    </section>
   );
+  return onClose ? panel : <main>{panel}</main>;
 }

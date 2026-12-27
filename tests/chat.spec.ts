@@ -20,6 +20,8 @@ const taxi: ChatReply["expenses"][number] = {
   customAmounts: null,
   warnings: [],
 };
+const choose = (page: Page, name: "Manual" | "Asistente IA") =>
+  page.getByRole("button", { name: new RegExp(`^${name}`) }).click();
 async function open(
   page: Page,
   replies: (ChatReply | { status: number; error: string })[],
@@ -55,10 +57,11 @@ async function open(
     });
   });
   await page.goto("/gastos/nuevo");
+  if (enabled) await choose(page, "Asistente IA");
   return { turns, commands };
 }
 const accept = (page: Page) =>
-  page.getByRole("button", { name: "Entiendo, usar el chat" }).click();
+  page.getByRole("button", { name: "Entiendo, usar el asistente" }).click();
 const say = async (page: Page, text: string) => {
   await page.getByLabel("Mensaje", { exact: true }).fill(text);
   await page.getByRole("button", { name: "Enviar", exact: true }).click();
@@ -82,9 +85,15 @@ test("el chat avisa, prepara el borrador y nada se guarda sin revisar", async ({
   const review = page.getByRole("button", { name: "Revisar y agregar" });
   await expect(review).toBeDisabled();
   // Changes made in the form reach the assistant with the next message.
+  await page.getByRole("button", { name: "Editar", exact: true }).click();
+  await expect(
+    page.getByLabel("Descripción gasto 1", { exact: true }),
+  ).toBeFocused();
   await page
     .getByLabel("Descripción gasto 1", { exact: true })
     .fill("Taxi al hotel");
+  await choose(page, "Asistente IA");
+  await expect(page.getByText("¿En qué moneda?")).toBeVisible();
   await say(page, "Soles");
   await expect(page.getByText("Listo, revisa el taxi.")).toBeVisible();
   expect(turns[1].messages.map((m) => m.role)).toEqual([
@@ -96,9 +105,7 @@ test("el chat avisa, prepara el borrador y nada se guarda sin revisar", async ({
     description: "Taxi al hotel",
     currency: "",
   });
-  await expect(page.getByLabel("Importe gasto 1", { exact: true })).toHaveValue(
-    "80.01",
-  );
+  await expect(page.getByText("S/ 80.01")).toBeVisible();
   expect(commands).toHaveLength(0);
   await review.click();
   const modal = page.getByRole("dialog", { name: "Confirmar gasto" });
@@ -165,12 +172,15 @@ test("un fallo devuelve el mensaje y conserva el formulario", async ({
 }) => {
   await open(page, [{ status: 503, error: "El asistente no tiene saldo." }]);
   await accept(page);
+  await choose(page, "Manual");
   await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Cena");
+  await choose(page, "Asistente IA");
   await say(page, "Fueron 20 soles");
   await expect(page.getByText("El asistente no tiene saldo.")).toBeVisible();
   await expect(page.getByLabel("Mensaje", { exact: true })).toHaveValue(
     "Fueron 20 soles",
   );
+  await choose(page, "Manual");
   await expect(
     page.getByLabel("Descripción gasto 1", { exact: true }),
   ).toHaveValue("Cena");
@@ -206,7 +216,7 @@ test("sin configurar, el chat no aparece y el formulario funciona", async ({
   await expect(
     page.getByLabel("Descripción gasto 1", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Cuéntame tus gastos")).toHaveCount(0);
+  await expect(page.getByText("Asistente IA")).toHaveCount(0);
 });
 
 test("la caja de mensaje es amplia y el selector de archivos no se ve", async ({
@@ -224,4 +234,66 @@ test("la caja de mensaje es amplia y el selector de archivos no se ve", async ({
     .getByLabel("Mensaje", { exact: true })
     .boundingBox())!;
   expect(area.width).toBeGreaterThan(form.width * 0.5);
+});
+
+test("ambos métodos se ofrecen por igual y ninguno viene elegido", async ({
+  page,
+  isMobile,
+}) => {
+  await page.route("**/api/session", (r) => r.fulfill({ json: session }));
+  await page.route("**/api/chat", (r) =>
+    r.fulfill({ json: { enabled: true } }),
+  );
+  await page.goto("/gastos/nuevo");
+  const manual = page.getByRole("button", { name: /^Manual/ });
+  const ai = page.getByRole("button", { name: /^Asistente IA/ });
+  await expect(ai).toContainText("Conversa y adjunta");
+  for (const option of [manual, ai])
+    await expect(option).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByLabel("Descripción gasto 1")).toHaveCount(0);
+  await expect(page.getByLabel("Asistente IA")).toHaveCount(0);
+  const [a, b] = [(await manual.boundingBox())!, (await ai.boundingBox())!];
+  expect([b.width, b.height, b.y]).toEqual([a.width, a.height, a.y]);
+  const titles = await page
+    .locator("[aria-pressed] strong")
+    .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().y));
+  expect(titles[0]).toBe(titles[1]);
+  await ai.click();
+  await accept(page);
+  await expect(page.getByRole("button", { name: "Tomar foto" })).toBeVisible({
+    visible: isMobile,
+  });
+  await expect(page.getByText(/Arrastra tus archivos/)).toBeVisible({
+    visible: !isMobile,
+  });
+  await expect(page.getByLabel("Descripción gasto 1")).toHaveCount(0);
+});
+
+test("la plantilla adjunta no pasa por la IA; otro archivo se le puede pasar", async ({
+  page,
+}) => {
+  const { turns } = await open(page, [{ reply: "Listo", expenses: [taxi] }]);
+  await accept(page);
+  await page.getByLabel("Adjuntar fotos o archivos").setInputFiles({
+    name: "plantilla.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "descripción,fecha,importe,moneda\nCena,2026-10-30,12.00,PEN",
+    ),
+  });
+  await expect(page.getByText(/Leí la plantilla: 1 gasto/)).toBeVisible();
+  await expect(page.getByText("S/ 12.00")).toBeVisible();
+  await expect(page.getByLabel("Archivos adjuntos")).toHaveCount(0);
+  await choose(page, "Manual");
+  await page.getByLabel("Subir plantilla Excel").setInputFiles({
+    name: "banco.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Fecha,Cargo\n2026-10-30,12"),
+  });
+  await page.getByRole("button", { name: "Pasarlo al asistente IA" }).click();
+  await expect(page.getByLabel("Archivos adjuntos")).toContainText("banco.csv");
+  expect(turns).toHaveLength(0);
+  await page.getByRole("button", { name: "Enviar", exact: true }).click();
+  await expect.poll(() => turns.length).toBe(1);
+  expect(turns[0].drafts).toHaveLength(1);
 });

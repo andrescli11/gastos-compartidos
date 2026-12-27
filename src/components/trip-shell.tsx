@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import type { SessionContext } from "@/server/access-repository";
-import { TripNavigation } from "./trip-navigation";
+import { TripNavigation, useNavigationGuards } from "./trip-navigation";
 import ImportWorkspace from "./import-workspace";
 import AccountControls from "./account-controls";
 import { SpaceImage } from "./space-image";
@@ -51,14 +51,8 @@ export default function TripShell({
   const [entryOpen, setEntryOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [loggingOut, setLoggingOut] = useState(false);
-  const guards = useRef(new Set<() => boolean>());
   const entryTrigger = useRef<HTMLButtonElement>(null);
-  const register = useCallback((guard: () => boolean) => {
-    guards.current.add(guard);
-    return () => {
-      guards.current.delete(guard);
-    };
-  }, []);
+  const { register, canLeave } = useNavigationGuards();
   const expire = useCallback(() => {
     setSession(null);
     setEntryOpen(false);
@@ -94,11 +88,6 @@ export default function TripShell({
         const data = await response.json();
         if (active) {
           setSession(data);
-          // The home page links here to open the same form as the button below.
-          if (window.location.hash === "#ingresar") {
-            window.history.replaceState(null, "", window.location.pathname);
-            setEntryOpen(true);
-          }
           const pending = await recoverPending(
             data.csrfToken,
             sessionStorage,
@@ -121,7 +110,6 @@ export default function TripShell({
       active = false;
     };
   }, [entryPath, pendingScope, spaceId]);
-  const canLeave = () => [...guards.current].every((guard) => guard());
   async function logout() {
     if (!session || loggingOut || !canLeave()) return;
     setLoggingOut(true);
@@ -139,6 +127,10 @@ export default function TripShell({
       setError("No se pudo cerrar sesión. Inténtalo de nuevo.");
       setLoggingOut(false);
     }
+  }
+  function closeEntry() {
+    setEntryOpen(false);
+    requestAnimationFrame(() => entryTrigger.current?.focus());
   }
   if (loading)
     return (
@@ -245,9 +237,12 @@ export default function TripShell({
               <button
                 ref={entryTrigger}
                 className="trip-add-expense"
+                hidden={entryOpen}
                 disabled={entryRoute || loggingOut}
                 onClick={() => {
-                  if (canLeave()) setEntryOpen(true);
+                  if (!canLeave()) return;
+                  setMessage("");
+                  setEntryOpen(true);
                 }}
               >
                 <PlusIcon size={19} weight="bold" aria-hidden="true" /> Ingresar
@@ -266,22 +261,22 @@ export default function TripShell({
             {message}
           </p>
         ) : null}
-        {children}
         {entryOpen ? (
-          <ImportWorkspace
-            spaceId={spaceId}
-            spaceName={spaceName}
-            personal={personal}
-            modal
-            returnFocusRef={entryTrigger}
-            onClose={() => setEntryOpen(false)}
-            onSaved={() => {
-              setEntryOpen(false);
-              setMessage("Gastos guardados.");
-              setRevision((value) => value + 1);
-            }}
-          />
+          <div className="trip-entry">
+            <ImportWorkspace
+              spaceId={spaceId}
+              spaceName={title}
+              personal={personal}
+              onClose={closeEntry}
+              onSaved={() => {
+                closeEntry();
+                setMessage("Gastos guardados.");
+                setRevision((value) => value + 1);
+              }}
+            />
+          </div>
         ) : null}
+        {children}
       </div>
     </TripNavigation.Provider>
   );

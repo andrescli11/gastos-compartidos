@@ -1,16 +1,37 @@
 .chat {
-  border: 1px solid #cdd6c6;
-  border-radius: 10px;
-  padding: 16px;
-  margin: 0 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
-.chat h2 {
-  margin: 0 0 12px;
-  font-size: 24px;
+.chat > p {
+  margin: 0;
+}
+.notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
 }
 .notice p {
-  margin: 0 0 12px;
+  font-size: 15px;
   line-height: 1.5;
+}
+.chat button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  min-height: 46px;
+  font: inherit;
+  font-size: 16px;
+  border-radius: 7px;
+}
+.chat .primary {
+  color: #fff;
+  background: #345c46;
+  border: 1px solid #345c46;
+  font-weight: 700;
 }
 .log {
   display: flex;
@@ -22,9 +43,10 @@
 }
 .log p {
   margin: 0;
-  max-width: 85%;
+  max-width: 86%;
   padding: 10px 14px;
   border-radius: 14px;
+  font-size: 16px;
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -51,7 +73,7 @@
   gap: 8px;
   list-style: none;
   padding: 0;
-  margin: 12px 0 0;
+  margin: 0;
 }
 .files li {
   display: flex;
@@ -69,78 +91,87 @@
   white-space: nowrap;
   max-width: 220px;
 }
-.files button {
-  display: inline-flex;
+.files li button {
+  min-height: 0;
   background: none;
   color: #234b35;
   border: 0;
-  margin: 0;
   padding: 9px;
+}
+.attach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border: 1px dashed #839580;
+  border-radius: 8px;
+  padding: 16px;
+  font-size: 15px;
+  color: #45584e;
+}
+.attach[data-over="true"] {
+  background: #e5ead9;
+  border-color: #345c46;
+}
+.chat .attach button {
+  background: transparent;
+  color: #234b35;
+  border: 1px solid #839580;
+  padding: 0 16px;
+}
+.chat .attach .camera {
+  display: none;
 }
 .form {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  margin-top: 12px;
 }
 .form textarea {
   flex: 1;
   min-width: 0;
+  min-height: 46px;
+  max-height: 160px;
   margin: 0;
-  padding: 10px 12px;
+  padding: 11px 12px;
   font: inherit;
   /* Smaller text makes iPhone zoom into the field. */
   font-size: 16px;
+  line-height: 22px;
   resize: none;
+  field-sizing: content;
+  box-sizing: border-box;
   border: 1px solid #a8b8a4;
-  border-radius: 8px;
+  border-radius: 7px;
   background: #fff;
   color: inherit;
 }
-.form button {
-  flex-shrink: 0;
-  margin: 0;
-  min-height: 46px;
+.chat .form button {
+  flex: none;
+  width: 46px;
+  padding: 0;
 }
-.form .attach {
-  display: inline-flex;
-  align-items: center;
-  background: none;
-  color: #234b35;
-  border: 1px solid #a8b8a4;
-  padding: 0 11px;
-}
-.hint {
-  margin: 8px 0 0;
+.chat .hint {
   font-size: 13px;
   color: #45584e;
 }
-.drafts {
-  border-top: 1px solid #cdd6c6;
-  margin-top: 14px;
-  padding-top: 12px;
-}
-.drafts ul {
-  list-style: none;
-  padding: 0;
-  margin: 8px 0 12px;
-}
-.drafts li {
-  display: grid;
-  gap: 2px;
-  justify-content: stretch;
-  padding: 8px 0;
-}
-.missing {
-  color: #8a2c1d;
-}
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.actions .secondary {
-  background: none;
-  color: #234b35;
-  border: 1px solid #839580;
+/* Phones take photos; computers drag files. */
+@media (max-width: 760px), (hover: none) {
+  .attach {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 0;
+    border: 0;
+  }
+  .attach > span {
+    display: none;
+  }
+  .chat .attach .camera {
+    display: inline-flex;
+  }
+  .chat .attach button {
+    padding: 0 8px;
+  }
 }
