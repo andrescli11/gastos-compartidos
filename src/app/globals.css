@@ -353,6 +353,10 @@ a {
   background: #edf0e7;
   font-family: monospace;
 }
+/* Any display rule below would otherwise reveal hidden elements. */
+[hidden] {
+  display: none !important;
+}
 input[type="file"] {
   display: block;
   width: 100%;

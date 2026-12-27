@@ -91,10 +91,12 @@ const size = (files: ChatFile[]) =>
 
 export default function ExpenseChat({
   disabled,
+  personal,
   onSend,
   children,
 }: {
   disabled: boolean;
+  personal: boolean;
   /** Sends the turn together with the current form and applies the drafts. */
   onSend: (turn: Omit<ChatRequest, "drafts">) => Promise<ChatReply>;
   /** Summary of the current drafts and the button to review them. */
@@ -183,7 +185,11 @@ export default function ExpenseChat({
           <p>
             El asistente usa DeepSeek, un servicio externo que procesa y guarda
             datos en China. Le enviaremos tus mensajes, las fotos y archivos que
-            adjuntes, tu borrador y los nombres de las personas de este espacio.
+            adjuntes, tu borrador y{" "}
+            {personal
+              ? "tu nombre"
+              : "los nombres de las personas de este espacio"}
+            .
           </p>
           <p>
             Tapa los números de tarjeta o cuenta y los saldos antes de adjuntar.
@@ -214,7 +220,7 @@ export default function ExpenseChat({
           >
             <p className={styles.assistant}>
               Escríbeme un gasto o adjunta la foto de una boleta. Por ejemplo:
-              «Ayer pagué 80 soles de taxi, entre todos».
+              «Ayer pagué 80 soles de taxi{personal ? "" : ", entre todos"}».
             </p>
             {messages.map((message, index) => (
               <p

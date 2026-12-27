@@ -208,3 +208,20 @@ test("sin configurar, el chat no aparece y el formulario funciona", async ({
   ).toBeVisible();
   await expect(page.getByText("Cuéntame tus gastos")).toHaveCount(0);
 });
+
+test("la caja de mensaje es amplia y el selector de archivos no se ve", async ({
+  page,
+}) => {
+  await open(page, []);
+  await accept(page);
+  await expect(page.getByLabel("Adjuntar fotos o archivos")).toBeHidden();
+  const form = (await page
+    .locator("form")
+    .filter({ has: page.getByLabel("Mensaje", { exact: true }) })
+    .last()
+    .boundingBox())!;
+  const area = (await page
+    .getByLabel("Mensaje", { exact: true })
+    .boundingBox())!;
+  expect(area.width).toBeGreaterThan(form.width * 0.5);
+});
