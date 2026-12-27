@@ -2,6 +2,14 @@
 import { unnamed } from "./loose-people";
 import ExpenseWindow from "./expense-window";
 import styles from "./expense-entry.module.css";
+import guide from "./expense-guide.module.css";
+import {
+  ItemFields,
+  ItemList,
+  ItemPayers,
+  itemsProblem,
+  whoPays,
+} from "./expense-items";
 import { canActFor, useSpaceApi } from "./space-client";
 import Link from "next/link";
 import {
@@ -35,6 +43,14 @@ import {
   type Currency,
   type Split,
 } from "@/domain/money";
+import {
+  draftItems,
+  itemPeople,
+  itemShares,
+  settledItems,
+  type DraftItem,
+  type ExpenseItem,
+} from "@/domain/expense-items";
 import type { CurrencySummary } from "@/domain/summary";
 import type {
   ExpenseCommand,
@@ -77,6 +93,24 @@ const decimal = (value: string) => {
   const n = BigInt(value);
   return `${n / 100n}.${(n % 100n).toString().padStart(2, "0")}`;
 };
+type SplitMode = "equal" | "custom" | "items";
+/** How a saved expense was shared, as its form shows it. */
+function modeOf(
+  expense: Pick<ExpenseRecord, "items" | "splits">,
+  alone: boolean,
+): SplitMode {
+  if (alone) return "equal";
+  const own = expense.items?.filter((item) => item.participantIds.length);
+  if (!own?.length) return "custom";
+  return own.some((item) => item.participantIds.length < expense.splits.length)
+    ? "items"
+    : "equal";
+}
+const itemsOf = (expense: Pick<ExpenseRecord, "items" | "splits">) =>
+  draftItems(
+    expense.items ?? [],
+    expense.splits.map((part) => part.participantId),
+  );
 export default function ExpenseWorkspace({
   spaceId,
   spaceName,
@@ -118,7 +152,9 @@ export default function ExpenseWorkspace({
     [currency, setCurrency] = useState<Currency>("PEN");
   const [payer, setPayer] = useState(""),
     [selected, setSelected] = useState<string[]>([]),
-    [custom, setCustom] = useState(false),
+    [mode, setMode] = useState<SplitMode>("equal"),
+    [items, setItems] = useState<DraftItem[]>([]),
+    [fixing, setFixing] = useState(false),
     [parts, setParts] = useState<Record<string, string>>({}),
     [added, setAdded] = useState<string[]>([]);
   const [editing, setEditing] = useState<ExpenseRecord | null>(null),
@@ -135,6 +171,7 @@ export default function ExpenseWorkspace({
   const operationKey = useRef<string | null>(null);
   /** In a personal space there is nobody to share with. */
   const alone = context?.participants.length === 1;
+  const custom = mode === "custom";
   const showForm = !!editing || !!review;
   const hasDraft =
     !!editing &&
@@ -143,7 +180,8 @@ export default function ExpenseWorkspace({
       currency !== editing.currency ||
       payer !== editing.payerId ||
       amount !== decimal(editing.amountMinor) ||
-      !custom !== alone ||
+      mode !== modeOf(editing, !!alone) ||
+      JSON.stringify(items) !== JSON.stringify(itemsOf(editing)) ||
       selected.length !== editing.splits.length ||
       editing.splits.some(
         (part) =>
@@ -221,7 +259,8 @@ export default function ExpenseWorkspace({
             setPayer(command.payerId);
             setAmount(decimal(command.amountMinor));
             setSelected(command.splits.map((s) => s.participantId));
-            setCustom(true);
+            setItems(itemsOf(command));
+            setMode(modeOf(command, ctx.participants.length === 1));
             setParts(
               Object.fromEntries(
                 command.splits.map((s) => [
@@ -308,17 +347,44 @@ export default function ExpenseWorkspace({
     : everyone;
   let splits: Split[] = [];
   let splitError = "";
+  let itemized: ExpenseItem[] | null = null;
   try {
     const total = parseMoney(amount);
-    splits = custom
-      ? validateCustomSplit(
-          total,
-          selected.map((id) => ({
-            participantId: id,
-            amountMinor: parseMoney(parts[id] ?? ""),
-          })),
-        )
-      : equalSplit(total, selected);
+    if (items.length) {
+      const problem = itemsProblem(items, amount, (minor) =>
+        formatMoney(minor, currency),
+      );
+      if (problem) throw new Error(problem);
+      itemized = settledItems(
+        mode === "items"
+          ? items
+          : items.map((item) => ({ ...item, who: "EVERYONE", people: [] })),
+        selected,
+      );
+      if (
+        !itemized ||
+        (mode === "items" &&
+          items.some(
+            (item) => !item.extra && !itemPeople(item, selected).length,
+          ))
+      )
+        throw new Error("Falta elegir quién paga algún ítem.");
+      // Amounts written by hand do not say who had what.
+      if (custom)
+        itemized = itemized.map((item) => ({ ...item, participantIds: [] }));
+    }
+    splits =
+      mode === "items" && itemized
+        ? validateCustomSplit(total, itemShares(itemized))
+        : custom
+          ? validateCustomSplit(
+              total,
+              selected.map((id) => ({
+                participantId: id,
+                amountMinor: parseMoney(parts[id] ?? ""),
+              })),
+            )
+          : equalSplit(total, selected);
   } catch (error) {
     splitError = error instanceof Error ? error.message : "Revisa el reparto.";
   }
@@ -328,25 +394,24 @@ export default function ExpenseWorkspace({
       decimal(part.amountMinor.toString()),
     ]),
   );
-  function changeSplitMode(mode: string) {
-    const nextCustom = mode === "custom";
-    if (nextCustom) {
-      let initial: Split[] = [];
-      try {
-        initial = equalSplit(parseMoney(amount), selected);
-      } catch {}
-      setParts(
-        Object.fromEntries(
-          initial.map((part) => [
-            part.participantId,
-            decimal(part.amountMinor.toString()),
-          ]),
-        ),
-      );
-    } else {
-      setParts({});
-    }
-    setCustom(nextCustom);
+  function changeSplitMode(next: SplitMode) {
+    setParts(
+      next === "custom"
+        ? Object.fromEntries(
+            (splits.length
+              ? splits
+              : selected.map((participantId) => ({
+                  participantId,
+                  amountMinor: 0n,
+                }))
+            ).map((part) => [
+              part.participantId,
+              part.amountMinor ? decimal(part.amountMinor.toString()) : "",
+            ]),
+          )
+        : {},
+    );
+    setMode(next);
   }
   function splitStatus() {
     try {
@@ -376,7 +441,9 @@ export default function ExpenseWorkspace({
     setSelected([]);
     setAdded([]);
     setParts({});
-    setCustom(false);
+    setMode("equal");
+    setItems([]);
+    setFixing(false);
     setReview(null);
     setUncertain(false);
     operationKey.current = null;
@@ -400,6 +467,7 @@ export default function ExpenseWorkspace({
         ...s,
         amountMinor: s.amountMinor.toString(),
       })),
+      ...(itemized ? { items: itemized } : {}),
     };
     setReview(
       editing
@@ -443,7 +511,9 @@ export default function ExpenseWorkspace({
     setPayer(expense.payerId);
     setAmount(decimal(expense.amountMinor));
     setSelected(expense.splits.map((s) => s.participantId));
-    setCustom(!alone);
+    setMode(modeOf(expense, !!alone));
+    setItems(itemsOf(expense));
+    setFixing(false);
     setParts(
       Object.fromEntries(
         expense.splits.map((s) => [s.participantId, decimal(s.amountMinor)]),
@@ -643,6 +713,36 @@ export default function ExpenseWorkspace({
       </div>
     ) : null;
 
+  const itemLines = (e: Pick<ExpenseRecord, "items" | "splits">) => {
+    const lines = itemsOf(e);
+    if (!lines.length) return null;
+    const people = e.splits.map((part) => part.participantId);
+    const shared = lines.some((item) => !item.extra);
+    return (
+      <details className={guide.saved}>
+        <summary>
+          {lines.length === 1 ? "Ver 1 ítem" : `Ver los ${lines.length} ítems`}
+        </summary>
+        <ul className={guide.payerItems}>
+          {lines.map((item, index) => (
+            <li key={index}>
+              <span>
+                <strong>{item.name}</strong>
+                <span>{item.amount}</span>
+              </span>
+              {alone || !shared ? null : (
+                <span>
+                  {item.extra
+                    ? "Según lo que consumió cada uno"
+                    : whoPays(item, people, name)}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </details>
+    );
+  };
   return (
     <main className="expense-list-page">
       <p
@@ -729,6 +829,7 @@ export default function ExpenseWorkspace({
                           ))}
                       </ul>
                     )}
+                    {itemLines(review)}
                   </div>
                 )}
                 {duplicates.length && !uncertain ? (
@@ -842,10 +943,15 @@ export default function ExpenseWorkspace({
                     Tipo de reparto
                     <select
                       aria-label="Tipo de reparto"
-                      value={custom ? "custom" : "equal"}
-                      onChange={(e) => changeSplitMode(e.target.value)}
+                      value={mode}
+                      onChange={(e) =>
+                        changeSplitMode(e.target.value as SplitMode)
+                      }
                     >
                       <option value="equal">Partes iguales</option>
+                      {items.length ? (
+                        <option value="items">Por ítem</option>
+                      ) : null}
                       <option value="custom">Personalizado</option>
                     </select>
                   </label>
@@ -922,12 +1028,64 @@ export default function ExpenseWorkspace({
                     ) : null}
                   </fieldset>
                 )}
+                {items.length ? (
+                  <section
+                    className={guide.payers}
+                    aria-label="Ítems del gasto"
+                  >
+                    {fixing || (mode === "items" && !alone) ? null : (
+                      <h3>Ítems</h3>
+                    )}
+                    {fixing ? (
+                      <>
+                        <h3>Corrige los ítems</h3>
+                        <ItemFields items={items} onChange={setItems} />
+                      </>
+                    ) : mode === "items" ? (
+                      <ItemPayers
+                        items={items}
+                        everyone={formPeople
+                          .map((p) => p.id)
+                          .filter((id) => selected.includes(id))}
+                        name={name}
+                        format={(minor) => formatMoney(minor, currency)}
+                        title="¿Quién paga cada ítem?"
+                        note="Marca uno o varios para cambiar quién los paga."
+                        onChange={setItems}
+                      />
+                    ) : (
+                      <ItemList items={items} />
+                    )}
+                    <div className={styles.extras}>
+                      <button
+                        type="button"
+                        className={styles.link}
+                        onClick={() => setFixing(!fixing)}
+                      >
+                        {fixing ? "Terminar de corregir" : "Corregir ítems"}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.link}
+                        onClick={() => {
+                          if (mode === "items") changeSplitMode("custom");
+                          setItems([]);
+                          setFixing(false);
+                        }}
+                      >
+                        Quitar los ítems y dejar solo el total
+                      </button>
+                    </div>
+                  </section>
+                ) : null}
                 <p
                   id="expense-split-error"
                   role="status"
                   className={splitError ? styles.missing : undefined}
                 >
-                  {alone || !custom ? splitError : splitStatus()}
+                  {alone || !custom || items.length
+                    ? splitError
+                    : splitStatus()}
                 </p>
                 <div className={`${styles.actions} ${styles.sticky}`}>
                   <button
@@ -1111,6 +1269,7 @@ export default function ExpenseWorkspace({
                               </tr>
                             </tbody>
                           </table>
+                          {itemLines(e)}
                         </td>
                       </tr>
                     </Fragment>
@@ -1156,6 +1315,7 @@ export default function ExpenseWorkspace({
                         </div>
                       ))}
                     </dl>
+                    {itemLines(e)}
                   </div>
                   {expenseActions(e)}
                 </article>

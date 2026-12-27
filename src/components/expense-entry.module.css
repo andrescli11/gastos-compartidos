@@ -377,17 +377,17 @@ label.person {
   border-top: 1px solid #d3d9ce;
 }
 @media (min-width: 900px) {
-  .body:not([data-method=""]) {
+  .body:not([data-method=""], [data-guiding="true"]) {
     display: grid;
     grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
     grid-template-rows: auto 1fr;
     gap: 16px 28px;
   }
-  .body:not([data-method=""]) .side {
+  .body:not([data-method=""], [data-guiding="true"]) .side {
     flex-direction: column;
     flex-wrap: nowrap;
   }
-  .body:not([data-method=""]) :is(.space, .methods) {
+  .body:not([data-method=""], [data-guiding="true"]) :is(.space, .methods) {
     flex: none;
   }
   .main {
@@ -499,9 +499,6 @@ label.person {
   justify-content: space-between;
   gap: 12px;
 }
-.panel.window .drafts ul {
-  max-height: none;
-}
 /* Always at hand, however many people there are. */
 .panel.window form.main {
   border: 0;
@@ -509,6 +506,9 @@ label.person {
 }
 .panel.window .body {
   padding-bottom: 16px;
+}
+.panel.window .drafts ul {
+  max-height: none;
 }
 .panel.window .sticky {
   position: sticky;
@@ -520,4 +520,25 @@ label.person {
   .panel.window .sticky > button {
     flex: 1 1 130px;
   }
+}
+.panel.panel .place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin-top: -8px;
+  color: #45584e;
+  font-size: 15px;
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+/* While the assistant asks, there is only one column. */
+.body[data-guiding="true"] .main {
+  border: 0;
+  padding: 0;
 }

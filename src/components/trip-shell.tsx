@@ -248,7 +248,7 @@ export default function TripShell({
                 }}
               >
                 <PlusIcon size={19} weight="bold" aria-hidden="true" /> Ingresar
-                gastos
+                gasto
               </button>
             </div>
           </div>

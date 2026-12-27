@@ -450,7 +450,7 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
     stage = "private link after PIN reset";
     const aBrowser = await enter(a, viewport);
     await aBrowser.page
-      .getByRole("button", { name: "Ingresar gastos", exact: true })
+      .getByRole("button", { name: "Ingresar gasto", exact: true })
       .click();
     const description = `Browser expense ${suffix}`;
     await aBrowser.page

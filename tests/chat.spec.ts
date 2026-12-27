@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import type { ChatReply, ChatRequest } from "../src/domain/expense-chat";
+const ana = "10000000-0000-4000-8000-00000000000a";
+const bruno = "10000000-0000-4000-8000-00000000000b";
 const session = {
   role: "participant",
-  participantId: "a",
+  participantId: ana,
   participants: [
-    { id: "a", displayName: "Ana" },
-    { id: "b", displayName: "Bruno" },
+    { id: ana, displayName: "Ana" },
+    { id: bruno, displayName: "Bruno" },
   ],
   csrfToken: "A".repeat(43),
 };
@@ -15,10 +17,27 @@ const taxi: ChatReply["expenses"][number] = {
   spentOn: "2026-12-26",
   amount: "80.01",
   currency: "PEN",
-  payerId: "a",
-  beneficiaries: ["a", "b"],
-  customAmounts: null,
+  payerId: ana,
+  items: [],
+  byItem: false,
+  parts: [{ what: "todo", amount: null, who: "EVERYONE", people: [] }],
+  told: { payer: true, split: true },
   warnings: [],
+};
+const dish = (name: string, amount: string, marked = false) => ({
+  name,
+  amount,
+  marked,
+  extra: false,
+  who: "EVERYONE" as const,
+  people: [],
+});
+const lunch: ChatReply["expenses"][number] = {
+  ...taxi,
+  description: "Almuerzo",
+  amount: "100.00",
+  items: [dish("Ceviche", "40.00", true), dish("Lomo", "60.00")],
+  told: { payer: false, split: false },
 };
 const choose = (page: Page, name: "Manual" | "Asistente IA") =>
   page.getByRole("button", { name: new RegExp(`^${name}`) }).click();
@@ -29,6 +48,7 @@ async function open(
 ) {
   const turns: ChatRequest[] = [];
   const commands: Record<string, never>[] = [];
+  let rows: { id: string }[] = [];
   await page.route("**/api/session", (r) => r.fulfill({ json: session }));
   await page.route("**/api/chat", (r) => {
     if (r.request().method() === "GET") return r.fulfill({ json: { enabled } });
@@ -41,17 +61,21 @@ async function open(
   await page.route("**/api/imports**", (r) => {
     const command = r.request().postDataJSON();
     commands.push(command);
+    const confirmed = command.operation === "confirm";
+    if (!confirmed) rows = command.rows;
     return r.fulfill({
       json: {
         job: {
           id: "10000000-0000-4000-8000-000000000001",
           version: commands.length,
-          state: "preview",
+          state: confirmed ? "persisted" : "preview",
           createdAt: "2026-01-01T00:00:00Z",
           expiresAt: "2099-01-08T00:00:00Z",
           sourceType: "manual",
-          rows: command.rows,
-          results: [],
+          rows,
+          results: confirmed
+            ? rows.map((row) => ({ rowId: row.id, status: "persisted" }))
+            : [],
         },
       },
     });
@@ -67,52 +91,58 @@ const say = async (page: Page, text: string) => {
   await page.getByRole("button", { name: "Enviar", exact: true }).click();
 };
 
-test("el chat avisa, prepara el borrador y nada se guarda sin revisar", async ({
+const press = (page: Page, name: string | RegExp) =>
+  page.getByRole("button", { name, exact: true }).click();
+
+test("el asistente avisa, pregunta solo lo que falta y guarda al agregar", async ({
   page,
 }) => {
   const { turns, commands } = await open(page, [
     {
-      reply: "¿En qué moneda?",
-      expenses: [{ ...taxi, currency: "" }],
+      reply: "Me falta la moneda.",
+      expenses: [{ ...taxi, currency: "", spentOn: "" }],
     },
-    { reply: "Listo, revisa el taxi.", expenses: [taxi] },
+    { reply: "Listo, sin el hotel.", expenses: [taxi] },
   ]);
   await expect(page.getByText(/guarda datos en China/)).toBeVisible();
   await expect(page.getByLabel("Mensaje", { exact: true })).toHaveCount(0);
   await accept(page);
-  await say(page, "Ayer pagué 80.01 de taxi");
-  await expect(page.getByText("¿En qué moneda?")).toBeVisible();
-  const review = page.getByRole("button", { name: "Revisar y agregar" });
-  await expect(review).toBeDisabled();
-  // Changes made in the form reach the assistant with the next message.
-  await page.getByRole("button", { name: "Editar", exact: true }).click();
+  await say(page, "Pagué 80.01 de taxi");
   await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
-  ).toBeFocused();
-  await page
-    .getByLabel("Descripción gasto 1", { exact: true })
-    .fill("Taxi al hotel");
-  await choose(page, "Asistente IA");
-  await expect(page.getByText("¿En qué moneda?")).toBeVisible();
-  await say(page, "Soles");
-  await expect(page.getByText("Listo, revisa el taxi.")).toBeVisible();
+    page.getByRole("heading", { name: "Me faltan dos datos" }),
+  ).toBeVisible();
+  const next = page.getByRole("button", { name: "Continuar", exact: true });
+  await expect(next).toBeDisabled();
+  for (const option of ["Soles", "Dólares", "Hoy", "Ayer"])
+    await expect(page.getByRole("radio", { name: option })).not.toBeChecked();
+  await page.getByRole("radio", { name: "Soles" }).check();
+  await expect(next).toBeDisabled();
+  await page.getByRole("radio", { name: "Ayer" }).check();
+  await next.click();
+  const heading = page.getByRole("heading", { name: "Listo. ¿Lo agrego así?" });
+  await expect(heading).toBeVisible();
+  await expect(heading).toBeFocused();
+  await expect(page.getByText("S/ 40.00 o 40.01 cada uno")).toBeVisible();
+  // What was chosen by hand reaches the assistant with the next message.
+  await say(page, "Quita el hotel");
+  await expect.poll(() => turns.length).toBe(2);
   expect(turns[1].messages.map((m) => m.role)).toEqual([
     "user",
     "assistant",
     "user",
   ]);
   expect(turns[1].drafts[0]).toMatchObject({
-    description: "Taxi al hotel",
-    currency: "",
+    description: "Taxi",
+    currency: "PEN",
   });
-  await expect(page.getByText("S/ 80.01")).toBeVisible();
   expect(commands).toHaveLength(0);
-  await review.click();
-  const modal = page.getByRole("dialog", { name: "Confirmar gasto" });
-  await expect(modal).toContainText("Todos, en partes iguales");
-  expect(commands).toHaveLength(1);
+  await press(page, "Agregar gasto");
+  await expect(page.getByText("Gastos guardados.")).toBeVisible();
+  expect(commands.map((command) => command.operation)).toEqual([
+    "create",
+    "confirm",
+  ]);
   expect(commands[0]).toMatchObject({
-    operation: "create",
     rows: [
       {
         amountMinor: "8001",
@@ -120,6 +150,186 @@ test("el chat avisa, prepara el borrador y nada se guarda sin revisar", async ({
       },
     ],
   });
+});
+
+test("una boleta se confirma por pasos y cada ítem lo paga quien corresponde", async ({
+  page,
+  isMobile,
+}) => {
+  const { commands } = await open(page, [
+    { reply: "Leí la boleta.", expenses: [lunch] },
+  ]);
+  await accept(page);
+  await say(page, "Registra la boleta");
+  await expect(
+    page.getByRole("heading", { name: "Leí 2 ítems. ¿Están bien?" }),
+  ).toBeVisible();
+  await expect(page.getByText("Los 2 ítems suman el total")).toBeVisible();
+  // On a phone only the question is there, with the last answer as a note.
+  await expect(page.getByRole("log")).toBeVisible({ visible: !isMobile });
+  await expect(
+    page.getByText("Leí la boleta.").filter({ visible: true }),
+  ).toBeVisible();
+  await press(page, "Sí, está bien");
+  await expect(
+    page.getByRole("heading", { name: "¿Quiénes participaron?" }),
+  ).toBeVisible();
+  await press(page, "Continuar");
+  await expect(
+    page.getByRole("heading", { name: "¿Cómo lo repartimos?" }),
+  ).toBeVisible();
+  await press(page, /^Por ítem/);
+  // The one pointed out on the receipt comes marked, to check it.
+  await expect(page.getByRole("checkbox", { name: /Ceviche/ })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /Lomo/ })).not.toBeChecked();
+  if (isMobile) await press(page, "Elegir quién lo paga");
+  await page.getByRole("checkbox", { name: "Bruno", exact: true }).uncheck();
+  await expect(page.getByText("Entre 1", { exact: true })).toBeVisible();
+  if (isMobile) await press(page, "Listo");
+  await press(page, "Continuar");
+  await expect(
+    page.getByRole("heading", { name: "Todo listo. Revisa y agrega" }),
+  ).toBeVisible();
+  // 40 of the first one and half of the second.
+  await expect(page.getByText("S/ 70.00")).toBeVisible();
+  await expect(page.getByText("S/ 30.00")).toBeVisible();
+  await press(page, "Agregar gasto");
+  await expect.poll(() => commands.length).toBe(2);
+  expect(commands[0]).toMatchObject({
+    rows: [
+      {
+        amountMinor: "10000",
+        splits: [
+          { participantId: ana, amountMinor: "7000" },
+          { participantId: bruno, amountMinor: "3000" },
+        ],
+        items: [
+          { name: "Ceviche", amountMinor: "4000", participantIds: [ana] },
+          { name: "Lomo", amountMinor: "6000", participantIds: [ana, bruno] },
+        ],
+      },
+    ],
+  });
+});
+
+test("si los ítems no suman el total, pregunta qué es la diferencia", async ({
+  page,
+}) => {
+  const { commands } = await open(page, [
+    {
+      reply: "Listo",
+      expenses: [
+        { ...lunch, amount: "110.00", warnings: ["INCONSISTENT_TOTALS"] },
+      ],
+    },
+  ]);
+  await accept(page);
+  await say(page, "Registra la boleta");
+  await expect(
+    page.getByRole("heading", { name: "Los ítems no suman el total" }),
+  ).toBeVisible();
+  await press(page, /^Propina o servicio/);
+  await expect(page.getByText("Los 3 ítems suman el total")).toBeVisible();
+  // It can still be corrected, and never goes on while it does not add up.
+  await press(page, "Corregir");
+  await page.getByLabel("Importe de Lomo").fill("50");
+  await expect(page.getByText(/faltan S\/ 10.00/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Listo", exact: true }),
+  ).toBeDisabled();
+  await page.getByLabel("Importe de Lomo").fill("60");
+  await press(page, "Listo");
+  await press(page, "Continuar");
+  await press(page, /^En partes iguales/);
+  await expect(page.getByText("S/ 55.00 cada uno")).toBeVisible();
+  // Going back to a step only asks that step again.
+  await press(page, "Reparto, listo. Cambiar");
+  await press(page, /^Cada uno con su monto/);
+  await page.getByLabel("Monto de Tú").fill("100");
+  await expect(page.getByText(/Falta repartir S\/ 10.00/)).toBeVisible();
+  await page.getByLabel("Monto de Bruno").fill("10");
+  await press(page, "Continuar");
+  await expect(
+    page.getByRole("heading", { name: "Todo listo. Revisa y agrega" }),
+  ).toBeVisible();
+  await press(page, "Agregar gasto");
+  await expect.poll(() => commands.length).toBe(2);
+  expect(commands[0]).toMatchObject({
+    rows: [
+      {
+        warnings: [],
+        splits: [{ amountMinor: "10000" }, { amountMinor: "1000" }],
+        items: [
+          { participantIds: [] },
+          { participantIds: [] },
+          { name: "Propina o servicio", participantIds: [] },
+        ],
+      },
+    ],
+  });
+});
+
+test("todo en un mensaje: solo confirma cada paso", async ({ page }) => {
+  const { commands } = await open(page, [
+    {
+      reply: "Listo",
+      expenses: [
+        {
+          ...lunch,
+          byItem: true,
+          parts: [],
+          items: [
+            { ...lunch.items[0], who: "ONLY", people: [bruno] },
+            lunch.items[1],
+          ],
+          told: { payer: true, split: true },
+        },
+      ],
+    },
+  ]);
+  await accept(page);
+  await say(page, "Almuerzo, pagué yo, el ceviche es de Bruno");
+  await expect(
+    page.getByRole("heading", { name: "Entendí todo. Solo confírmalo" }),
+  ).toBeVisible();
+  await press(page, "Empezar");
+  await press(page, "Sí, está bien");
+  await expect(
+    page.getByRole("heading", { name: "Fueron 2 y pagaste tú. ¿Correcto?" }),
+  ).toBeVisible();
+  await press(page, "Sí, está bien");
+  await expect(
+    page.getByRole("heading", { name: "¿Cada ítem está bien asignado?" }),
+  ).toBeVisible();
+  await press(page, "Sí, está bien");
+  await press(page, "Agregar gasto");
+  await expect.poll(() => commands.length).toBe(2);
+  expect(commands[0]).toMatchObject({
+    rows: [{ splits: [{ amountMinor: "3000" }, { amountMinor: "7000" }] }],
+  });
+});
+
+test("varios gastos: completa el que falta y agrega todos", async ({
+  page,
+}) => {
+  const { commands } = await open(page, [
+    {
+      reply: "Encontré dos.",
+      expenses: [taxi, { ...taxi, description: "Peaje", spentOn: "" }],
+    },
+  ]);
+  await accept(page);
+  await say(page, "Taxi y peaje");
+  await expect(
+    page.getByRole("heading", { name: "2 gastos. A uno le falta algo" }),
+  ).toBeVisible();
+  await expect(page.getByText("Falta la fecha")).toBeVisible();
+  await press(page, "Completar «Peaje»");
+  await page.getByRole("radio", { name: "Hoy" }).check();
+  await press(page, "Listo, ver los 2");
+  await press(page, "Agregar los 2 gastos");
+  await expect.poll(() => commands.length).toBe(2);
+  expect((commands[0] as unknown as { rows: unknown[] }).rows).toHaveLength(2);
 });
 
 test("adjunta una foto reducida y un archivo, y los conserva en la conversación", async ({
@@ -175,11 +385,15 @@ test("un fallo devuelve el mensaje y conserva el formulario", async ({
   await choose(page, "Manual");
   await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Cena");
   await choose(page, "Asistente IA");
+  await expect(
+    page.getByRole("heading", { name: "Me falta un dato" }),
+  ).toBeVisible();
   await say(page, "Fueron 20 soles");
   await expect(page.getByText("El asistente no tiene saldo.")).toBeVisible();
   await expect(page.getByLabel("Mensaje", { exact: true })).toHaveValue(
     "Fueron 20 soles",
   );
+  await press(page, /^Cambiar método/);
   await choose(page, "Manual");
   await expect(
     page.getByLabel("Descripción gasto 1", { exact: true }),
@@ -191,16 +405,20 @@ test("muestra las instrucciones de un archivo como texto y cabe en pantalla", as
 }) => {
   await open(page, [
     {
-      reply: "<img src=x onerror=alert(1)> " + "a".repeat(300),
+      reply: "<img src=x onerror=alert(1)> " + ana.repeat(300),
       expenses: [{ ...taxi, description: "<b>Taxi</b>", payerId: "" }],
     },
   ]);
   await accept(page);
   await say(page, "Hola");
-  await expect(page.getByText("<img src=x")).toBeVisible();
-  await expect(page.locator("[role=log] img")).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Revisar y agregar" }),
+    page.getByText("<img src=x").filter({ visible: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText("<b>Taxi</b>").first()).toBeVisible();
+  await expect(page.locator("[role=log] img")).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "Yo" })).not.toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "Continuar", exact: true }),
   ).toBeDisabled();
   expect(
     await page.evaluate(
@@ -263,9 +481,9 @@ test("ambos métodos se ofrecen por igual y ninguno viene elegido", async ({
   await expect(page.getByRole("button", { name: "Tomar foto" })).toBeVisible({
     visible: isMobile,
   });
-  await expect(page.getByText(/Arrastra tus archivos/)).toBeVisible({
-    visible: !isMobile,
-  });
+  await expect(
+    page.getByRole("button", { name: "Adjuntar", exact: true }),
+  ).toBeVisible();
   await expect(page.getByLabel("Descripción gasto 1")).toHaveCount(0);
 });
 
@@ -281,9 +499,14 @@ test("la plantilla adjunta no pasa por la IA; otro archivo se le puede pasar", a
       "descripción,fecha,importe,moneda\nCena,2026-10-30,12.00,PEN",
     ),
   });
-  await expect(page.getByText(/Leí la plantilla: 1 gasto/)).toBeVisible();
-  await expect(page.getByText("S/ 12.00")).toBeVisible();
+  await expect(
+    page.getByText(/Leí la plantilla: 1 gasto/).filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("S/ 12.00", { exact: true }).first(),
+  ).toBeVisible();
   await expect(page.getByLabel("Archivos adjuntos")).toHaveCount(0);
+  await press(page, /^Cambiar método/);
   await choose(page, "Manual");
   await page.getByLabel("Subir plantilla Excel").setInputFiles({
     name: "banco.csv",

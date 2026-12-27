@@ -13,6 +13,7 @@ export default function LoosePeople({
   people,
   chosen,
   count,
+  question = "¿Entre cuántas personas?",
   disabled,
   onCount,
   onName,
@@ -22,6 +23,7 @@ export default function LoosePeople({
   chosen: string[];
   /** Includes the person who writes. */
   count: number;
+  question?: string;
   disabled: boolean;
   onCount: (count: number) => void;
   /** An empty name leaves that person unnamed again. */
@@ -40,7 +42,7 @@ export default function LoosePeople({
   return (
     <div className={styles.people}>
       <label htmlFor="loose-count">
-        ¿Entre cuántas personas? <span>Contándote a ti</span>
+        {question} <span>Contándote a ti</span>
       </label>
       <div className={styles.stepper}>
         <button

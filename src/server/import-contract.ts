@@ -1,3 +1,4 @@
+import type { ExpenseItem } from "../domain/expense-items.ts";
 export type ImportSourceType = "manual" | "csv" | "excel";
 export type ImportRow = {
   id: string;
@@ -7,6 +8,7 @@ export type ImportRow = {
   currency: "PEN" | "USD" | "";
   payerId: string;
   splits: { participantId: string; amountMinor: string }[];
+  items?: ExpenseItem[];
   selected: boolean;
   reviewed: boolean;
   keepBoth: boolean;
