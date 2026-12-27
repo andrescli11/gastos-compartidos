@@ -134,7 +134,7 @@ Revisar gastos → resolver advertencias → elegir modo de liquidación → si 
 - Aplicaciones nativas.
 - Integración bancaria o ejecución de pagos.
 - Tipos de cambio en vivo.
-- Notificaciones, chat, presupuestos o analítica comercial.
+- Notificaciones, mensajería entre participantes, presupuestos o analítica comercial. El chat con el asistente para ingresar gastos sí está incluido (ADR036).
 - Repartos por porcentajes o ponderaciones; los repartos personalizados se expresan como importes.
 - Edición colaborativa en tiempo real.
 

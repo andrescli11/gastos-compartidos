@@ -37,7 +37,8 @@ assert.equal(map.size, 0);
 await rememberPending(value, csrf, storage);
 const [key, saved] = [...map.entries()][0],
   envelope = JSON.parse(saved);
-envelope.ciphertext = "A" + envelope.ciphertext.slice(1);
+envelope.ciphertext =
+  (envelope.ciphertext[0] === "A" ? "B" : "A") + envelope.ciphertext.slice(1);
 map.set(key, JSON.stringify(envelope));
 assert.equal(await recoverPending(csrf, storage), null);
 await rememberPending(value, csrf, storage);

@@ -269,3 +269,15 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 **Imagen:** el navegador recorta el centro y la reduce a un JPEG de 256 píxeles, lo que descarta los metadatos de la foto, como la ubicación. PostgreSQL la guarda en `space_images`, limita su tamaño a 64 KB y solo admite JPEG. No se usa un almacenamiento externo ni direcciones públicas. Solo quien creó el espacio puede cambiarla o quitarla; solo sus miembros pueden leerla. La imagen de Adiós Yacolino sigue siendo la aprobada en ADR030, porque ese espacio no tiene dueño.
 
 **Migración y rollback:** `20261226000006_space_images.sql` es aditiva y debe aplicarse antes de publicar. La app anterior ignora la versión de imagen que añade el inicio.
+
+## ADR036 — Ingreso de gastos por chat con DeepSeek
+
+**Decisión del propietario:** «Ingresar gastos» incluye un chat donde se escribe con naturalidad y se adjuntan fotos, PDF, Excel, CSV o texto. Todo lo interpreta un modelo de DeepSeek; reemplaza al proveedor previsto en `04-ai-imports.md`. Se usa `deepseek-flash`, el modelo de su API que lee imágenes, y puede cambiarse con `DEEPSEEK_MODEL`.
+
+**Control:** el asistente solo completa el formulario existente. No tiene ninguna vía para guardar: siguen siendo obligatorios «Agregar», la revisión y «Confirmar», con las mismas validaciones de PostgreSQL. El servidor comprueba importes, fechas, moneda, personas y pagador; lo desconocido o inválido queda vacío y bloquea la confirmación. El modelo solo indica qué parte asume cada persona; todos los repartos y la comprobación de que una boleta cuadre los calcula la app con importes exactos, porque en las pruebas reales el modelo se equivocó al dividir. Los cambios hechos en el formulario se envían con el siguiente mensaje.
+
+**Privacidad:** DeepSeek declara que procesa y guarda datos en China. Antes del primer uso se muestra un aviso con lo que se envía: mensajes, adjuntos, borrador y nombres de las personas del espacio. No se envían identificadores internos. Las fotos se reducen en el dispositivo y pierden sus metadatos. Los PDF se suben con vencimiento de una hora y se borran al terminar cada respuesta. La app no guarda la conversación ni los adjuntos, y no registra su contenido ni los errores del proveedor. No se ha podido confirmar cuánto tiempo conserva DeepSeek las consultas de su API ni si las usa para entrenar.
+
+**Límites:** seis archivos y 3 MB por conversación, 60 gastos por borrador y 20 mensajes por minuto y sesión. El gasto máximo es el saldo prepagado de la cuenta de DeepSeek; no hay un presupuesto por persona.
+
+**Activación y rollback:** no hay migración. Sin `DEEPSEEK_API_KEY` el chat no aparece; quitarla lo desactiva. El corpus y los umbrales de Gate E siguen pendientes: la lectura de cada documento debe revisarse siempre.
