@@ -98,29 +98,55 @@
   border: 0;
   padding: 9px;
 }
-.attach {
+.start {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
   gap: 12px;
-  border: 1px dashed #839580;
-  border-radius: 8px;
-  padding: 16px;
+  padding: 18px;
+  border: 1px solid #cdd6c6;
+  border-radius: 10px;
+}
+.start.start.start h3 {
+  margin: 0;
+  font:
+    bold 22px Georgia,
+    serif;
+}
+.start p {
   font-size: 15px;
+  line-height: 1.5;
   color: #45584e;
 }
-.attach[data-over="true"] {
-  background: #e5ead9;
-  border-color: #345c46;
+.start > div {
+  display: flex;
+  gap: 8px;
 }
-.chat .attach button {
+.chat .start button {
+  flex: 1 1 0;
+  max-width: 220px;
   background: transparent;
   color: #234b35;
   border: 1px solid #839580;
-  padding: 0 16px;
+  padding: 0 8px;
 }
-.chat .attach .camera {
+.chat .start .camera {
+  display: none;
+}
+.chat[data-over="true"] {
+  outline: 2px dashed #345c46;
+  outline-offset: 6px;
+}
+.columns {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.chat .busy {
+  font-size: 15px;
+  color: #45584e;
+}
+.busy:empty {
   display: none;
 }
 .form {
@@ -152,26 +178,43 @@
   width: 46px;
   padding: 0;
 }
+.chat .form .clip {
+  background: transparent;
+  color: #234b35;
+  border: 1px solid #839580;
+}
 .chat .hint {
   font-size: 13px;
   color: #45584e;
 }
-/* Phones take photos; computers drag files. */
-@media (max-width: 760px), (hover: none) {
-  .attach {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    padding: 0;
-    border: 0;
-  }
-  .attach > span {
+/* Always at hand, however long the step is. */
+.columns[data-guiding="true"] ~ .form {
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0;
+  background: #fff;
+}
+/* On a phone only the question is shown: the answer comes as a note. */
+@media (max-width: 899px) {
+  .columns[data-guiding="true"] > .log {
     display: none;
   }
-  .chat .attach .camera {
-    display: inline-flex;
+}
+@media (min-width: 900px) {
+  .columns[data-guiding="true"] {
+    display: grid;
+    grid-template-columns: minmax(240px, 5fr) minmax(0, 7fr);
+    align-items: start;
+    gap: 24px;
   }
-  .chat .attach button {
-    padding: 0 8px;
+  .columns[data-guiding="true"] > .log {
+    position: sticky;
+    top: 70px;
+    max-height: 56dvh;
+  }
+}
+@media (max-width: 760px), (hover: none) {
+  .chat .start .camera {
+    display: inline-flex;
   }
 }

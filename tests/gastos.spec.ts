@@ -89,7 +89,7 @@ test("el encabezado reúne identidad y acciones accesibles según el rol", async
       ).toBeVisible();
     }
     await expect(
-      page.getByRole("button", { name: "Ingresar gastos", exact: true }),
+      page.getByRole("button", { name: "Ingresar gasto", exact: true }),
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "Saldos", exact: true }),
@@ -348,17 +348,17 @@ test("home lleva directamente al gasto inicial y no muestra la lista total en el
     page.getByRole("heading", { name: "Cena fixture", exact: true }),
   ).toBeVisible();
   await page
-    .getByRole("button", { name: "Ingresar gastos", exact: true })
+    .getByRole("button", { name: "Ingresar gasto", exact: true })
     .click();
   await expect(page).toHaveURL(/\/gastos$/);
   await expect(
-    page.getByRole("heading", { name: "Ingresar gastos", exact: true }),
+    page.getByRole("heading", { name: "Ingresar gasto", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByLabel("Descripción gasto 1", { exact: true }),
   ).toBeVisible();
   const entryModal = page.getByRole("region", {
-    name: "Ingresar gastos",
+    name: "Ingresar gasto",
     exact: true,
   });
   await expect(
@@ -955,4 +955,74 @@ test("siete importes personalizados caben y se editan en una pantalla de 320 px"
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+});
+
+test("un gasto con ítems muestra quién paga cada uno y se corrige al editar", async ({
+  page,
+  isMobile,
+}) => {
+  await mockSession(page);
+  const [one, other] = expense.splits.map((part) => part.participantId);
+  const itemized = {
+    ...expense,
+    amountMinor: "1000",
+    splits: [
+      { participantId: one, amountMinor: "700" },
+      { participantId: other, amountMinor: "300" },
+    ],
+    items: [
+      { name: "Ceviche", amountMinor: "400", participantIds: [one] },
+      { name: "Chicha", amountMinor: "600", participantIds: [one, other] },
+    ],
+  };
+  let sent: Record<string, unknown> | null = null;
+  await page.route("**/api/expenses", (route) => {
+    if (route.request().method() === "POST") {
+      sent = route.request().postDataJSON();
+      return route.fulfill({
+        json: { expense: { ...itemized, ...sent, version: 2 } },
+      });
+    }
+    return route.fulfill({ json: { expenses: [itemized] } });
+  });
+  await page.goto("/gastos");
+  await page
+    .getByRole("button", { name: /^Mostrar reparto de/ })
+    .filter({ visible: true })
+    .click();
+  await page.getByText("Ver los 2 ítems").filter({ visible: true }).click();
+  await expect(
+    page.getByText("Ceviche").filter({ visible: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Editar", exact: true })
+    .filter({ visible: true })
+    .click();
+  await expect(page.getByLabel("Tipo de reparto")).toHaveValue("items");
+  // An amount that the items do not add up to cannot be saved.
+  const save = page.getByRole("button", { name: "Revisar antes de guardar" });
+  await page.getByLabel("Importe", { exact: true }).fill("11.00");
+  await expect(save).toBeDisabled();
+  await expect(page.getByText(/faltan S\/ 1.00/)).toBeVisible();
+  await page.getByRole("button", { name: "Corregir ítems" }).click();
+  await page.getByLabel("Importe de Ceviche").fill("5");
+  await page.getByRole("button", { name: "Terminar de corregir" }).click();
+  await page.getByRole("checkbox", { name: /Ceviche/ }).check();
+  if (isMobile)
+    await page.getByRole("button", { name: "Elegir quién lo paga" }).click();
+  const picker = page.getByLabel("Ítems del gasto");
+  await picker.getByRole("checkbox", { name: "Todos", exact: true }).check();
+  if (isMobile)
+    await page.getByRole("button", { name: "Listo", exact: true }).click();
+  await save.click();
+  await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(page.getByText("Gasto guardado.")).toBeVisible();
+  expect(sent).toMatchObject({
+    amountMinor: "1100",
+    splits: [{ amountMinor: "550" }, { amountMinor: "550" }],
+    items: [
+      { name: "Ceviche", amountMinor: "500", participantIds: [one, other] },
+      { name: "Chicha", amountMinor: "600" },
+    ],
+  });
 });

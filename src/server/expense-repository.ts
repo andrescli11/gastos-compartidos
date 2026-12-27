@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { validItems, type ExpenseItem } from "../domain/expense-items.ts";
 if (typeof window !== "undefined")
   throw new Error("Módulo exclusivo del servidor.");
 
@@ -14,10 +15,18 @@ export type ExpenseRecord = {
   state: "active" | "voided";
   version: number;
   splits: ExpenseSplitRecord[];
+  /** What was bought and who pays each thing; editing without them drops them. */
+  items?: ExpenseItem[];
 };
 type ExpenseFields = Pick<
   ExpenseRecord,
-  "payerId" | "description" | "spentOn" | "amountMinor" | "currency" | "splits"
+  | "payerId"
+  | "description"
+  | "spentOn"
+  | "amountMinor"
+  | "currency"
+  | "splits"
+  | "items"
 >;
 export type ExpenseCommand =
   | ({ operation: "create" } & ExpenseFields)
@@ -135,7 +144,15 @@ function validFields(value: Record<string, unknown>): boolean {
     ids.add(id);
     total += BigInt(split.amountMinor);
   }
-  return total === BigInt(value.amountMinor);
+  return (
+    total === BigInt(value.amountMinor) &&
+    (value.items === undefined ||
+      validItems(
+        value.items,
+        value.amountMinor,
+        value.splits as ExpenseSplitRecord[],
+      ))
+  );
 }
 export function validateExpenseCommand(
   value: unknown,
@@ -152,6 +169,7 @@ export function validateExpenseCommand(
     "amountMinor",
     "currency",
     "splits",
+    "items",
   ];
   const allowed =
     value.operation === "create"
@@ -204,6 +222,7 @@ function record(value: unknown): ExpenseRecord {
       participantId: s.participantId,
       amountMinor: s.amountMinor,
     })),
+    ...(clean.items ? { items: clean.items } : {}),
   };
 }
 function safeFailure(error: unknown): never {

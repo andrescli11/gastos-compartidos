@@ -13,26 +13,32 @@ import {
 import ExpenseChat, { type ChatHandle } from "./expense-chat";
 import ExpenseConfirmationModal from "./expense-confirmation-modal";
 import ExpenseRow, {
+  chatDraft,
   chatExpense,
-  readingSplit,
   decimal,
   editable,
   equalParts,
+  guided,
+  kept,
   manualExpense,
   needsAcknowledgement,
   partMoney,
   payload,
+  recalculate,
   rowErrors,
   splitText,
   started,
   type EditableRow,
   type Session,
 } from "./expense-row";
+import ExpenseGuide from "./expense-guide";
 import LoosePeople, { unnamed } from "./loose-people";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import { parseCsv, CSV_LIMITS, CsvError, type CsvTable } from "@/domain/csv";
 import {
   CHAT_LIMITS,
+  placePeople,
+  planGroup,
   type ChatExpense,
   type ChatReply,
   type ChatRequest,
@@ -56,7 +62,12 @@ export type EntryCarry = {
   review?: boolean;
   rows: Pick<
     EditableRow,
-    "description" | "spentOn" | "amountText" | "amountMinor" | "currency"
+    | "description"
+    | "spentOn"
+    | "amountText"
+    | "amountMinor"
+    | "currency"
+    | "draftItems"
   >[];
 };
 type ConfirmCommand = {
@@ -182,6 +193,11 @@ export default function ImportWorkspace({
   const [chosen, setChosen] = useState<Method | null>(carry?.method ?? null);
   /** A file that is not the template, offered to the assistant. */
   const [other, setOther] = useState<File | null>(null);
+  /** What the guided steps suggest to write, and the assistant's last words. */
+  const [hint, setHint] = useState("");
+  const [note, setNote] = useState<{ text: string } | null>(null);
+  /** The space and the method, brought back in the middle of the steps. */
+  const [choosing, setChoosing] = useState(false);
   const chatHandle = useRef<ChatHandle>(null);
   const upload = useRef<HTMLInputElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -219,7 +235,7 @@ export default function ImportWorkspace({
     setRows((current) =>
       value.rows.map((row) => ({
         ...editable(row),
-        reading: current.find((old) => old.id === row.id)?.reading,
+        ...kept(current.find((old) => old.id === row.id)),
       })),
     );
     if (ledger.current) {
@@ -395,9 +411,12 @@ export default function ImportWorkspace({
           ...row,
           ...values,
           ...(financial ? { reviewed: false, keepBoth: false } : {}),
-          ...("splits" in values || "amountText" in values
-            ? { reading: undefined }
-            : {}),
+          // Written by hand: what the assistant worked out no longer applies.
+          ...("amountText" in values
+            ? { draftItems: [], byItem: false, parts: undefined }
+            : "splits" in values
+              ? { byItem: false, parts: undefined, among: undefined }
+              : {}),
         };
         return next.payerId && next.beneficiaries.length
           ? { ...next, notes: [] }
@@ -426,17 +445,15 @@ export default function ImportWorkspace({
           !row.custom && row.beneficiaries.length === before
             ? next
             : row.beneficiaries.map(now).filter((id) => next.includes(id));
-        const reading = row.reading && {
-          ...row.reading,
-          parts: row.reading.parts.map((part) => ({
-            ...part,
-            people: part.people.map(now),
-          })),
-        };
+        const moved = <T extends { people: string[] }>(part: T): T => ({
+          ...part,
+          people: part.people.map(now).filter((id) => next.includes(id)),
+        });
         const payerId = now(row.payerId);
         const changed = {
           ...row,
-          reading,
+          draftItems: row.draftItems.map(moved),
+          parts: row.parts?.map(moved),
           beneficiaries,
           payerId:
             !payerId || next.includes(payerId)
@@ -460,8 +477,8 @@ export default function ImportWorkspace({
           keepBoth: false,
         };
         // The assistant's split is worked out again for whoever is left.
-        return reading
-          ? { ...changed, ...readingSplit(row.amountText, reading, next) }
+        return changed.byItem || changed.parts
+          ? recalculate(changed, taking(known, ids))
           : changed;
       }),
     );
@@ -568,6 +585,43 @@ export default function ImportWorkspace({
     setDirty(true);
     setReview(false);
   }
+  /** How many they were and their names, as the person told the assistant. */
+  async function applyGroup(
+    told: NonNullable<ChatReply["group"]>,
+    expenses: ChatExpense[],
+  ) {
+    let known = ledger.current!;
+    const plan = planGroup(
+      group.current.map((id) => ({
+        id,
+        unnamed: unnamed(
+          known.participants.find((person) => person.id === id)?.displayName ??
+            "",
+        ),
+      })),
+      told,
+      expenses,
+    );
+    let created: string[] = [];
+    let extra: string[] = [];
+    if (told.names.length)
+      ({ found: created, known } = await people({ names: told.names }));
+    if (plan.missing)
+      ({ ids: extra, known } = await spare(plan.missing, known));
+    const free = [...plan.unnamed, ...extra];
+    const ids = [...new Set([...plan.named, ...created, ...free])].filter(
+      (id) => id !== known.participantId,
+    );
+    group.current = ids;
+    ledger.current = known;
+    setAccount(known);
+    setPicked(ids);
+    setCount(ids.length + 1);
+    return {
+      known: taking(known, ids),
+      expenses: expenses.map((expense) => placePeople(expense, created, free)),
+    };
+  }
   /** The model only fills this form: saving still needs Agregar and Confirmar. */
   async function sendChat(turn: Omit<ChatRequest, "drafts">) {
     if (!session || locked || adjusting) throw new Error("Espera un momento.");
@@ -575,7 +629,7 @@ export default function ImportWorkspace({
     const drafts = rows.filter((row) => !completed.has(row.id) && started(row));
     if (drafts.length > CHAT_LIMITS.expenses)
       throw new Error(
-        `El asistente trabaja con hasta ${CHAT_LIMITS.expenses} gastos a la vez. Corrige estos con «Editar».`,
+        `El asistente trabaja con hasta ${CHAT_LIMITS.expenses} gastos a la vez. Corrige estos con «Manual».`,
       );
     setBusy(true);
     setError("");
@@ -588,40 +642,53 @@ export default function ImportWorkspace({
         body: JSON.stringify({
           ...turn,
           ...(loose ? { people: chosenPeople } : {}),
-          drafts: drafts.map((row): ChatExpense => ({
-            description: row.description,
-            spentOn: row.spentOn,
-            amount: row.amountText.slice(0, 20),
-            currency: row.currency,
-            payerId: row.payerId,
-            beneficiaries: row.beneficiaries,
-            reading: row.reading,
-            customAmounts: row.custom
-              ? Object.fromEntries(
-                  row.beneficiaries.map((id) => [
-                    id,
-                    (row.customAmounts[id] ?? "").slice(0, 20),
-                  ]),
-                )
-              : null,
-            warnings: row.warnings.filter(
-              (code): code is ChatExpense["warnings"][number] =>
-                code === "NON_EXPENSE_MOVEMENT" ||
-                code === "INCONSISTENT_TOTALS",
-            ),
-          })),
+          drafts: drafts.map((row) => chatDraft(row, session)),
         } satisfies ChatRequest),
       });
-      if (drafts.length || reply.expenses.length) {
+      let known = session;
+      let expenses = reply.expenses;
+      if (reply.group && expenses.length)
+        ({ known, expenses } = await applyGroup(reply.group, expenses));
+      setNote({ text: reply.reply });
+      if (drafts.length || expenses.length) {
         const start = Math.max(0, ...saved.map((row) => row.sourceRow)) + 1;
-        const next = reply.expenses.map((item, index) =>
-          chatExpense(session, item, start + index),
-        );
+        const counted =
+          !!reply.group &&
+          (reply.group.total !== null || reply.group.names.length > 0);
+        const next = expenses.map((item, index) => {
+          const row = chatExpense(
+            known,
+            item,
+            start + index,
+            loose,
+            counted || drafts.some((draft) => draft.told.people),
+          );
+          // The same expenses in the same order keep what was confirmed.
+          const old =
+            expenses.length === drafts.length ? drafts[index] : undefined;
+          return old
+            ? {
+                ...row,
+                id: old.id,
+                told: {
+                  ...row.told,
+                  payer:
+                    row.told.payer ||
+                    (old.told.payer && old.payerId === row.payerId),
+                  split:
+                    row.told.split ||
+                    (old.told.split &&
+                      JSON.stringify(old.splits) ===
+                        JSON.stringify(row.splits)),
+                },
+              }
+            : row;
+        });
         setRows([
           ...saved,
           ...(next.length || saved.length
             ? next
-            : [manualExpense(session, start)]),
+            : [manualExpense(known, start)]),
         ]);
         setSourceType(job?.sourceType ?? "manual");
         setDirty(true);
@@ -731,7 +798,7 @@ export default function ImportWorkspace({
           !!notes.length ||
           !!row.warnings.length ||
           !!rowErrors(row, session).length;
-        return row;
+        return method === "ai" ? guided(row, session, loose) : row;
       },
     );
     setRows((current) => [...keep(current), ...next]);
@@ -740,11 +807,13 @@ export default function ImportWorkspace({
     setReview(false);
     setOther(null);
     const flagged = next.filter((row) => row.flagged).length;
-    return `Leí la plantilla: ${next.length === 1 ? "1 gasto" : `${next.length} gastos`}. ${
+    const text = `Leí la plantilla: ${next.length === 1 ? "1 gasto" : `${next.length} gastos`}. ${
       flagged
         ? `${flagged === 1 ? "Hay 1 que necesita" : `Hay ${flagged} que necesitan`} una corrección.`
         : "Revísalos y agrégalos."
     }`;
+    setNote({ text });
+    return text;
   }
   async function openFile(file: File) {
     setBusy(true);
@@ -775,13 +844,28 @@ export default function ImportWorkspace({
       method: chosen,
       rows: rows
         .filter(started)
-        .map(({ description, spentOn, amountText, amountMinor, currency }) => ({
-          description,
-          spentOn,
-          amountText,
-          amountMinor,
-          currency,
-        })),
+        .map(
+          ({
+            description,
+            spentOn,
+            amountText,
+            amountMinor,
+            currency,
+            draftItems,
+          }) => ({
+            description,
+            spentOn,
+            amountText,
+            amountMinor,
+            currency,
+            // Who paid each one belongs to the previous space.
+            draftItems: draftItems.map((item) => ({
+              ...item,
+              who: "EVERYONE" as const,
+              people: [],
+            })),
+          }),
+        ),
     });
   }
   const own = spaces?.find((space) => space.personal);
@@ -811,6 +895,7 @@ export default function ImportWorkspace({
         amountText: decimal(part!),
         amountMinor: part!,
         currency: row.currency,
+        draftItems: [],
       })),
     });
   }
@@ -844,7 +929,8 @@ export default function ImportWorkspace({
       "Idempotency-Key": key,
     };
   }
-  async function prepare() {
+  /** `direct`: everything was already reviewed step by step. */
+  async function prepare(direct = false) {
     if (adjusting) {
       setWanted(true);
       return;
@@ -864,7 +950,7 @@ export default function ImportWorkspace({
             id: job.id,
             expectedVersion: job.version,
             rows: rows.map((row) => {
-              const value = payload(row);
+              const value = payload(row, session);
               return !needsAcknowledgement(row) && row.selected
                 ? { ...value, reviewed: true }
                 : value;
@@ -874,7 +960,7 @@ export default function ImportWorkspace({
             operation: "create",
             sourceType,
             rows: rows.map((row) => {
-              const value = payload(row);
+              const value = payload(row, session);
               return !needsAcknowledgement(row) && row.selected
                 ? { ...value, reviewed: true }
                 : value;
@@ -907,6 +993,8 @@ export default function ImportWorkspace({
         setError(
           "Revisa los campos, advertencias y duplicados indicados antes de agregar los gastos.",
         );
+      } else if (direct) {
+        await save(response.job);
       } else {
         setReview(true);
       }
@@ -916,21 +1004,23 @@ export default function ImportWorkspace({
       setBusy(false);
     }
   }
-  async function confirm(retry = false) {
-    if (!session || busy || (!retry && (!job || !review))) return;
-    const operation = retry
-      ? pending
-      : job
-        ? {
-            key: crypto.randomUUID(),
-            command: {
-              operation: "confirm" as const,
-              id: job.id,
-              expectedVersion: job.version,
-            },
-          }
-        : null;
-    if (!operation) return;
+  function confirm(retry = false) {
+    if (busy || (!retry && (!job || !review))) return;
+    return save(retry ? null : job);
+  }
+  /** Without a draft it repeats the operation whose result is unknown. */
+  async function save(target: ImportJob | null) {
+    const operation = target
+      ? {
+          key: crypto.randomUUID(),
+          command: {
+            operation: "confirm" as const,
+            id: target.id,
+            expectedVersion: target.version,
+          },
+        }
+      : pending;
+    if (!session || !operation) return;
     setBusy(true);
     setError("");
     const wasUncertain = uncertain;
@@ -1015,15 +1105,6 @@ export default function ImportWorkspace({
     if (onClose) onClose();
     else router.replace(spaceId ? `/espacios/${spaceId}` : "/gastos");
   }
-  function edit(id: string) {
-    setChosen("manual");
-    requestAnimationFrame(() => {
-      const field = document.getElementById(`description-${id}`);
-      const card = field?.closest("details");
-      if (card) card.open = true;
-      field?.focus();
-    });
-  }
   const open = !job || job.state === "preview";
   // Without the assistant there is nothing to choose.
   const method: Method | null =
@@ -1080,6 +1161,23 @@ export default function ImportWorkspace({
       {busy ? "Procesando…" : "Revisar y agregar"}
     </button>
   );
+  /** The guided steps are under way: what was chosen before moves aside. */
+  const guiding = method === "ai" && open && drafts.length > 0;
+  const aside = !guiding || choosing;
+  const counter = (question?: string) =>
+    account ? (
+      <LoosePeople
+        people={account.participants.filter(
+          (person) => person.id !== account.participantId,
+        )}
+        chosen={chosenPeople}
+        question={question}
+        disabled={locked}
+        count={count}
+        onCount={changeCount}
+        onName={namePerson}
+      />
+    ) : null;
   const confirming = review || uncertain;
   const confirmTitle = uncertain
     ? "Confirmación pendiente de comprobar"
@@ -1165,7 +1263,7 @@ export default function ImportWorkspace({
     >
       <div className={styles.head}>
         <h2 id="expense-entry-title" ref={title} tabIndex={-1}>
-          {replaced ? confirmTitle : "Ingresar gastos"}
+          {replaced ? confirmTitle : "Ingresar gasto"}
         </h2>
         <button
           type="button"
@@ -1179,6 +1277,25 @@ export default function ImportWorkspace({
           <XIcon size={22} aria-hidden="true" />
         </button>
       </div>
+      {ready && !replaced && (guiding || !spaces) ? (
+        <p className={styles.place}>
+          {spaceName}
+          {guiding ? (
+            <button
+              type="button"
+              className={styles.link}
+              aria-expanded={choosing}
+              disabled={locked}
+              onClick={() => setChoosing(!choosing)}
+            >
+              {choosing ? "Ocultar" : "Cambiar"}
+              <span className={styles.hidden}>
+                {spaces ? " espacio o método" : " método de ingreso"}
+              </span>
+            </button>
+          ) : null}
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="error">
           {error}
@@ -1210,8 +1327,9 @@ export default function ImportWorkspace({
         hidden={replaced}
         className={styles.body}
         data-method={ready && peopled && method ? method : ""}
+        data-guiding={guiding}
       >
-        <div className={styles.side}>
+        <div className={styles.side} hidden={!aside}>
           {spaces ? (
             <label className={styles.space}>
               Espacio
@@ -1233,18 +1351,7 @@ export default function ImportWorkspace({
           {!ready && (loading || session) ? (
             <p role="status">Cargando…</p>
           ) : null}
-          {loose && account && !loading && open ? (
-            <LoosePeople
-              people={account.participants.filter(
-                (person) => person.id !== account.participantId,
-              )}
-              chosen={chosenPeople}
-              disabled={locked}
-              count={count}
-              onCount={changeCount}
-              onName={namePerson}
-            />
-          ) : null}
+          {loose && !loading && open && method === "manual" ? counter() : null}
           {ready && peopled && chat && open ? (
             <div
               className={styles.methods}
@@ -1266,7 +1373,14 @@ export default function ImportWorkspace({
                     disabled={locked}
                     onClick={() => {
                       setChosen(value);
+                      setChoosing(false);
                       setMessage("");
+                      if (value === "ai" && session)
+                        setRows((current) =>
+                          current.map((row) =>
+                            started(row) ? guided(row, session, loose) : row,
+                          ),
+                        );
                     }}
                   >
                     <strong>
@@ -1286,72 +1400,49 @@ export default function ImportWorkspace({
                 <ExpenseChat
                   ref={chatHandle}
                   personal={personal}
+                  loose={loose}
+                  placeholder={hint}
                   disabled={locked}
                   waiting={adjusting}
                   onSend={sendChat}
                   onTemplate={readTemplate}
                 >
                   {drafts.length ? (
-                    <div className={styles.drafts}>
-                      <h3>Borrador, sin guardar</h3>
-                      <ul>
-                        {drafts.map((row) => (
-                          <li key={row.id}>
-                            <strong>
-                              <span>
-                                {row.description || "Sin descripción"}
-                              </span>
-                              <span>
-                                {partMoney(row.amountMinor, row.currency)}
-                              </span>
-                            </strong>
-                            <span>
-                              {row.spentOn || "Sin fecha"} · Pagado por{" "}
-                              {session.participants.find(
-                                (person) => person.id === row.payerId,
-                              )?.displayName ?? "—"}
-                            </span>
-                            {!personal && row.beneficiaries.length ? (
-                              <span>Reparto: {splitText(row, session)}</span>
-                            ) : null}
-                            {[...row.notes, ...rowErrors(row, session)].map(
-                              (text) => (
-                                <span key={text} className={styles.missing}>
-                                  {text}
-                                </span>
-                              ),
-                            )}
-                            {needsAcknowledgement(row) && !row.reviewed ? (
-                              <span className={styles.missing}>
-                                Tiene advertencias: revísalo con «Editar».
-                              </span>
-                            ) : null}
-                          </li>
-                        ))}
-                      </ul>
-                      <div className={styles.actions}>
-                        <button
-                          type="button"
-                          className={styles.secondary}
-                          disabled={locked}
-                          onClick={() =>
-                            edit(
-                              (
-                                drafts.find(
-                                  (row) =>
-                                    row.flagged ||
-                                    rowErrors(row, session).length,
-                                ) ?? drafts[0]
-                              ).id,
-                            )
-                          }
-                        >
-                          Editar
-                        </button>
-                        {submit}
-                      </div>
-                      {extras}
-                    </div>
+                    <ExpenseGuide
+                      rows={drafts}
+                      session={session}
+                      personal={personal}
+                      loose={loose}
+                      people={loose ? counter("Cantidad de personas") : null}
+                      waiting={adjusting}
+                      note={note}
+                      disabled={locked}
+                      adding={busy}
+                      invalid={invalid}
+                      extras={extras}
+                      onHint={setHint}
+                      onChange={(next) => {
+                        setRows((current) =>
+                          current.map((row) =>
+                            row.id !== next.id
+                              ? row
+                              : next.payerId && next.beneficiaries.length
+                                ? { ...next, notes: [] }
+                                : next,
+                          ),
+                        );
+                        setDirty(true);
+                        setError("");
+                        setMessage("");
+                      }}
+                      onRemove={(id) => {
+                        setRows((current) =>
+                          current.filter((row) => row.id !== id),
+                        );
+                        setDirty(true);
+                      }}
+                      onAdd={() => void prepare(true)}
+                    />
                   ) : null}
                 </ExpenseChat>
               </div>
@@ -1462,7 +1553,7 @@ export default function ImportWorkspace({
             ) : null}
           </div>
         ) : null}
-        {ready && peopled && method && open ? (
+        {ready && peopled && method && open && !guiding ? (
           <div className={styles.template}>
             <p>
               ¿Son muchos? Usa la plantilla Excel

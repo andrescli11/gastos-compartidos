@@ -661,7 +661,7 @@ export default function SpacesHome() {
                   }}
                 >
                   <PlusIcon size={19} weight="bold" aria-hidden="true" />{" "}
-                  Ingresar gastos
+                  Ingresar gasto
                 </button>
               </div>
             )}

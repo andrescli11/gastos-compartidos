@@ -104,6 +104,8 @@ export default function ExpenseChat({
   disabled,
   waiting = false,
   personal,
+  loose,
+  placeholder,
   onSend,
   onTemplate,
   children,
@@ -114,11 +116,14 @@ export default function ExpenseChat({
   /** Only sending has to wait. */
   waiting?: boolean;
   personal: boolean;
+  loose: boolean;
+  /** What the current step suggests to write. */
+  placeholder: string;
   /** Sends the turn together with the current form and applies the drafts. */
   onSend: (turn: Omit<ChatRequest, "drafts">) => Promise<ChatReply>;
   /** Reads the Excel template without AI; null when the file is something else. */
   onTemplate: (file: File) => Promise<string | null>;
-  /** Summary of the current drafts and the button to review them. */
+  /** The guided steps, once there is something to complete. */
   children?: ReactNode;
 }) {
   const accepted = useSyncExternalStore(subscribe, noticeAccepted, () => false);
@@ -210,13 +215,17 @@ export default function ExpenseChat({
       setError((cause as Error).message);
     } finally {
       setBusy("");
-      requestAnimationFrame(() => area.current?.focus());
+      // On a phone this would open the keyboard over the next question.
+      if (window.matchMedia("(pointer: fine)").matches)
+        requestAnimationFrame(() => area.current?.focus());
     }
   }
+  const guiding = !!children;
 
   return (
     <section
       className={styles.chat}
+      data-over={over}
       aria-label="Asistente IA"
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes("Files")) return;
@@ -270,34 +279,81 @@ export default function ExpenseChat({
         </div>
       ) : (
         <>
-          <div
-            ref={log}
-            className={styles.log}
-            role="log"
-            aria-label="Conversación"
-            tabIndex={0}
-          >
-            <p className={styles.assistant}>
-              Cuéntame qué gastaste o adjunta una boleta, un PDF o un Excel.
-            </p>
-            {messages.map((message, index) => (
-              <p
-                key={index}
-                className={
-                  message.role === "user" ? styles.user : styles.assistant
-                }
+          <div className={styles.columns} data-guiding={guiding}>
+            {guiding ? null : (
+              <div className={styles.start}>
+                <h3>¿Qué gastaste?</h3>
+                <p>
+                  Escríbelo o adjunta la boleta. Yo completo lo que pueda y te
+                  pregunto solo lo que falte.
+                </p>
+                <div>
+                  <button
+                    type="button"
+                    className={styles.camera}
+                    disabled={locked}
+                    onClick={() => camera.current?.click()}
+                  >
+                    <CameraIcon size={20} aria-hidden="true" /> Tomar foto
+                  </button>
+                  <button
+                    type="button"
+                    disabled={locked}
+                    title="Fotos, PDF, Excel, CSV o texto"
+                    onClick={() => input.current?.click()}
+                  >
+                    <PaperclipIcon size={20} aria-hidden="true" /> Adjuntar
+                  </button>
+                </div>
+                {messages.length ? null : (
+                  <p>
+                    Puedes escribir, por ejemplo:
+                    <br />
+                    «Taxi 25 soles, ayer»
+                    <br />
+                    {personal
+                      ? "«Compras 80 soles, hoy»"
+                      : loose
+                        ? "«Cena 180 soles entre Hugo, Inés y yo»"
+                        : "«Cena 180 soles, pagué yo, entre todos»"}
+                  </p>
+                )}
+              </div>
+            )}
+            {messages.length ? (
+              <div
+                ref={log}
+                className={styles.log}
+                role="log"
+                aria-label="Conversación"
+                tabIndex={0}
               >
-                <span className={styles.hidden}>
-                  {message.role === "user" ? "Tú: " : "Asistente: "}
-                </span>
-                {message.text}
-              </p>
-            ))}
-            {busy === "thinking" ? (
-              <p className={styles.assistant}>Preparando…</p>
+                {messages.map((message, index) => (
+                  <p
+                    key={index}
+                    className={
+                      message.role === "user" ? styles.user : styles.assistant
+                    }
+                  >
+                    <span className={styles.hidden}>
+                      {message.role === "user" ? "Tú: " : "Asistente: "}
+                    </span>
+                    {message.text}
+                  </p>
+                ))}
+              </div>
             ) : null}
+            {children}
           </div>
-          {children}
+          <p role="status" className={styles.busy}>
+            {busy === "thinking"
+              ? files.length > sent
+                ? "Leyendo lo que adjuntaste…"
+                : "Preparando…"
+              : busy === "reading"
+                ? "Abriendo el archivo…"
+                : ""}
+          </p>
           {files.length ? (
             <ul className={styles.files} aria-label="Archivos adjuntos">
               {files.map((file, index) => (
@@ -318,24 +374,13 @@ export default function ExpenseChat({
               ))}
             </ul>
           ) : null}
-          <div className={styles.attach} data-over={over}>
-            <button
-              type="button"
-              className={styles.camera}
-              disabled={locked}
-              onClick={() => camera.current?.click()}
-            >
-              <CameraIcon size={20} aria-hidden="true" /> Tomar foto
-            </button>
-            <span>Arrastra tus archivos aquí o</span>
-            <button
-              type="button"
-              disabled={locked}
-              title="Fotos, PDF, Excel, CSV o texto"
-              onClick={() => input.current?.click()}
-            >
-              <PaperclipIcon size={20} aria-hidden="true" /> Adjuntar
-            </button>
+          <form
+            className={styles.form}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
             <input
               ref={input}
               type="file"
@@ -354,18 +399,20 @@ export default function ExpenseChat({
               capture="environment"
               onChange={picked}
             />
-          </div>
-          <form
-            className={styles.form}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submit();
-            }}
-          >
+            <button
+              type="button"
+              className={styles.clip}
+              disabled={locked}
+              aria-label="Adjuntar archivo"
+              title="Fotos, PDF, Excel, CSV o texto"
+              onClick={() => input.current?.click()}
+            >
+              <PaperclipIcon size={22} aria-hidden="true" />
+            </button>
             <textarea
               ref={area}
               aria-label="Mensaje"
-              placeholder="Escribe un mensaje"
+              placeholder={(guiding && placeholder) || "Escribe qué gastaste"}
               rows={1}
               maxLength={CHAT_LIMITS.message - 200}
               value={text}
@@ -400,7 +447,7 @@ export default function ExpenseChat({
             </button>
           </form>
           <p className={styles.hint}>
-            Puede equivocarse: revisa cada gasto antes de confirmar.
+            Puede equivocarse: revisa cada paso antes de agregar.
           </p>
         </>
       )}

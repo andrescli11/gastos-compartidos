@@ -7,10 +7,21 @@ import {
   type Currency,
 } from "@/domain/money";
 import {
-  readingShares,
+  chatShares,
   type ChatExpense,
-  type ChatReading,
+  type ChatPart,
 } from "@/domain/expense-chat";
+import {
+  choose,
+  draftItems,
+  draftTotal,
+  itemPeople,
+  settledItems,
+  signed,
+  validItems,
+  type DraftItem,
+  type ExpenseItem,
+} from "@/domain/expense-items";
 import type { ImportRow } from "@/server/import-contract";
 import { canActFor, today } from "./space-client";
 import styles from "./expense-entry.module.css";
@@ -32,9 +43,32 @@ export type EditableRow = ImportRow & {
   flagged: boolean;
   /** What could not be understood in the file. */
   notes: string[];
-  /** How the assistant shared it; gone once the split is changed by hand. */
-  reading?: ChatReading;
+  /** What was bought; gone once the amount or the split is typed by hand. */
+  draftItems: DraftItem[];
+  /** Each item is paid by its own people. */
+  byItem: boolean;
+  /** How the assistant shared the amounts, to work them out again. */
+  parts?: ChatPart[];
+  /** What the person said, against what the assistant supposed. */
+  told: { payer: boolean; split: boolean; people: boolean };
+  /** Who takes part, when it is not everyone in the space. */
+  among?: string[];
 };
+/** What the form cannot rebuild from the row that the server returns. */
+export const kept = (row: EditableRow | undefined) =>
+  row
+    ? {
+        draftItems: row.draftItems,
+        byItem: row.byItem,
+        parts: row.parts,
+        told: row.told,
+        among: row.among,
+      }
+    : {};
+const nothingSaid = { payer: false, split: false, people: false };
+export const equally: ChatPart[] = [
+  { what: "", amount: null, who: "EVERYONE", people: [] },
+];
 
 const manualEvidence = "Entrada manual";
 const chatEvidence = "Preparado en el chat";
@@ -66,8 +100,14 @@ export function editable(row: ImportRow): EditableRow {
   } catch {
     custom = row.splits.length > 0;
   }
+  const everyone = row.splits.map((s) => s.participantId);
+  const items = row.items ? draftItems(row.items, everyone) : [];
   return {
     ...row,
+    draftItems: items,
+    byItem:
+      custom && !!row.items?.some((item) => item.participantIds.length > 0),
+    told: nothingSaid,
     imported: row.evidence !== manualEvidence && row.evidence !== chatEvidence,
     flagged: needsAcknowledgement(row),
     notes: [],
@@ -79,8 +119,46 @@ export function editable(row: ImportRow): EditableRow {
     ),
   };
 }
-export function payload(row: EditableRow): ImportRow {
+/** The items as they are saved, or nothing if they do not explain the expense. */
+export function savedItems(
+  row: Pick<
+    EditableRow,
+    | "draftItems"
+    | "byItem"
+    | "custom"
+    | "beneficiaries"
+    | "among"
+    | "amountMinor"
+    | "splits"
+  >,
+  everyone: string[],
+): ExpenseItem[] | undefined {
+  if (!row.draftItems.length) return undefined;
+  const people = row.byItem ? (row.among ?? everyone) : row.beneficiaries;
+  const items = settledItems(
+    row.byItem
+      ? row.draftItems
+      : row.draftItems.map((item) => ({
+          ...item,
+          who: "EVERYONE",
+          people: [],
+        })),
+    people,
+  )?.map((item) =>
+    // Amounts written by hand do not say who had what.
+    row.custom && !row.byItem ? { ...item, participantIds: [] } : item,
+  );
+  return items && validItems(items, row.amountMinor, row.splits)
+    ? items
+    : undefined;
+}
+export function payload(row: EditableRow, session: Session): ImportRow {
+  const items = savedItems(
+    row,
+    session.participants.map((person) => person.id),
+  );
   return {
+    ...(items ? { items } : {}),
     id: row.id,
     description: row.description,
     spentOn: row.spentOn,
@@ -199,37 +277,180 @@ function splitFields(
       : equalParts(beneficiaries, amountText),
   };
 }
-/** The assistant's split applied to the people who take part now. */
-export function readingSplit(
-  amountText: string,
-  reading: ChatReading,
-  everyone: string[],
-) {
-  const shares = readingShares(amountText, reading, everyone);
-  return splitFields(amountText, shares.beneficiaries, shares.customAmounts);
+export const amongIds = (row: EditableRow, session: Session) =>
+  row.among ?? session.participants.map((person) => person.id);
+/** Difference between the total and the items; null when one is not an amount. */
+export function itemsGap(row: Pick<EditableRow, "draftItems" | "amountText">) {
+  if (!row.draftItems.length) return 0n;
+  const sum = draftTotal(row.draftItems);
+  const total = signed(row.amountText);
+  return sum === null || total === null ? null : total - sum;
+}
+/** The split worked out again for what the expense says now. */
+export function recalculate(row: EditableRow, session: Session): EditableRow {
+  const everyone = amongIds(row, session);
+  let amountMinor = "";
+  try {
+    amountMinor = parseMoney(row.amountText).toString();
+  } catch {}
+  const shares =
+    row.byItem || row.parts
+      ? chatShares(
+          {
+            amount: row.amountText,
+            items: row.draftItems,
+            byItem: row.byItem,
+            parts: row.parts ?? [],
+          },
+          everyone,
+        )
+      : {
+          beneficiaries: row.beneficiaries.filter((id) =>
+            everyone.includes(id),
+          ),
+          customAmounts: row.custom ? row.customAmounts : null,
+        };
+  return {
+    ...row,
+    amountMinor,
+    ...splitFields(row.amountText, shares.beneficiaries, shares.customAmounts),
+    // Correcting the items is what the warning asked for.
+    warnings:
+      row.draftItems.length && itemsGap(row) === 0n
+        ? row.warnings.filter((code) => code !== "INCONSISTENT_TOTALS")
+        : row.warnings,
+    reviewed: false,
+    keepBoth: false,
+  };
 }
 export function chatExpense(
   session: Session,
   item: ChatExpense,
   sourceRow: number,
+  loose: boolean,
+  peopleTold: boolean,
 ): EditableRow {
-  const row = manualExpense(session, sourceRow);
-  let amountMinor = "";
-  try {
-    amountMinor = parseMoney(item.amount).toString();
-  } catch {}
+  const row = recalculate(
+    {
+      ...manualExpense(session, sourceRow),
+      description: item.description,
+      spentOn: item.spentOn,
+      amountText: item.amount,
+      currency: item.currency,
+      payerId: item.payerId,
+      draftItems: item.items,
+      byItem: item.byItem,
+      parts: item.byItem ? undefined : item.parts,
+      evidence: chatEvidence,
+      warnings: item.warnings,
+      told: { ...item.told, people: loose ? peopleTold : item.told.split },
+    },
+    session,
+  );
+  // In a space, whoever pays nothing did not take part.
+  return loose ||
+    !row.beneficiaries.length ||
+    row.beneficiaries.length === session.participants.length
+    ? row
+    : narrow(row, session, row.beneficiaries);
+}
+/** Limits an expense to some people, keeping who pays what among them. */
+export function narrow(
+  row: EditableRow,
+  session: Session,
+  ids: string[],
+): EditableRow {
+  const before = amongIds(row, session);
+  const everyone = session.participants
+    .map((person) => person.id)
+    .filter((id) => ids.includes(id));
+  const again = <T extends Pick<DraftItem, "who" | "people">>(part: T): T => ({
+    ...part,
+    ...(part.who === "EVERYONE"
+      ? {}
+      : choose(
+          itemPeople(part, [...new Set([...before, ...everyone])]).filter(
+            (id) => everyone.includes(id),
+          ),
+          everyone,
+        )),
+  });
+  return recalculate(
+    {
+      ...row,
+      among:
+        everyone.length === session.participants.length ? undefined : everyone,
+      draftItems: row.draftItems.map(again),
+      parts: row.parts?.map(again),
+    },
+    session,
+  );
+}
+/** An expense from the form or the template, ready for the guided steps. */
+export function guided(
+  row: EditableRow,
+  session: Session,
+  loose: boolean,
+): EditableRow {
+  if (row.byItem || row.parts || row.custom || row.among) return row;
+  const all = session.participants.map((person) => person.id);
+  const said = { payer: true, split: true, people: true };
+  if (row.beneficiaries.length === all.length)
+    return { ...row, parts: equally, told: said };
+  if (!row.beneficiaries.length) return { ...row, told: said };
+  return loose
+    ? {
+        ...row,
+        parts: [
+          { what: "todo", amount: null, ...choose(row.beneficiaries, all) },
+        ],
+        told: said,
+      }
+    : narrow(
+        { ...row, parts: equally, told: said },
+        session,
+        row.beneficiaries,
+      );
+}
+/** The draft for the assistant, which knows everyone in the space. */
+export function chatDraft(row: EditableRow, session: Session): ChatExpense {
+  const among = amongIds(row, session);
+  const all = session.participants.map((person) => person.id);
+  const wide = <T extends Pick<DraftItem, "who" | "people">>(part: T): T =>
+    among.length === all.length
+      ? part
+      : { ...part, ...choose(itemPeople(part, among), all) };
   return {
-    ...row,
-    description: item.description,
-    spentOn: item.spentOn,
-    amountText: item.amount,
-    amountMinor,
-    currency: item.currency,
-    payerId: item.payerId,
-    ...splitFields(item.amount, item.beneficiaries, item.customAmounts),
-    evidence: chatEvidence,
-    warnings: item.warnings,
-    reading: item.reading,
+    description: row.description,
+    spentOn: row.spentOn,
+    amount: row.amountText.slice(0, 20),
+    currency: row.currency,
+    payerId: row.payerId,
+    items: row.draftItems.map(wide),
+    byItem: row.byItem,
+    parts: row.byItem
+      ? []
+      : row.parts
+        ? row.parts.map(wide)
+        : row.custom
+          ? row.beneficiaries.map((id) => ({
+              what: "su parte",
+              amount: (row.customAmounts[id] ?? "").slice(0, 20),
+              who: "ONLY" as const,
+              people: [id],
+            }))
+          : [
+              {
+                what: "todo",
+                amount: null,
+                ...choose(row.beneficiaries, all),
+              },
+            ],
+    told: { payer: row.told.payer, split: row.told.split },
+    warnings: row.warnings.filter(
+      (code): code is ChatExpense["warnings"][number] =>
+        code === "NON_EXPENSE_MOVEMENT" || code === "INCONSISTENT_TOTALS",
+    ),
   };
 }
 /** Who shares the expense, in words, for the summaries. */
@@ -292,6 +513,61 @@ function splitStatus(row: EditableRow) {
     return "Introduce importes válidos para repartir el total exacto.";
   }
 }
+/** Warnings and possible duplicates, with the checks they need. */
+export function Acknowledgement({
+  row,
+  label,
+  onChange,
+}: {
+  row: EditableRow;
+  label: string;
+  onChange: (values: Partial<EditableRow>, financial?: boolean) => void;
+}) {
+  const repeated = row.warnings.includes("DUPLICATE_IN_BATCH");
+  return (
+    <>
+      {row.warnings.length ? (
+        <ul>
+          {row.warnings.map((code) => (
+            <li key={code}>{warningText[code] ?? code}</li>
+          ))}
+        </ul>
+      ) : null}
+      {row.duplicateExpenseIds.length || repeated ? (
+        <div className="notice">
+          <p>
+            Hay posibles duplicados por fecha, importe y moneda:{" "}
+            {row.duplicateExpenseIds.length} gastos existentes
+            {repeated ? " y otras filas de este lote" : ""}. Revisa las
+            coincidencias antes de conservar ambos.
+          </p>
+          <label className={styles.check}>
+            <input
+              type="checkbox"
+              checked={row.keepBoth}
+              onChange={(e) =>
+                onChange({ keepBoth: e.target.checked, reviewed: false }, false)
+              }
+            />
+            Mantener ambos en {label}
+          </label>
+        </div>
+      ) : null}
+      {needsAcknowledgement(row) ? (
+        <label className={styles.check}>
+          <input
+            type="checkbox"
+            aria-label={`He revisado ${label}`}
+            checked={row.reviewed}
+            onChange={(e) => onChange({ reviewed: e.target.checked }, false)}
+          />
+          He revisado datos, reparto y advertencias del {label}; representa un
+          gasto.
+        </label>
+      ) : null}
+    </>
+  );
+}
 export default function ExpenseRow({
   row,
   number,
@@ -323,7 +599,6 @@ export default function ExpenseRow({
     onChange({ beneficiaries: ids, splits, customAmounts });
   }
   const errors = started(row) ? rowErrors(row, session) : [];
-  const repeated = row.warnings.includes("DUPLICATE_IN_BATCH");
   return (
     <>
       {row.notes.length ? (
@@ -420,13 +695,15 @@ export default function ExpenseRow({
             Reparto:{" "}
             {!row.beneficiaries.length
               ? "falta elegir"
-              : row.custom
-                ? "personalizado"
-                : row.beneficiaries.length === everyone.length
-                  ? everyone.length === 1
-                    ? "solo una persona"
-                    : `entre los ${everyone.length}`
-                  : splitText(row, session)}
+              : row.byItem
+                ? "por ítem"
+                : row.custom
+                  ? "personalizado"
+                  : row.beneficiaries.length === everyone.length
+                    ? everyone.length === 1
+                      ? "solo una persona"
+                      : `entre los ${everyone.length}`
+                    : splitText(row, session)}
           </span>
           <span className={styles.link}>Cambiar</span>
         </summary>
@@ -540,45 +817,7 @@ export default function ExpenseRow({
           ))}
         </ul>
       ) : null}
-      {row.warnings.length ? (
-        <ul>
-          {row.warnings.map((code) => (
-            <li key={code}>{warningText[code] ?? code}</li>
-          ))}
-        </ul>
-      ) : null}
-      {row.duplicateExpenseIds.length || repeated ? (
-        <div className="notice">
-          <p>
-            Hay posibles duplicados por fecha, importe y moneda:{" "}
-            {row.duplicateExpenseIds.length} gastos existentes
-            {repeated ? " y otras filas de este lote" : ""}. Revisa las
-            coincidencias antes de conservar ambos.
-          </p>
-          <label className={styles.check}>
-            <input
-              type="checkbox"
-              checked={row.keepBoth}
-              onChange={(e) =>
-                onChange({ keepBoth: e.target.checked, reviewed: false }, false)
-              }
-            />
-            Mantener ambos en {label}
-          </label>
-        </div>
-      ) : null}
-      {needsAcknowledgement(row) ? (
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            aria-label={`He revisado ${label}`}
-            checked={row.reviewed}
-            onChange={(e) => onChange({ reviewed: e.target.checked }, false)}
-          />
-          He revisado datos, reparto y advertencias del {label}; representa un
-          gasto.
-        </label>
-      ) : null}
+      <Acknowledgement row={row} label={label} onChange={onChange} />
     </>
   );
 }

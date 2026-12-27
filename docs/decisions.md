@@ -296,7 +296,7 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 **Revisión:** las filas de la plantilla se revisan en conjunto en la lista y en la confirmación. Solo las filas con advertencias o posibles duplicados exigen marcarse una por una. PostgreSQL conserva sus validaciones.
 
-**Asistente:** cada persona se identifica ante el modelo con un código que incluye su nombre, y el esquema solo admite esos códigos; con códigos sin nombre se observaron repartos asignados a otra persona. El modelo transcribe la boleta línea por línea, señala las marcadas a mano y la app suma. Si las líneas no dan el total, se le pide una sola relectura; si sigue sin cuadrar, el borrador queda con la advertencia que exige revisión. En una prueba con una boleta real con marcas a mano, 12 lecturas identificaron bien quién consumió menos en 11 casos, pero el importe exacto solo en 3: el reparto por marcas debe comprobarse siempre.
+**Asistente (el recorrido cambió en ADR039):** cada persona se identifica ante el modelo con un código que incluye su nombre, y el esquema solo admite esos códigos; con códigos sin nombre se observaron repartos asignados a otra persona. El modelo transcribe la boleta línea por línea, señala las marcadas a mano y la app suma. Si las líneas no dan el total, se le pide una sola relectura; si sigue sin cuadrar, el borrador queda con la advertencia que exige revisión. En una prueba con una boleta real con marcas a mano, 12 lecturas identificaron bien quién consumió menos en 11 casos, pero el importe exacto solo en 3: el reparto por marcas debe comprobarse siempre.
 
 **Activación y rollback:** no hay migración ni variables nuevas. La versión anterior puede volver a publicarse sin cambios en los datos.
 
@@ -321,3 +321,21 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 **Personas de cada gasto:** el libro de gastos sueltos reúne a todas las personas usadas alguna vez, incluidas las «Persona N» sin uso que quedan al ponerles nombre. Por eso, al editar un gasto suelto y en su reparto solo aparecen las personas de ese gasto; las demás con nombre se agregan desde una lista. En Saldos solo aparece quien tiene algún movimiento. Es un cambio de presentación: no se borra ni se une a nadie.
 
 **Migración y rollback:** `20261227000000_loose_expenses.sql` y `20261227000001_unnamed_people.sql` son aditivas y deben aplicarse antes de publicar. La app anterior mostraría el libro como un espacio más.
+
+## ADR039 — Asistente guiado e ítems de cada gasto
+
+**Decisión del propietario:** el asistente guía por pasos: Gasto, Personas y Reparto. Se puede dar todo en un mensaje, pero cada paso se confirma. Solo pregunta lo que falta y nada viene elegido cuando no se dijo. Un gasto sin ítems se resume en una pantalla y señala lo que se supuso. En móvil se ve solo la pregunta actual, con la última respuesta como nota; en escritorio, la conversación queda al lado.
+
+**Confirmación (reemplaza la de ADR036 y ADR037 para el asistente):** el último paso muestra gasto, personas y reparto, y «Agregar gasto» lo guarda. No hay otra pantalla de confirmación. Cambiar algo vuelve a pedir solo el paso afectado. Las advertencias y los posibles duplicados todavía exigen marcarse. El método Manual y la plantilla en Manual conservan su confirmación.
+
+**Ítems:** de una boleta se identifican los ítems y el total. Si no suman lo mismo no se puede seguir: se pregunta si la diferencia es propina o servicio, un descuento, un ítem que falta o sobra, o un total mal leído. También se puede seguir solo con el total. «Por ítem» reemplaza a «Algunos no consumieron todo» y permite elegir quién paga uno o varios ítems.
+
+**Cálculo:** la app calcula con céntimos enteros; el modelo no reparte. Propina, servicio y descuento se reparten en proporción a lo que consumió cada uno. Los céntimos sobrantes se asignan al final por el mayor resto, así que las partes suman siempre el total. Los toques en los controles no consultan al modelo.
+
+**Datos:** `expenses.items` guarda nombre, importe y quiénes pagan cada ítem. Es opcional. PostgreSQL exige que sumen el importe del gasto y que sus personas estén en el reparto. El reparto oficial sigue siendo `expense_splits`: saldos y liquidación no leen los ítems. Los ven las mismas personas que ven el gasto. Un ítem sin personas es propina o descuento o, si ninguno tiene, un detalle informativo. Una edición sin ítems los quita.
+
+**Personas sin nombre:** en un gasto suelto el asistente propone cuántas fueron y qué nombres se dijeron; la app crea o quita a esas personas y sustituye las referencias. Todo sigue limitado al libro privado de su titular.
+
+**Límite conocido:** la lectura de una boleta larga varía. En las pruebas con una de 28 ítems, a veces faltó uno o se leyeron 5 marcados en vez de 6. Por eso la suma se comprueba y los marcados se revisan antes de seguir.
+
+**Migración y rollback:** `20261228000000_expense_items.sql` es aditiva y debe aplicarse antes de publicar. La app anterior funciona con ella, pero al editar un gasto con ítems los quitaría; el importe y el reparto se conservan.

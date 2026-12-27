@@ -206,7 +206,8 @@ export function createApi(deps: ApiDependencies) {
           context: await deps.payments.mutate(session, key, command),
         });
       }
-      const body = await readJson(request);
+      // Up to 100 items with their people.
+      const body = await readJson(request, 262144);
       validateExpenseCommand(body);
       const idempotencyKey = request.headers.get("idempotency-key");
       if (!idempotencyKey) throw new PersistenceError("INVALID_INPUT");

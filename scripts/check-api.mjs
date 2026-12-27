@@ -178,9 +178,13 @@ await check(
   "mutate",
   415,
 );
-await check(request("/api/expenses", "POST", "x".repeat(66000)), "mutate", 413);
 await check(
-  request("/api/expenses", "POST", "{}", { "Content-Length": "66000" }),
+  request("/api/expenses", "POST", "x".repeat(263000)),
+  "mutate",
+  413,
+);
+await check(
+  request("/api/expenses", "POST", "{}", { "Content-Length": "263000" }),
   "mutate",
   413,
 );
