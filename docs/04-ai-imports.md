@@ -37,7 +37,7 @@ Límites iniciales: 10 archivos por importación, 15 MB por archivo, 25 megapíx
 
 ### Excel y CSV
 
-El parser produce primero una tabla neutral determinística. La IA solo interpreta encabezados, formatos o fragmentos ambiguos necesarios; no recibe el archivo completo si no hace falta.
+La plantilla de la app se lee sin IA (ADR037). Para los demás archivos, el parser produce primero una tabla neutral determinística. La IA solo interpreta encabezados, formatos o fragmentos ambiguos necesarios; no recibe el archivo completo si no hace falta.
 
 ### Imágenes
 
@@ -77,7 +77,7 @@ Independiente del modelo:
 - Coherencia de signo, tipo de movimiento y totales.
 - Campos obligatorios presentes antes de persistir.
 
-La confianza declarada por el modelo no se considera probabilidad calibrada. Inicialmente todos los candidatos requieren revisión.
+La confianza declarada por el modelo no se considera probabilidad calibrada. Todos los candidatos requieren revisión. Las filas de la plantilla se revisan en conjunto; las que tienen advertencias o posibles duplicados, una por una (ADR037).
 
 ## 8. Previsualización
 

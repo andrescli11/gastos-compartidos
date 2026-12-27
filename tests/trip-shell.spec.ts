@@ -59,7 +59,7 @@ async function open(page: Page) {
   await page
     .getByRole("button", { name: "Ingresar gastos", exact: true })
     .click();
-  const dialog = page.getByRole("dialog", {
+  const dialog = page.getByRole("region", {
     name: "Ingresar gastos",
     exact: true,
   });
@@ -166,23 +166,18 @@ test("Las URLs del viaje conservan la vista y el encabezado persiste", async ({
   expect(geometry.sticky).toBe("sticky");
 });
 
-test("el modal conserva filtros, protege cambios y devuelve foco al cerrar", async ({
+test("el ingreso se abre en la página, conserva filtros, protege cambios y devuelve foco al cerrar", async ({
   page,
-  isMobile,
 }) => {
   await mock(page);
   await page.goto("/gastos");
   await page.getByLabel("Buscar y filtrar", { exact: true }).click();
   await page.getByLabel("Buscar", { exact: true }).fill("taxi");
   const dialog = await open(page);
-  expect(await page.evaluate(() => document.body.style.overflow)).toBe(
-    "hidden",
-  );
-  if (isMobile) {
-    const size = await dialog.boundingBox();
-    expect(size!.x).toBe(0);
-    expect(size!.width).toBe(await page.evaluate(() => innerWidth));
-  }
+  await expect(
+    page.getByRole("heading", { name: "Ingresar gastos", exact: true }),
+  ).toBeFocused();
+  await expect(page.getByLabel("Buscar", { exact: true })).toBeVisible();
   await page
     .getByLabel("Descripción gasto 1", { exact: true })
     .fill("Sin guardar");
@@ -193,16 +188,12 @@ test("el modal conserva filtros, protege cambios y devuelve foco al cerrar", asy
     page.getByLabel("Descripción gasto 1", { exact: true }),
   ).toHaveValue("Sin guardar");
   page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: "Cancelar", exact: true }).click();
+  await page.getByRole("button", { name: "Cerrar registro de gastos" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByLabel("Buscar", { exact: true })).toHaveValue("taxi");
   await expect(
     page.getByRole("button", { name: "Ingresar gastos", exact: true }),
   ).toBeFocused();
-  expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
-  await open(page);
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("revisión y confirmación comparten un solo modal; guardar actualiza la vista", async ({
@@ -219,7 +210,7 @@ test("revisión y confirmación comparten un solo modal; guardar actualiza la vi
   await open(page);
   await fill(page);
   await page
-    .getByRole("button", { name: "Añadir otro gasto", exact: true })
+    .getByRole("button", { name: "Agregar otro gasto", exact: true })
     .click();
   await expect(
     page.getByLabel("Descripción gasto 2", { exact: true }),
@@ -227,7 +218,9 @@ test("revisión y confirmación comparten un solo modal; guardar actualiza la vi
   await page
     .getByRole("button", { name: "Quitar gasto 2", exact: true })
     .click();
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   const confirmation = page.getByRole("dialog", {
     name: "Confirmar gasto",
     exact: true,
@@ -241,7 +234,9 @@ test("revisión y confirmación comparten un solo modal; guardar actualiza la vi
   await expect(
     page.getByLabel("Descripción gasto 1", { exact: true }),
   ).toHaveValue("Cena compartida");
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   const before = reads;
   await confirmation
     .getByRole("button", { name: "Confirmar", exact: true })
@@ -263,7 +258,9 @@ test("un resultado incierto se recupera al refrescar y reintenta la misma clave"
   await page.goto("/pagos");
   await open(page);
   await fill(page);
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Confirmación pendiente de comprobar" }),
@@ -328,7 +325,9 @@ test("editar un gasto protege navegación, alta y cierre de sesión", async ({
   await page
     .getByRole("button", { name: "Ingresar gastos", exact: true })
     .click();
-  await expect(page.locator(".expense-entry-dialog")).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Ingresar gastos" }),
+  ).toHaveCount(0);
   await page
     .getByRole("button", { name: "Cerrar sesión", exact: true })
     .click();
@@ -348,7 +347,9 @@ test("una sesión vencida en el modal retira también el contenido subyacente", 
   await page.goto("/gastos");
   await open(page);
   await fill(page);
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   await expect(page.locator(".trip-header")).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
@@ -398,10 +399,12 @@ test("descartar una edición para ingresar gastos limpia el editor anterior", as
   await page
     .getByRole("button", { name: "Ingresar gastos", exact: true })
     .click();
-  await expect(page.locator(".expense-entry-dialog")).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Ingresar gastos" }),
+  ).toHaveCount(0);
   page.once("dialog", (d) => d.accept());
   await open(page);
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Cerrar registro de gastos" }).click();
   await expect(
     page.getByRole("heading", { name: "Editar gasto", exact: true }),
   ).toHaveCount(0);
@@ -441,7 +444,9 @@ test("una lectura anterior no sobrescribe los gastos recargados después de guar
   await expect.poll(() => reads).toBe(1);
   await open(page);
   await fill(page);
-  await page.getByRole("button", { name: "Agregar", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Revisar y agregar", exact: true })
+    .click();
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Gasto actualizado", exact: true }),

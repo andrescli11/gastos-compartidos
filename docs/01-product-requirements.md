@@ -94,11 +94,11 @@ Campos mínimos: descripción, fecha, importe, moneda, pagador y uno o más part
 
 ### Registrar un gasto
 
-Ingresar → dashboard → «Ingresar gastos» → completar uno o varios gastos y su reparto → «Agregar» → modal → «Confirmar» → ver resultado. «Cancelar» en el modal conserva los campos; en el formulario vuelve al dashboard sin registrar gastos nuevos.
+Ingresar → dashboard → «Ingresar gastos» → elegir «Manual» o «Asistente IA» → completar uno o varios gastos y su reparto → «Revisar y agregar» → modal → «Confirmar» → ver resultado. «Cancelar» en el modal conserva los campos; la X cierra el panel sin registrar gastos nuevos y pide confirmación si hay cambios.
 
 ### Importar gastos
 
-Abrir enlace → dashboard → «Ingresar gastos» → elegir lote o archivo → cargar archivo → procesar → revisar candidatos junto a su evidencia → corregir y asignar beneficiarios → confirmar selección → ver resultado por fila y totales PEN/USD.
+Abrir enlace → dashboard → «Ingresar gastos» → «Manual» → descargar la plantilla y subirla llena, o adjuntar cualquier archivo al «Asistente IA» → revisar candidatos junto a su evidencia → corregir y asignar beneficiarios → confirmar selección → ver resultado por fila y totales PEN/USD.
 
 ### Liquidar el viaje
 

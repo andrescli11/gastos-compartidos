@@ -1,11 +1,19 @@
 "use client";
-import { PaperclipIcon, XIcon } from "@phosphor-icons/react";
+import {
+  ArrowUpIcon,
+  CameraIcon,
+  PaperclipIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import {
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   useSyncExternalStore,
+  type ChangeEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import {
   CHAT_LIMITS,
@@ -89,16 +97,24 @@ async function readFile(file: File): Promise<ChatFile> {
 const size = (files: ChatFile[]) =>
   files.reduce((sum, file) => sum + Math.ceil((file.data.length * 3) / 4), 0);
 
+export type ChatHandle = { attach: (files: File[]) => void };
+
 export default function ExpenseChat({
+  ref,
   disabled,
   personal,
   onSend,
+  onTemplate,
   children,
 }: {
+  /** Lets the manual form hand over a file that is not the template. */
+  ref?: Ref<ChatHandle>;
   disabled: boolean;
   personal: boolean;
   /** Sends the turn together with the current form and applies the drafts. */
   onSend: (turn: Omit<ChatRequest, "drafts">) => Promise<ChatReply>;
+  /** Reads the Excel template without AI; null when the file is something else. */
+  onTemplate: (file: File) => Promise<string | null>;
   /** Summary of the current drafts and the button to review them. */
   children?: ReactNode;
 }) {
@@ -111,7 +127,9 @@ export default function ExpenseChat({
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<"" | "reading" | "thinking">("");
   const [error, setError] = useState("");
+  const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const locked = disabled || !!busy;
@@ -126,6 +144,16 @@ export default function ExpenseChat({
     try {
       const next = [...files];
       for (const file of list) {
+        const read = /\.(xlsx|csv)$/i.test(file.name)
+          ? await onTemplate(file)
+          : null;
+        if (read) {
+          setMessages((current) => [
+            ...current,
+            { role: "assistant", text: read },
+          ]);
+          continue;
+        }
         if (next.length >= CHAT_LIMITS.files)
           throw new Error(
             `Puedes adjuntar hasta ${CHAT_LIMITS.files} archivos por conversación.`,
@@ -141,6 +169,12 @@ export default function ExpenseChat({
     } finally {
       setBusy("");
     }
+  }
+  useImperativeHandle(ref, () => ({ attach: (list) => void attach(list) }));
+  function picked(event: ChangeEvent<HTMLInputElement>) {
+    const list = [...(event.target.files ?? [])];
+    event.target.value = "";
+    void attach(list);
   }
   async function submit() {
     const attached = files.slice(sent);
@@ -178,8 +212,29 @@ export default function ExpenseChat({
   }
 
   return (
-    <section className={styles.chat} aria-labelledby="expense-chat-title">
-      <h2 id="expense-chat-title">Cuéntame tus gastos</h2>
+    <section
+      className={styles.chat}
+      aria-label="Asistente IA"
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+          setOver(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setOver(false);
+        void attach([...event.dataTransfer.files]);
+      }}
+    >
+      {error ? (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      ) : null}
       {!accepted && !dismissed ? (
         <div className={styles.notice}>
           <p>
@@ -193,10 +248,11 @@ export default function ExpenseChat({
           </p>
           <p>
             Tapa los números de tarjeta o cuenta y los saldos antes de adjuntar.
-            Si prefieres no usarlo, registra tus gastos en el formulario.
+            Si prefieres no usarlo, elige «Manual».
           </p>
           <button
             type="button"
+            className={styles.primary}
             onClick={() => {
               try {
                 localStorage.setItem(noticeKey, "si");
@@ -206,7 +262,7 @@ export default function ExpenseChat({
               requestAnimationFrame(() => area.current?.focus());
             }}
           >
-            Entiendo, usar el chat
+            Entiendo, usar el asistente
           </button>
         </div>
       ) : (
@@ -219,8 +275,7 @@ export default function ExpenseChat({
             tabIndex={0}
           >
             <p className={styles.assistant}>
-              Escríbeme un gasto o adjunta la foto de una boleta. Por ejemplo:
-              «Ayer pagué 80 soles de taxi{personal ? "" : ", entre todos"}».
+              Cuéntame qué gastaste o adjunta una boleta, un PDF o un Excel.
             </p>
             {messages.map((message, index) => (
               <p
@@ -240,11 +295,6 @@ export default function ExpenseChat({
             ) : null}
           </div>
           {children}
-          {error ? (
-            <p role="alert" className="error">
-              {error}
-            </p>
-          ) : null}
           {files.length ? (
             <ul className={styles.files} aria-label="Archivos adjuntos">
               {files.map((file, index) => (
@@ -265,13 +315,24 @@ export default function ExpenseChat({
               ))}
             </ul>
           ) : null}
-          <form
-            className={styles.form}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submit();
-            }}
-          >
+          <div className={styles.attach} data-over={over}>
+            <button
+              type="button"
+              className={styles.camera}
+              disabled={locked}
+              onClick={() => camera.current?.click()}
+            >
+              <CameraIcon size={20} aria-hidden="true" /> Tomar foto
+            </button>
+            <span>Arrastra tus archivos aquí o</span>
+            <button
+              type="button"
+              disabled={locked}
+              title="Fotos, PDF, Excel, CSV o texto"
+              onClick={() => input.current?.click()}
+            >
+              <PaperclipIcon size={20} aria-hidden="true" /> Adjuntar
+            </button>
             <input
               ref={input}
               type="file"
@@ -279,27 +340,30 @@ export default function ExpenseChat({
               multiple
               aria-label="Adjuntar fotos o archivos"
               accept="image/*,.pdf,.xlsx,.csv,.txt"
-              onChange={(event) => {
-                const list = [...(event.target.files ?? [])];
-                event.target.value = "";
-                void attach(list);
-              }}
+              onChange={picked}
             />
-            <button
-              type="button"
-              className={styles.attach}
-              disabled={locked}
-              aria-label="Adjuntar"
-              title="Fotos, PDF, Excel, CSV o texto"
-              onClick={() => input.current?.click()}
-            >
-              <PaperclipIcon size={22} aria-hidden="true" />
-            </button>
+            <input
+              ref={camera}
+              type="file"
+              hidden
+              aria-label="Tomar una foto"
+              accept="image/*"
+              capture="environment"
+              onChange={picked}
+            />
+          </div>
+          <form
+            className={styles.form}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
             <textarea
               ref={area}
               aria-label="Mensaje"
               placeholder="Escribe un mensaje"
-              rows={2}
+              rows={1}
               maxLength={CHAT_LIMITS.message - 200}
               value={text}
               onChange={(event) => setText(event.target.value)}
@@ -323,9 +387,11 @@ export default function ExpenseChat({
               }}
             />
             <button
+              aria-label="Enviar"
+              title="Enviar"
               disabled={locked || (!text.trim() && files.length === sent)}
             >
-              Enviar
+              <ArrowUpIcon size={22} weight="bold" aria-hidden="true" />
             </button>
           </form>
           <p className={styles.hint}>

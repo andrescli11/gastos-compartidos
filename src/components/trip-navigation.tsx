@@ -1,5 +1,11 @@
 "use client";
-import { createContext, useContext, useEffect, useRef } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+} from "react";
 type Navigation = {
   revision: number;
   register: (guard: () => boolean) => () => void;
@@ -19,4 +25,20 @@ export function useTripNavigationGuard(guard: () => boolean) {
 }
 export function useTripNavigation() {
   return useContext(TripNavigation);
+}
+
+/** For the page that provides the navigation: asks every open form before leaving. */
+export function useNavigationGuards() {
+  const guards = useRef(new Set<() => boolean>());
+  const register = useCallback((guard: () => boolean) => {
+    guards.current.add(guard);
+    return () => {
+      guards.current.delete(guard);
+    };
+  }, []);
+  const canLeave = useCallback(
+    () => [...guards.current].every((guard) => guard()),
+    [],
+  );
+  return { register, canLeave };
 }

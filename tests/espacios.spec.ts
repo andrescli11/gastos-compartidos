@@ -450,17 +450,89 @@ test("ingresar gastos es la misma acción desde el inicio y desde un espacio", a
   await expect(action).toBeVisible();
   expect(await look()).toEqual(inSpace);
   await action.click();
-  await page
-    .getByRole("dialog")
-    .getByRole("link", { name: spaces[2].name, exact: true })
-    .click();
-  await expect(entry).toBeVisible();
-  await expect(page.locator("dialog[open]")).toHaveCount(1);
-  await expect(page).toHaveURL("/espacios/" + spaces[2].id);
-  await page.getByRole("button", { name: "Cancelar", exact: true }).click();
+  // It opens on the home page itself, with the space as one more field.
+  await expect(entry).toBeFocused();
+  await expect(page).toHaveURL("/");
+  await expect(action).toBeHidden();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Mis gastos", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Cerrar registro de gastos" }).click();
   await expect(entry).toBeHidden();
   await expect(action).toBeFocused();
-  await page.reload();
-  await expect(action).toBeVisible();
-  await expect(entry).toBeHidden();
+});
+
+test("cambiar de espacio conserva lo escrito y usa las personas del nuevo", async ({
+  page,
+}) => {
+  await page.route("**/api/spaces**", (route) =>
+    route.fulfill({ json: home() }),
+  );
+  await page.route("**/api/session", (route) => {
+    const shared = route.request().headers()["x-space-id"] === spaces[2].id;
+    return route.fulfill({
+      json: {
+        role: "participant",
+        participantId: own,
+        csrfToken: csrf,
+        participants: [
+          { id: own, displayName: "Dueña" },
+          ...(shared ? [{ id: friend, displayName: "Amigo" }] : []),
+        ],
+      },
+    });
+  });
+  const saved: { space: string; command: Record<string, never> }[] = [];
+  await page.route("**/api/imports**", (route) => {
+    const command = route.request().postDataJSON();
+    saved.push({ space: route.request().headers()["x-space-id"], command });
+    return route.fulfill({
+      json: {
+        job: {
+          id: "10000000-0000-4000-8000-000000000001",
+          version: 1,
+          state: "preview",
+          createdAt: "2026-01-01T00:00:00Z",
+          expiresAt: "2099-01-08T00:00:00Z",
+          sourceType: "manual",
+          rows: command.rows,
+          results: [],
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Ingresar gastos", exact: true })
+    .click();
+  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Luz");
+  await page.getByLabel("Importe gasto 1", { exact: true }).fill("10.01");
+  await page.getByLabel("Espacio", { exact: true }).selectOption(spaces[2].id);
+  await expect(page.getByLabel("Espacio", { exact: true })).toBeFocused();
+  await expect(
+    page.getByLabel("Descripción gasto 1", { exact: true }),
+  ).toHaveValue("Luz");
+  // Leaving through a space card asks before discarding.
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page.getByRole("link", { name: spaces[0].name }).click();
+  await expect(page).toHaveURL("/");
+  await page.getByRole("button", { name: "Revisar y agregar" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Confirmar gasto" }),
+  ).toContainText(spaces[2].name);
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({
+    space: spaces[2].id,
+    command: {
+      rows: [
+        {
+          splits: [
+            { participantId: own, amountMinor: "501" },
+            { participantId: friend, amountMinor: "500" },
+          ],
+        },
+      ],
+    },
+  });
 });

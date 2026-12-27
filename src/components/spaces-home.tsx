@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -22,6 +23,8 @@ import {
 import AccountControls from "./account-controls";
 import { reduceImage, SpaceImage } from "./space-image";
 import { currentMonth } from "./space-client";
+import ImportWorkspace, { type EntryCarry } from "./import-workspace";
+import { TripNavigation, useNavigationGuards } from "./trip-navigation";
 import styles from "./spaces-home.module.css";
 
 export type Space = {
@@ -75,7 +78,6 @@ type Settlement = {
 };
 type Panel =
   | { kind: "detail" }
-  | { kind: "add" }
   | { kind: "create" }
   | { kind: "created"; id: string }
   | { kind: "balance"; person: Balance; currency: Currency };
@@ -196,11 +198,13 @@ function DashboardLists({
   balances,
   onChoose,
   onCreate,
+  canLeave,
 }: {
   spaces: Space[];
   balances: Balance[];
   onChoose: (balance: Balance, currency: Currency) => void;
   onCreate: () => void;
+  canLeave: () => boolean;
 }) {
   const page = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
@@ -224,8 +228,13 @@ function DashboardLists({
         items.forEach((item, index) => {
           item.hidden = index >= count;
         });
+      // Opening the entry pushes the lists down; it must not empty them.
+      const entry = root!.querySelector<HTMLElement>("[data-entry]");
+      const pushed = entry
+        ? entry.offsetHeight + parseFloat(getComputedStyle(entry).marginBottom)
+        : 0;
       const fits = () =>
-        root!.getBoundingClientRect().bottom + window.scrollY <=
+        root!.getBoundingClientRect().bottom + window.scrollY - pushed <=
         document.documentElement.clientHeight;
       const columns = Math.max(
         1,
@@ -309,6 +318,9 @@ function DashboardLists({
               key={space.id}
               className={styles.card}
               href={`/espacios/${space.id}`}
+              onNavigate={(event) => {
+                if (!canLeave()) event.preventDefault();
+              }}
               hidden={index >= limits.spaces && !expanded.spaces}
             >
               <SpaceImage space={space} />
@@ -401,6 +413,20 @@ export default function SpacesHome() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const requestKey = useRef<string | null>(null);
+  const [entry, setEntry] = useState<{
+    space: string;
+    carry?: EntryCarry;
+  } | null>(null);
+  const entryTrigger = useRef<HTMLButtonElement>(null);
+  const { register, canLeave } = useNavigationGuards();
+  const navigation = useMemo(
+    () => ({
+      revision: 0,
+      register,
+      expire: () => window.location.replace("/entrar"),
+    }),
+    [register],
+  );
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -441,6 +467,27 @@ export default function SpacesHome() {
       active = false;
     };
   }, [state?.csrfToken]);
+  useEffect(() => {
+    if (!state) return;
+    let active = true;
+    // A confirmation interrupted here is checked again after reloading.
+    void (async () => {
+      for (const space of state.dashboard.spaces)
+        if (
+          await recoverPending(
+            state.csrfToken,
+            sessionStorage,
+            `imports:${space.id}`,
+          )
+        ) {
+          if (active) setEntry((current) => current ?? { space: space.id });
+          return;
+        }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [state]);
 
   function open(value: Panel) {
     requestKey.current = null;
@@ -541,8 +588,12 @@ export default function SpacesHome() {
       setBusy(false);
     }
   }
+  function closeEntry() {
+    setEntry(null);
+    requestAnimationFrame(() => entryTrigger.current?.focus());
+  }
   async function logout() {
-    if (!state) return;
+    if (!state || !canLeave()) return;
     try {
       const response = await fetch("/api/access/logout", {
         method: "POST",
@@ -563,285 +614,306 @@ export default function SpacesHome() {
     },
     { PEN: 0n, USD: 0n },
   );
+  const entrySpace = data?.spaces.find((space) => space.id === entry?.space);
   const currentReview = pending?.command.review ?? review;
   return (
-    <div className={styles.page}>
-      <div className={styles.top}>
-        <div className={styles.wrap}>
-          <span className={styles.brand}>Gastos compartidos</span>
-          {data && (
-            <div className={styles.account}>
-              <AccountControls
-                name={data.displayName}
-                admin={data.admin}
-                onLogout={() => void logout()}
-              />
-              <button
-                className={`${styles.primary} ${styles.addExpense}`}
-                onClick={() => open({ kind: "add" })}
-              >
-                <PlusIcon size={19} weight="bold" aria-hidden="true" /> Ingresar
-                gastos
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-      <main className={styles.wrap}>
-        <section aria-labelledby="my-expenses">
-          <div className={styles.heading}>
-            <div className={styles.headingActions}>
-              <h1 id="my-expenses">Mis gastos</h1>
-              {data && (
+    <TripNavigation.Provider value={navigation}>
+      <div className={styles.page}>
+        <div className={styles.top}>
+          <div className={styles.wrap}>
+            <span className={styles.brand}>Gastos compartidos</span>
+            {data && (
+              <div className={styles.account}>
+                <AccountControls
+                  name={data.displayName}
+                  admin={data.admin}
+                  canLeave={canLeave}
+                  onLogout={() => void logout()}
+                />
                 <button
-                  className={styles.link}
-                  onClick={() => open({ kind: "detail" })}
+                  ref={entryTrigger}
+                  className={`${styles.primary} ${styles.addExpense}`}
+                  hidden={!!entry}
+                  disabled={!data.spaces.length}
+                  onClick={() => {
+                    setMessage("");
+                    setError("");
+                    setEntry({ space: data.spaces[0].id });
+                  }}
                 >
-                  Ver detalle de gastos
+                  <PlusIcon size={19} weight="bold" aria-hidden="true" />{" "}
+                  Ingresar gastos
                 </button>
-              )}
-            </div>
-            <select
-              aria-label="Mes de gastos"
-              value={month}
-              onChange={(event) => setMonth(event.target.value)}
-            >
-              {monthOptions.map(({ year, months }) => (
-                <optgroup key={year} label={String(year)}>
-                  {months.map(({ value, label }) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-          </div>
-          {totals && (
-            <>
-              <p className={styles.amountLabel}>Tu gasto del mes</p>
-              <div className={styles.amounts}>
-                {currencies.map((currency) => (
-                  <span key={currency}>
-                    {formatMoney(totals[currency], currency)}
-                  </span>
-                ))}
               </div>
-            </>
+            )}
+          </div>
+        </div>
+        <main className={styles.wrap}>
+          {entry && entrySpace && data && (
+            <ImportWorkspace
+              key={entry.space}
+              spaceId={entry.space}
+              spaceName={entrySpace.name}
+              personal={entrySpace.kind === "personal"}
+              spaces={data.spaces}
+              carry={entry.carry}
+              onSpaceChange={(space, carry) => setEntry({ space, carry })}
+              onClose={closeEntry}
+              onSaved={() => {
+                closeEntry();
+                setMessage("Gastos guardados.");
+                void load();
+              }}
+            />
           )}
-        </section>
-        {!data && !error && <p role="status">Cargando tus espacios…</p>}
-        {data && (
-          <DashboardLists
-            spaces={data.spaces}
-            balances={data.balances}
-            onCreate={() => open({ kind: "create" })}
-            onChoose={(person, currency) =>
-              void selectBalance(person, currency)
-            }
-          />
-        )}
-        {!panel && error && (
-          <p role="alert">
-            {error}{" "}
-            <button className={styles.link} onClick={() => void load()}>
-              Reintentar
-            </button>
-          </p>
-        )}
-        {message && <p role="status">{message}</p>}
-        {!panel && pending && (
-          <p>
-            <button
-              className={styles.link}
-              onClick={() =>
-                setPanel({
-                  kind: "balance",
-                  person: {
-                    id: pending.command.person,
-                    name: "Liquidación pendiente",
-                    PEN: "0",
-                    USD: "0",
-                    spaceCount: 0,
-                    spaceName: "",
-                  },
-                  currency: pending.command.currency,
-                })
+          {message && <p role="status">{message}</p>}
+          <section aria-labelledby="my-expenses">
+            <div className={styles.heading}>
+              <div className={styles.headingActions}>
+                <h1 id="my-expenses">Mis gastos</h1>
+                {data && (
+                  <button
+                    className={styles.link}
+                    onClick={() => open({ kind: "detail" })}
+                  >
+                    Ver detalle de gastos
+                  </button>
+                )}
+              </div>
+              <select
+                aria-label="Mes de gastos"
+                value={month}
+                onChange={(event) => setMonth(event.target.value)}
+              >
+                {monthOptions.map(({ year, months }) => (
+                  <optgroup key={year} label={String(year)}>
+                    {months.map(({ value, label }) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+            {totals && (
+              <>
+                <p className={styles.amountLabel}>Tu gasto del mes</p>
+                <div className={styles.amounts}>
+                  {currencies.map((currency) => (
+                    <span key={currency}>
+                      {formatMoney(totals[currency], currency)}
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+          {!data && !error && <p role="status">Cargando tus espacios…</p>}
+          {data && (
+            <DashboardLists
+              spaces={data.spaces}
+              balances={data.balances}
+              canLeave={canLeave}
+              onCreate={() => {
+                if (!canLeave()) return;
+                setEntry(null);
+                open({ kind: "create" });
+              }}
+              onChoose={(person, currency) =>
+                void selectBalance(person, currency)
               }
-            >
-              Recuperar liquidación
-            </button>
-          </p>
-        )}
-      </main>
-      {panel && (
-        <Modal
-          title={
-            panel.kind === "detail"
-              ? "Detalle de gastos"
-              : panel.kind === "add"
-                ? "Elige el espacio del gasto"
+            />
+          )}
+          {!panel && error && (
+            <p role="alert">
+              {error}{" "}
+              <button className={styles.link} onClick={() => void load()}>
+                Reintentar
+              </button>
+            </p>
+          )}
+          {!panel && pending && (
+            <p>
+              <button
+                className={styles.link}
+                onClick={() =>
+                  setPanel({
+                    kind: "balance",
+                    person: {
+                      id: pending.command.person,
+                      name: "Liquidación pendiente",
+                      PEN: "0",
+                      USD: "0",
+                      spaceCount: 0,
+                      spaceName: "",
+                    },
+                    currency: pending.command.currency,
+                  })
+                }
+              >
+                Recuperar liquidación
+              </button>
+            </p>
+          )}
+        </main>
+        {panel && (
+          <Modal
+            title={
+              panel.kind === "detail"
+                ? "Detalle de gastos"
                 : panel.kind === "create"
                   ? "Crear espacio"
                   : panel.kind === "created"
                     ? "Espacio creado"
                     : panel.person.name
-          }
-          onClose={() => {
-            setPanel(null);
-            setError("");
-          }}
-          locked={busy}
-        >
-          {error && <p role="alert">{error}</p>}
-          {panel.kind === "detail" &&
-            (data?.expenses.length ? (
-              <ul className={styles.detailList}>
-                {data.expenses.map((expense) => (
-                  <li key={expense.id}>
-                    <details>
-                      <summary>
-                        {expense.description} ·{" "}
-                        {formatMoney(
-                          BigInt(expense.shareMinor),
-                          expense.currency,
-                        )}
-                      </summary>
-                      <p>
-                        {expense.date} · {expense.spaceName}
-                      </p>
-                      <p>
-                        Importe total{" "}
-                        {formatMoney(
-                          BigInt(expense.amountMinor),
-                          expense.currency,
-                        )}{" "}
-                        · Tu parte{" "}
-                        {formatMoney(
-                          BigInt(expense.shareMinor),
-                          expense.currency,
-                        )}
-                      </p>
-                      <Link
-                        className={styles.link}
-                        href={`/espacios/${expense.spaceId}`}
-                      >
-                        Abrir espacio
-                      </Link>
-                    </details>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>Sin gastos en este mes.</p>
-            ))}
-          {panel.kind === "add" && (
-            <ul className={styles.detailList}>
-              {data?.spaces.map((space) => (
-                <li key={space.id}>
-                  <Link
-                    className={styles.link}
-                    href={`/espacios/${space.id}#ingresar`}
-                  >
-                    {space.name}
-                  </Link>
-                </li>
+            }
+            onClose={() => {
+              setPanel(null);
+              setError("");
+            }}
+            locked={busy}
+          >
+            {error && <p role="alert">{error}</p>}
+            {panel.kind === "detail" &&
+              (data?.expenses.length ? (
+                <ul className={styles.detailList}>
+                  {data.expenses.map((expense) => (
+                    <li key={expense.id}>
+                      <details>
+                        <summary>
+                          {expense.description} ·{" "}
+                          {formatMoney(
+                            BigInt(expense.shareMinor),
+                            expense.currency,
+                          )}
+                        </summary>
+                        <p>
+                          {expense.date} · {expense.spaceName}
+                        </p>
+                        <p>
+                          Importe total{" "}
+                          {formatMoney(
+                            BigInt(expense.amountMinor),
+                            expense.currency,
+                          )}{" "}
+                          · Tu parte{" "}
+                          {formatMoney(
+                            BigInt(expense.shareMinor),
+                            expense.currency,
+                          )}
+                        </p>
+                        <Link
+                          className={styles.link}
+                          href={`/espacios/${expense.spaceId}`}
+                          onNavigate={(event) => {
+                            if (!canLeave()) event.preventDefault();
+                          }}
+                        >
+                          Abrir espacio
+                        </Link>
+                      </details>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>Sin gastos en este mes.</p>
               ))}
-            </ul>
-          )}
-          {panel.kind === "create" && (
-            <form
-              className={styles.form}
-              onSubmit={(event) => void createSpace(event)}
-            >
-              <label>
-                Nombre{" "}
-                <input
-                  name="name"
-                  required
-                  maxLength={80}
-                  onChange={() => {
-                    requestKey.current = null;
-                  }}
-                />
-              </label>
-              <label>
-                Imagen (opcional){" "}
-                <input name="image" type="file" accept="image/*" />
-              </label>
-              <button className={styles.primary} disabled={busy}>
-                Crear espacio
-              </button>
-            </form>
-          )}
-          {panel.kind === "created" && (
-            <>
-              <p role="alert">
-                No se pudo guardar la imagen. Puedes agregarla desde el espacio.
-              </p>
-              <Link className={styles.link} href={`/espacios/${panel.id}`}>
-                Abrir espacio
-              </Link>
-            </>
-          )}
-          {panel.kind === "balance" && (
-            <>
-              {busy && !currentReview && (
-                <p role="status">Cargando desglose…</p>
-              )}
-              {currentReview && (
-                <>
-                  <ul className={styles.detailList}>
-                    {currentReview.spaces.map((part) => (
-                      <li key={part.id}>
-                        <strong>{part.name}</strong> ·{" "}
-                        {part.amountMinor === "0"
-                          ? "Saldo neto cero"
-                          : detail(part.amountMinor, currentReview.currency)}
-                      </li>
-                    ))}
-                  </ul>
-                  <p>
-                    <strong>
-                      {detail(currentReview.netMinor, currentReview.currency)}
-                    </strong>
-                  </p>
-                  {currentReview.blocked ? (
+            {panel.kind === "create" && (
+              <form
+                className={styles.form}
+                onSubmit={(event) => void createSpace(event)}
+              >
+                <label>
+                  Nombre{" "}
+                  <input
+                    name="name"
+                    required
+                    maxLength={80}
+                    onChange={() => {
+                      requestKey.current = null;
+                    }}
+                  />
+                </label>
+                <label>
+                  Imagen (opcional){" "}
+                  <input name="image" type="file" accept="image/*" />
+                </label>
+                <button className={styles.primary} disabled={busy}>
+                  Crear espacio
+                </button>
+              </form>
+            )}
+            {panel.kind === "created" && (
+              <>
+                <p role="alert">
+                  No se pudo guardar la imagen. Puedes agregarla desde el
+                  espacio.
+                </p>
+                <Link className={styles.link} href={`/espacios/${panel.id}`}>
+                  Abrir espacio
+                </Link>
+              </>
+            )}
+            {panel.kind === "balance" && (
+              <>
+                {busy && !currentReview && (
+                  <p role="status">Cargando desglose…</p>
+                )}
+                {currentReview && (
+                  <>
+                    <ul className={styles.detailList}>
+                      {currentReview.spaces.map((part) => (
+                        <li key={part.id}>
+                          <strong>{part.name}</strong> ·{" "}
+                          {part.amountMinor === "0"
+                            ? "Saldo neto cero"
+                            : detail(part.amountMinor, currentReview.currency)}
+                        </li>
+                      ))}
+                    </ul>
                     <p>
-                      Revisa los pagos pendientes o la configuración de los
-                      espacios antes de liquidar.
+                      <strong>
+                        {detail(currentReview.netMinor, currentReview.currency)}
+                      </strong>
                     </p>
-                  ) : BigInt(currentReview.netMinor) > 0n ||
-                    pending ||
-                    panel.person.managed ? (
-                    <>
+                    {currentReview.blocked ? (
                       <p>
-                        {BigInt(currentReview.netMinor) > 0n
-                          ? "Confirma cuando hayas recibido la transferencia fuera de la app."
-                          : "Esta persona no tiene acceso. Confirma en su nombre cuando haya recibido tu transferencia fuera de la app."}
+                        Revisa los pagos pendientes o la configuración de los
+                        espacios antes de liquidar.
                       </p>
-                      <button
-                        className={styles.primary}
-                        disabled={busy}
-                        onClick={() => void settle(currentReview)}
-                      >
-                        {pending
-                          ? "Reintentar liquidación"
-                          : "Confirmar recepción"}
-                      </button>
-                    </>
-                  ) : (
-                    <p>
-                      Quien reciba la transferencia confirmará la liquidación.
-                      Si no tiene acceso, la registra quien creó el espacio.
-                    </p>
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </Modal>
-      )}
-    </div>
+                    ) : BigInt(currentReview.netMinor) > 0n ||
+                      pending ||
+                      panel.person.managed ? (
+                      <>
+                        <p>
+                          {BigInt(currentReview.netMinor) > 0n
+                            ? "Confirma cuando hayas recibido la transferencia fuera de la app."
+                            : "Esta persona no tiene acceso. Confirma en su nombre cuando haya recibido tu transferencia fuera de la app."}
+                        </p>
+                        <button
+                          className={styles.primary}
+                          disabled={busy}
+                          onClick={() => void settle(currentReview)}
+                        >
+                          {pending
+                            ? "Reintentar liquidación"
+                            : "Confirmar recepción"}
+                        </button>
+                      </>
+                    ) : (
+                      <p>
+                        Quien reciba la transferencia confirmará la liquidación.
+                        Si no tiene acceso, la registra quien creó el espacio.
+                      </p>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </Modal>
+        )}
+      </div>
+    </TripNavigation.Provider>
   );
 }

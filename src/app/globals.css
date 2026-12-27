@@ -406,47 +406,6 @@ fieldset {
   text-decoration: none;
   font-weight: 600;
 }
-.entry-options {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
-  margin-bottom: 32px;
-}
-.entry-option {
-  display: flex;
-  flex-direction: column;
-  padding: 28px;
-  border: 1px solid #d4dbd1;
-  border-radius: 16px;
-  background: #fff;
-  text-decoration: none;
-}
-.entry-option:hover {
-  border-color: #345c46;
-  background: #edf0e7;
-}
-.entry-option h2 {
-  margin-bottom: 0;
-}
-.entry-option p {
-  flex: 1;
-  color: #526257;
-}
-.entry-option > span:last-child {
-  font-weight: 600;
-}
-#manual-rows,
-#prepare-data {
-  scroll-margin-top: 24px;
-}
-@media (max-width: 700px) {
-  .entry-options {
-    grid-template-columns: 1fr;
-  }
-  .entry-option {
-    padding: 24px;
-  }
-}
 
 .expense-table-wrap {
   display: none;
@@ -525,123 +484,6 @@ fieldset {
     outline-offset: 3px;
   }
 }
-
-.entry-expense-card {
-  border: 1px solid #d4dbd1;
-  border-radius: 14px;
-  padding: 24px;
-  background: #fff;
-  margin: 20px 0;
-}
-.entry-expense-card h3 {
-  margin-bottom: 12px;
-}
-.entry-expense-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin: 20px 0;
-}
-.entry-expense-fields label {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-.entry-expense-fields input,
-.entry-expense-fields select {
-  width: 100%;
-  min-width: 0;
-}
-.entry-card-heading-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.entry-card-heading-actions button {
-  margin: 0;
-}
-.entry-add-expense {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 20px 0;
-  background: #edf0e7;
-  color: #243d35;
-  border: 1px dashed #345c46;
-}
-.entry-add-expense span {
-  font-size: 26px;
-  line-height: 1;
-}
-.entry-excel-secondary,
-.entry-drafts {
-  border-top: 1px solid #d4dbd1;
-  padding: 24px 0;
-  margin-top: 24px;
-}
-.entry-excel-secondary > summary,
-.entry-drafts > summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-@media (max-width: 900px) {
-  .entry-expense-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .entry-expense-fields label:first-child {
-    grid-column: 1/-1;
-  }
-}
-@media (max-width: 500px) {
-  .entry-expense-card {
-    padding: 18px;
-  }
-  .entry-expense-fields {
-    grid-template-columns: 1fr;
-  }
-}
-
-.entry-card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 16px;
-}
-.entry-card-header .entry-remove-expense {
-  background: none;
-  border: 0;
-  border-radius: 0;
-  color: #345c46;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  padding: 6px 0;
-  margin: 0;
-  font: inherit;
-  cursor: pointer;
-}
-.entry-card-header .entry-remove-expense:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.entry-expense-fields.entry-financial-fields {
-  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
-}
-.entry-expense-fields.entry-description-fields {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
-}
-.entry-expense-fields label:first-child {
-  grid-column: auto;
-}
-.entry-split-mode {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 320px;
-  margin: 20px 0;
-}
 .entry-people-picker {
   padding: 14px 16px;
   border: 1px solid #c5cec1;
@@ -676,12 +518,6 @@ fieldset {
 }
 .entry-split-status {
   margin: 16px 0;
-}
-@media (max-width: 600px) {
-  .entry-expense-fields.entry-financial-fields,
-  .entry-expense-fields.entry-description-fields {
-    grid-template-columns: 1fr;
-  }
 }
 
 .home-header {
@@ -1026,20 +862,6 @@ fieldset {
 }
 .payment-modal.expense-confirmation-modal {
   padding-top: 24px;
-}
-.entry-confirmation-summary {
-  padding-left: 20px;
-  margin: 16px 0;
-}
-.entry-confirmation-summary {
-  padding: 0;
-}
-.entry-confirmation-summary li {
-  display: block;
-  margin-bottom: 12px;
-}
-.entry-confirmation-summary span {
-  display: block;
 }
 .payment-modal .settlement-payment-draft {
   padding: 0;
@@ -1611,8 +1433,7 @@ span.trip-logo {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.trip-icon,
-.expense-entry-close {
+.trip-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1627,8 +1448,7 @@ span.trip-logo {
   color: #345c46;
   cursor: pointer;
 }
-.trip-icon:hover,
-.expense-entry-close:hover {
+.trip-icon:hover {
   background: #e9eddf;
 }
 .trip-actions {
@@ -1685,8 +1505,7 @@ span.trip-logo {
   order: 2;
 }
 .trip-header :is(a, button):focus-visible,
-.trip-icon:focus-visible,
-.expense-entry-dialog button:focus-visible {
+.trip-icon:focus-visible {
   outline: 3px solid #345c46;
   outline-offset: 3px;
 }
@@ -1703,68 +1522,6 @@ span.trip-logo {
 .settlement-view-intro p {
   margin: 0 0 20px;
   color: #526257;
-}
-.expense-entry-dialog {
-  width: min(940px, calc(100vw - 48px));
-  max-width: 940px;
-  max-height: calc(100dvh - 48px);
-  padding: 24px;
-  border: 1px solid #d8ddd3;
-  border-radius: 16px;
-  background: #f6f5ef;
-  color: #243d35;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.expense-entry-dialog::backdrop {
-  background: rgb(24 42 34 / 48%);
-}
-.expense-entry-close {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  float: right;
-  background: #f6f5ef;
-}
-.expense-entry-dialog .entry-intro {
-  padding: 0 48px 12px 0;
-  max-width: none;
-}
-.expense-entry-dialog .entry-intro h2 {
-  margin: 4px 0 8px;
-}
-.expense-entry-dialog .entry-intro .eyebrow {
-  display: none;
-}
-.expense-entry-dialog .entry-intro p {
-  font-size: 14px;
-  margin: 0;
-}
-.expense-entry-dialog .settlement {
-  margin-top: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-.expense-entry-dialog .entry-manual-section > h2 {
-  display: none;
-}
-.expense-entry-dialog .entry-manual-section > .actions {
-  position: sticky;
-  bottom: -24px;
-  z-index: 1;
-  padding: 12px 0;
-  background: #f6f5ef;
-  border-top: 1px solid #d8ddd3;
-}
-.expense-entry-dialog h2:focus {
-  outline: none;
-}
-.entry-inline-confirmation {
-  clear: both;
-}
-.expense-entry-dialog [hidden] {
-  display: none !important;
 }
 @media (max-width: 1050px) {
   .trip-header-inner {
@@ -1844,24 +1601,6 @@ span.trip-logo {
   }
   .trip-shell > main {
     padding: 12px 16px;
-  }
-  .expense-entry-dialog {
-    width: 100%;
-    height: 100dvh;
-    max-width: none;
-    max-height: 100dvh;
-    margin: 0;
-    padding: 16px;
-    border: 0;
-    border-radius: 0;
-  }
-  .expense-entry-dialog .entry-manual-section > .actions {
-    bottom: -16px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .expense-entry-dialog {
-    scroll-behavior: auto;
   }
 }
 .trip-shell > main {
@@ -2704,4 +2443,18 @@ span.trip-logo {
 }
 .admin-user-form input {
   width: 100%;
+}
+
+.trip-entry {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 16px 32px 0;
+}
+.trip-actions:has(> .trip-add-expense[hidden])::before {
+  display: none;
+}
+@media (max-width: 760px) {
+  .trip-entry {
+    padding: 12px 16px 0;
+  }
 }

@@ -7,24 +7,16 @@ export default function ExpenseConfirmationModal({
   returnFocusRef,
   onCancel,
   children,
-  inline = false,
 }: {
   open: boolean;
   locked: boolean;
   returnFocusRef: RefObject<HTMLElement | null>;
   onCancel: () => void;
   children: ReactNode;
-  inline?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
-    if (inline) {
-      if (open) document.getElementById("confirm-import-title")?.focus();
-      else if (returnFocusRef.current?.isConnected)
-        returnFocusRef.current.focus();
-      return;
-    }
     if (!dialog || !open) return;
     dialog.showModal();
     dialog.querySelector<HTMLHeadingElement>("h2")?.focus();
@@ -38,11 +30,7 @@ export default function ExpenseConfirmationModal({
         if (returnFocus?.isConnected) returnFocus.focus();
       });
     };
-  }, [open, returnFocusRef, inline]);
-  if (inline)
-    return open ? (
-      <section className="entry-inline-confirmation">{children}</section>
-    ) : null;
+  }, [open, returnFocusRef]);
   return (
     <dialog
       ref={ref}
@@ -53,7 +41,7 @@ export default function ExpenseConfirmationModal({
         if (!locked) onCancel();
       }}
     >
-      {children}
+      {open ? children : null}
     </dialog>
   );
 }
