@@ -15,6 +15,7 @@ const dateText = (value: string | null) =>
 export default function GroupSettlementPanel({
   context,
   participants,
+  hidden,
   participantId,
   admin,
   busy,
@@ -26,6 +27,7 @@ export default function GroupSettlementPanel({
 }: {
   context: PaymentContext;
   participants: readonly { id: string; displayName: string }[];
+  hidden: readonly string[];
   participantId: string;
   admin: boolean;
   busy: boolean;
@@ -121,7 +123,8 @@ export default function GroupSettlementPanel({
                 </tr>
               </thead>
               <tbody>
-                {[...book.rows]
+                {book.rows
+                  .filter((row) => !hidden.includes(row.participantId))
                   .sort(
                     (a, b) =>
                       Number(b.participantId === participantId) -

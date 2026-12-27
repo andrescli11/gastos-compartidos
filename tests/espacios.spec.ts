@@ -703,3 +703,152 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
     ],
   });
 });
+
+test("un gasto suelto solo muestra a sus personas al editarlo y en saldos", async ({
+  page,
+  isMobile,
+}) => {
+  await openSpace(page, { name: "Gastos sueltos", loose: true });
+  const person = (number: number, displayName: string) => ({
+    id: `10000000-0000-4000-8000-0000000002${String(number).padStart(2, "0")}`,
+    displayName,
+    managed: true,
+  });
+  const [luis, marta, ines, unused, active] = [
+    person(1, "Luis"),
+    person(2, "Marta"),
+    person(3, "Inés"),
+    person(4, "Persona 2"),
+    person(5, "Persona 3"),
+  ];
+  const participants = [
+    { id: own, displayName: "Dueña" },
+    luis,
+    marta,
+    ines,
+    unused,
+    active,
+  ];
+  await page.route("**/api/session", (route) =>
+    route.fulfill({
+      json: {
+        role: "participant",
+        participantId: own,
+        csrfToken: csrf,
+        participants,
+      },
+    }),
+  );
+  const expense = (id: number, description: string, people: string[]) => ({
+    id: `30000000-0000-4000-8000-00000000000${id}`,
+    version: 1,
+    state: "active",
+    payerId: own,
+    description,
+    spentOn: "2026-12-26",
+    currency: "PEN",
+    amountMinor: String(1000 * people.length),
+    splits: people.map((participantId) => ({
+      participantId,
+      amountMinor: "1000",
+    })),
+  });
+  const expenses = [
+    expense(1, "Almuerzo", [own, luis.id, active.id]),
+    expense(2, "Taxi", [own, marta.id]),
+  ];
+  await page.route("**/api/expenses", (route) =>
+    route.fulfill({ json: { expenses } }),
+  );
+  const totals = {
+    totalMinor: "5000",
+    balances: [],
+    transfers: [],
+    minimumProven: true,
+  };
+  await page.route("**/api/summary", (route) =>
+    route.fulfill({ json: { summary: { PEN: totals, USD: totals } } }),
+  );
+  const balances: Record<string, string> = {
+    [own]: "3000",
+    [luis.id]: "-1000",
+    [marta.id]: "-1000",
+    [active.id]: "-1000",
+  };
+  await page.route("**/api/payments**", (route) =>
+    route.fulfill({
+      json: {
+        context: {
+          actor: { id: own, role: "participant", participantId: own },
+          ledgerVersion: 1,
+          configuration: { mode: "separate" },
+          configurationChosenBy: own,
+          participants: participants.map(({ id }) => id),
+          expenses,
+          payments: [],
+        },
+        summary: {
+          closed: false,
+          books: Object.fromEntries(
+            ["PEN", "USD"].map((currency) => [
+              currency,
+              {
+                ...totals,
+                balances: participants.map(({ id }) => ({
+                  participantId: id,
+                  amountMinor: currency === "USD" ? "0" : (balances[id] ?? "0"),
+                })),
+              },
+            ]),
+          ),
+        },
+      },
+    }),
+  );
+  await page.goto("/espacios/" + spaces[2].id);
+  await page
+    .getByRole("button", { name: /Mostrar reparto de Almuerzo/ })
+    .click();
+  const split = page.getByLabel("Reparto de Almuerzo", { exact: true });
+  const shown = split.filter({ visible: true });
+  await expect(shown).toContainText("Luis");
+  await expect(shown).not.toContainText("Marta");
+  await expect(shown).not.toContainText("Persona 2");
+  await page
+    .getByRole("button", { name: /^Editar/ })
+    .filter({ visible: true })
+    .first()
+    .click();
+  const parts = page.getByRole("group", { name: "Repartir entre" });
+  await expect(parts.getByRole("checkbox")).toHaveCount(3);
+  for (const name of ["Dueña", "Luis", "Persona 3"])
+    await expect(parts.getByLabel(name, { exact: true })).toBeChecked();
+  // Unticking keeps the person in sight.
+  await parts.getByLabel("Luis", { exact: true }).uncheck();
+  await expect(parts.getByRole("checkbox")).toHaveCount(3);
+  const other = page.getByLabel("Agregar a otra persona");
+  await expect(other.locator("option")).toHaveText([
+    "Elige un nombre",
+    "Marta",
+    "Inés",
+  ]);
+  await other.selectOption({ label: "Inés" });
+  await expect(parts.getByLabel("Inés", { exact: true })).toBeChecked();
+  if (isMobile)
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  await page.getByRole("button", { name: "Cancelar edición" }).click();
+  await page.goto(`/espacios/${spaces[2].id}/pagos`);
+  // Only people with expenses can be chosen or listed.
+  await expect(
+    page.getByLabel("Participante para liquidar").locator("option"),
+  ).toHaveText(["Dueña", "Luis", "Marta", "Persona 3"]);
+  await page.getByRole("button", { name: "Consolidado", exact: true }).click();
+  const book = page.getByRole("region", { name: "Saldos consolidados" });
+  await expect(book.getByRole("rowheader", { name: "Marta" })).toBeVisible();
+  await expect(book).not.toContainText("Persona 2");
+  await expect(book).not.toContainText("Inés");
+});

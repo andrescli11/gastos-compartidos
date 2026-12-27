@@ -109,7 +109,12 @@ function writeView(
 }
 export default function PaymentWorkspace({
   spaceId,
-}: { spaceId?: string } = {}) {
+  loose = false,
+}: {
+  spaceId?: string;
+  /** Holds unrelated expenses: people without any are not listed. */
+  loose?: boolean;
+} = {}) {
   const scopedRequest = useSpaceApi(spaceId);
   const api = useCallback(
     <T,>(url: string, init?: RequestInit) =>
@@ -388,7 +393,22 @@ export default function PaymentWorkspace({
   );
 
   const admin = session.role === "admin",
-    selectable = session.participants.filter((p) => canActFor(session, p.id)),
+    involved = new Set([
+      session.participantId,
+      ...context.expenses.flatMap((e) => [
+        e.payerId,
+        ...e.splits.map((part) => part.participantId),
+      ]),
+      ...[...context.payments, ...(context.crossSpaceMovements ?? [])].flatMap(
+        (p) => [p.senderId, p.receiverId],
+      ),
+    ]),
+    hidden = loose
+      ? context.participants.filter((id) => !involved.has(id))
+      : [],
+    selectable = session.participants.filter(
+      (p) => canActFor(session, p.id) && !hidden.includes(p.id),
+    ),
     currentParticipant = selectable.some((p) => p.id === participant)
       ? participant
       : (session.participantId ?? "");
@@ -583,6 +603,7 @@ export default function PaymentWorkspace({
         <GroupSettlementPanel
           context={context}
           participants={session.participants}
+          hidden={hidden}
           participantId={session.participantId ?? ""}
           admin={admin}
           busy={blocked || uncertain || !!detail}

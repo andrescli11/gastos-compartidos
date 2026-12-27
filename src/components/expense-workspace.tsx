@@ -1,4 +1,5 @@
 "use client";
+import { unnamed } from "./loose-people";
 import { canActFor, useSpaceApi } from "./space-client";
 import Link from "next/link";
 import {
@@ -77,10 +78,13 @@ export default function ExpenseWorkspace({
   entry = false,
   spaceId,
   spaceName,
+  loose = false,
 }: {
   entry?: boolean;
   spaceId?: string;
   spaceName?: string;
+  /** Holds unrelated expenses: each one only lists its own people. */
+  loose?: boolean;
 }) {
   const scopedRequest = useSpaceApi(spaceId);
   const api = useCallback(
@@ -114,7 +118,8 @@ export default function ExpenseWorkspace({
   const [payer, setPayer] = useState(""),
     [selected, setSelected] = useState<string[]>([]),
     [custom, setCustom] = useState(false),
-    [parts, setParts] = useState<Record<string, string>>({});
+    [parts, setParts] = useState<Record<string, string>>({}),
+    [added, setAdded] = useState<string[]>([]);
   const [editing, setEditing] = useState<ExpenseRecord | null>(null),
     [review, setReview] = useState<ExpenseCommand | null>(null),
     [saving, setSaving] = useState(false),
@@ -249,6 +254,32 @@ export default function ExpenseWorkspace({
     context?.participants.map((p) => [p.id, p.displayName]) ?? [],
   );
   const name = (id: string) => names.get(id) ?? "Participante";
+  const everyone = context?.participants ?? [];
+  const taking = (expense: ExpenseRecord) =>
+    loose
+      ? everyone.filter(
+          (p) =>
+            p.id === expense.payerId ||
+            expense.splits.some((part) => part.participantId === p.id),
+        )
+      : everyone;
+  // Whoever is unticked stays in sight, so that it can be undone.
+  const formPeople = loose
+    ? everyone.filter(
+        (p) =>
+          p.id === context?.participantId ||
+          p.id === payer ||
+          selected.includes(p.id) ||
+          added.includes(p.id) ||
+          (editing && taking(editing).includes(p)),
+      )
+    : everyone;
+  const others = loose
+    ? everyone.filter((p) => !formPeople.includes(p) && !unnamed(p.displayName))
+    : [];
+  const payers = loose
+    ? everyone.filter((p) => expenses.some((e) => e.payerId === p.id))
+    : everyone;
   let splits: Split[] = [];
   let splitError = "";
   try {
@@ -317,6 +348,7 @@ export default function ExpenseWorkspace({
     setDescription("");
     setAmount("");
     setSelected([]);
+    setAdded([]);
     setParts({});
     setCustom(false);
     setReview(null);
@@ -358,6 +390,7 @@ export default function ExpenseWorkspace({
   function edit(expense: ExpenseRecord) {
     if (review) return;
     setEditing(expense);
+    setAdded([]);
     setDescription(expense.description);
     setDate(expense.spentOn);
     setCurrency(expense.currency);
@@ -624,12 +657,12 @@ export default function ExpenseWorkspace({
                   id="expense-payer"
                   value={payer}
                   disabled={
-                    context.participants.filter((p) => canActFor(context, p.id))
-                      .length < 2
+                    formPeople.filter((p) => canActFor(context, p.id)).length <
+                    2
                   }
                   onChange={(e) => setPayer(e.target.value)}
                 >
-                  {context.participants.map((p) => (
+                  {formPeople.map((p) => (
                     <option
                       key={p.id}
                       value={p.id}
@@ -652,7 +685,7 @@ export default function ExpenseWorkspace({
                   <details className="entry-people-picker">
                     <summary>
                       Repartir entre ·{" "}
-                      {selected.length === context.participants.length
+                      {selected.length === formPeople.length
                         ? "Todos"
                         : `${selected.length} personas`}
                     </summary>
@@ -660,19 +693,15 @@ export default function ExpenseWorkspace({
                       <span>Seleccionar todos</span>
                       <input
                         type="checkbox"
-                        checked={
-                          selected.length === context.participants.length
-                        }
+                        checked={selected.length === formPeople.length}
                         onChange={(e) =>
                           setSelected(
-                            e.target.checked
-                              ? context.participants.map((p) => p.id)
-                              : [],
+                            e.target.checked ? formPeople.map((p) => p.id) : [],
                           )
                         }
                       />
                     </label>
-                    {context.participants.map((p) => (
+                    {formPeople.map((p) => (
                       <label className="person" key={p.id}>
                         <span>{p.displayName}</span>
                         <input
@@ -694,7 +723,7 @@ export default function ExpenseWorkspace({
                   <legend>
                     {custom ? "Repartir entre" : "Importes por persona"}
                   </legend>
-                  {context.participants
+                  {formPeople
                     .filter((p) => custom || selected.includes(p.id))
                     .map((p) => (
                       <div className="person entry-person-share" key={p.id}>
@@ -738,6 +767,29 @@ export default function ExpenseWorkspace({
                       </div>
                     ))}
                 </fieldset>
+                {others.length ? (
+                  <>
+                    <label htmlFor="expense-other">
+                      Agregar a otra persona
+                    </label>
+                    <select
+                      id="expense-other"
+                      value=""
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setAdded((current) => [...current, id]);
+                        setSelected((current) => [...current, id]);
+                      }}
+                    >
+                      <option value="">Elige un nombre</option>
+                      {others.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.displayName}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                ) : null}
                 {custom ? (
                   <p role="status" className="entry-split-status">
                     {splitStatus()}. El reparto debe sumar exactamente el
@@ -887,7 +939,7 @@ export default function ExpenseWorkspace({
                 onChange={(e) => setFilterPayer(e.target.value)}
               >
                 <option value="">Todos</option>
-                {context.participants.map((p) => (
+                {payers.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.displayName}
                   </option>
@@ -971,7 +1023,7 @@ export default function ExpenseWorkspace({
                             <caption>Reparto · {e.currency}</caption>
                             <thead>
                               <tr>
-                                {context.participants.map((p) => (
+                                {taking(e).map((p) => (
                                   <th
                                     key={p.id}
                                     scope="col"
@@ -987,7 +1039,7 @@ export default function ExpenseWorkspace({
                             </thead>
                             <tbody>
                               <tr>
-                                {context.participants.map((p) => (
+                                {taking(e).map((p) => (
                                   <td
                                     key={p.id}
                                     data-self={p.id === context.participantId}
@@ -1028,7 +1080,7 @@ export default function ExpenseWorkspace({
                   >
                     <h4>Reparto · {e.currency}</h4>
                     <dl aria-label={`Reparto de ${e.description}`}>
-                      {context.participants.map((p) => (
+                      {taking(e).map((p) => (
                         <div
                           key={p.id}
                           data-self={p.id === context.participantId}
