@@ -141,17 +141,31 @@ export function validItems(
   if (itemsTotal(items).toString() !== amountMinor) return false;
   // Without people it is only the list of what was bought.
   if (items.every((item) => !item.participantIds.length)) return true;
-  const shares = itemShares(items);
+  const { own, ids, of } = had(items);
+  if (
+    ids.length !== splits.length ||
+    splits.some((part) => !/^[1-9][0-9]{0,13}$/.test(part.amountMinor))
+  )
+    return false;
+  const total = BigInt(amountMinor);
+  const weights = ids.map((id) => sum(own.map((item) => of(item, id))));
+  const whole = sum(weights);
+  const parts = ids.map((id, index) => {
+    const part = splits.find((one) => one.participantId === id);
+    return {
+      cent: BigInt(part?.amountMinor ?? 0) - (total * weights[index]) / whole,
+      rest: (total * weights[index]) % whole,
+    };
+  });
+  // The cents left over belong to whoever is closest to the next one. Among
+  // equals anyone will do: the ids that decided it change with the place.
   return (
-    shares.length === splits.length &&
-    shares.every(
-      (share) =>
-        share.amountMinor > 0n &&
-        splits.some(
-          (part) =>
-            part.participantId === share.participantId &&
-            part.amountMinor === share.amountMinor.toString(),
-        ),
+    parts.every(({ cent }) => cent === 0n || cent === 1n) &&
+    sum(splits.map((part) => BigInt(part.amountMinor))) === total &&
+    parts.every(
+      (one) =>
+        one.cent === 0n ||
+        parts.every((other) => other.cent === 1n || other.rest <= one.rest),
     )
   );
 }
