@@ -1720,6 +1720,58 @@ span.trip-logo {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.pay-for-mine {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  color: #45584e;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+.pay-for-mine li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0 14px;
+  padding: 0;
+  border: 0;
+}
+.expense-list-page .expense-card .pay-for-mine strong,
+.expense-list-page .pay-for-mine strong {
+  font-size: inherit;
+  font-weight: 700;
+}
+.expense-list-page .pay-for-mine button {
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: #234b35;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.expense-card .actions .pay-for-open {
+  flex-basis: 100%;
+}
+.expense-card .actions:has(.pay-for-open) {
+  gap: 0 12px;
+}
+.expense-list-page .expense-table:has(.pay-for-open) .actions {
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.expense-list-page .expense-table .actions > * {
+  white-space: nowrap;
+}
+.expense-list-page .expense-table th:has(.pay-for-mine) {
+  padding-block: 8px;
+}
 .pay-for-status {
   position: fixed;
   z-index: 20;

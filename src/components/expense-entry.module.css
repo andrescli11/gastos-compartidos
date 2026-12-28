@@ -346,6 +346,33 @@ label.person {
 .missing {
   color: #8a2c1d;
 }
+.payFor {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #e5ead9;
+}
+.payFor > ul {
+  width: 100%;
+}
+.panel.panel .payFor button {
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: #234b35;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.panel.panel .payFor li > button {
+  margin-left: 14px;
+}
 .panel.panel .total {
   font-weight: 700;
 }

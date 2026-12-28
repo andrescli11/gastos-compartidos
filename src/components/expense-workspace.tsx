@@ -21,7 +21,14 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { MovedNote, selectionTotal, useMove } from "./move-expenses";
-import { PartNote, usePayFor } from "./pay-for";
+import {
+  PartNote,
+  payable,
+  PayButton,
+  PayingNote,
+  usePayFor,
+  type PayRequest,
+} from "./pay-for";
 import PinLogin from "./pin-login";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import {
@@ -164,6 +171,9 @@ export default function ExpenseWorkspace({
     [review, setReview] = useState<ExpenseCommand | null>(null),
     [saving, setSaving] = useState(false),
     [uncertain, setUncertain] = useState(false);
+  /** Whose part to pay after leaving the form: to choose, or to undo. */
+  const [paying, setPaying] = useState<{ undo: string | null } | null>(null),
+    [asking, setAsking] = useState(false);
   const [keepDuplicate, setKeepDuplicate] = useState(false);
   const [search, setSearch] = useState(""),
     [filterPayer, setFilterPayer] = useState(""),
@@ -225,6 +235,9 @@ export default function ExpenseWorkspace({
       .getElementById(review ? "expense-window-title" : "expense-description")
       ?.focus();
   }, [editing, review]);
+  useEffect(() => {
+    if (asking) document.getElementById("expense-window-title")?.focus();
+  }, [asking]);
   function invalidate(error: unknown) {
     if (error instanceof ApiError && error.status === 401) {
       setContext(null);
@@ -452,12 +465,19 @@ export default function ExpenseWorkspace({
     setItems([]);
     setFixing(false);
     setReview(null);
+    setPaying(null);
+    setAsking(false);
     setUncertain(false);
     operationKey.current = null;
     setPayer(context?.participantId ?? context?.participants[0]?.id ?? "");
   }
   function prepare(event: FormEvent) {
     event.preventDefault();
+    setPaying(null);
+    toReview();
+  }
+  function toReview() {
+    setAsking(false);
     setMessage("");
     setKeepDuplicate(false);
     if (splitError || !description.trim() || !date || !payer) {
@@ -491,14 +511,23 @@ export default function ExpenseWorkspace({
   function backToForm() {
     if (saving || uncertain) return;
     setReview(null);
+    setPaying(null);
     setMessage("");
     operationKey.current = null;
     try {
       forgetPending(window.sessionStorage, pendingScope);
     } catch {}
   }
+  function backFromAsking() {
+    setAsking(false);
+    setPaying(null);
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>("dialog [data-pay]")?.focus(),
+    );
+  }
   function closeWindow() {
     if (saving || uncertain) return;
+    if (asking) return backFromAsking();
     if (review && editing) return backToForm();
     if (
       hasDraft &&
@@ -587,12 +616,20 @@ export default function ExpenseWorkspace({
       setSummary(null);
       resetForm();
       setMessage("Gasto guardado.");
-      try {
-        const data = await api<SummaryResponse>("/api/summary");
-        setSummary(data.summary);
-        setOriginalTotals(data.originalExpenseTotals ?? null);
-      } catch (error) {
-        invalidate(error);
+      if (result.expense.state === "voided") {
+        try {
+          const data = await api<SummaryResponse>("/api/summary");
+          setSummary(data.summary);
+          setOriginalTotals(data.originalExpenseTotals ?? null);
+        } catch (error) {
+          invalidate(error);
+        }
+      } else {
+        // The list also says what was settled, which the answer does not.
+        const fresh = (await shared.reload())?.find(
+          (e) => e.id === result.expense.id,
+        );
+        if (paying && fresh) startPaying(fresh, paying.undo);
       }
     } catch (error) {
       if (!attempted) {
@@ -688,12 +725,36 @@ export default function ExpenseWorkspace({
         setExpenses(data.expenses);
         setSummary(totals.summary);
         setOriginalTotals(totals.originalExpenseTotals ?? null);
+        return data.expenses;
       } catch (error) {
         invalidate(error);
       }
     },
   };
   const payFor = usePayFor(shared);
+  const me = context?.participantId ?? null;
+  /** The saved expense may no longer allow what was asked in its form. */
+  function startPaying(expense: ExpenseRecord, undo: string | null) {
+    if (undo === null) {
+      if (payable(expense, me).length) payFor.pick(expense, me);
+    } else if (
+      expense.covers?.some(
+        (one) => one.participantId === undo && one.byId === me,
+      )
+    )
+      payFor.choose({ expense, person: undo, undo: true });
+  }
+  /** It works on the saved expense, so the form is settled first. */
+  function payFromForm(expense: ExpenseRecord, undo: string | null) {
+    setMessage("");
+    if (hasDraft) {
+      setPaying({ undo });
+      setAsking(true);
+      return;
+    }
+    resetForm();
+    startPaying(expense, undo);
+  }
   const move = useMove({
     ...shared,
     reload: async () => {
@@ -785,6 +846,18 @@ export default function ExpenseWorkspace({
       onChoose={payFor.choose}
     />
   );
+  const payingNote = (
+    e: ExpenseRecord,
+    onUndo: (request: PayRequest) => void = payFor.choose,
+  ) => (
+    <PayingNote
+      expense={e}
+      me={me}
+      name={name}
+      disabled={!!review}
+      onUndo={onUndo}
+    />
+  );
   const repartoToggle = (e: ExpenseRecord, mobile = false) => {
     const open = expandedExpenses.has(e.id);
     return (
@@ -808,7 +881,7 @@ export default function ExpenseWorkspace({
     );
   };
   const expenseActions = (e: ExpenseRecord) =>
-    canManage(e) || e.ledgerId ? (
+    canManage(e) || e.ledgerId || payable(e, me).length ? (
       <div className="actions">
         {canManage(e) ? (
           <>
@@ -833,6 +906,15 @@ export default function ExpenseWorkspace({
             Saldos
           </Link>
         ) : null}
+        <PayButton
+          expense={e}
+          me={me}
+          disabled={!!review}
+          onPick={(expense) => {
+            setMessage("");
+            payFor.pick(expense, me);
+          }}
+        />
       </div>
     ) : null;
 
@@ -854,13 +936,15 @@ export default function ExpenseWorkspace({
           <div className={`${styles.panel} ${styles.window}`}>
             <div className={styles.head}>
               <h2 id="expense-window-title" tabIndex={-1}>
-                {review?.operation === "void"
-                  ? "Confirmar anulación"
-                  : review
-                    ? editing || review.operation === "update"
-                      ? "Confirmar cambios"
-                      : "Confirmar gasto"
-                    : "Editar gasto"}
+                {asking
+                  ? "Tienes cambios sin guardar"
+                  : review?.operation === "void"
+                    ? "Confirmar anulación"
+                    : review
+                      ? editing || review.operation === "update"
+                        ? "Confirmar cambios"
+                        : "Confirmar gasto"
+                      : "Editar gasto"}
               </h2>
               <button
                 type="button"
@@ -879,7 +963,35 @@ export default function ExpenseWorkspace({
                 {message}
               </p>
             ) : null}
-            {review ? (
+            {asking ? (
+              <>
+                <p>
+                  Pagar por otra persona usa el gasto ya guardado. Si guardas
+                  tus cambios, esa ventana se abrirá después.
+                </p>
+                <div className={`${styles.actions} ${styles.sticky}`}>
+                  <button
+                    type="button"
+                    className={styles.secondary}
+                    onClick={() => {
+                      const undo = paying?.undo ?? null;
+                      const saved = editing!;
+                      resetForm();
+                      startPaying(saved, undo);
+                    }}
+                  >
+                    Descartarlos y continuar
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.primary}
+                    onClick={toReview}
+                  >
+                    Revisar y guardar
+                  </button>
+                </div>
+              </>
+            ) : review ? (
               <>
                 {review.operation === "void" ? (
                   <p>
@@ -1176,6 +1288,26 @@ export default function ExpenseWorkspace({
                     </div>
                   </section>
                 ) : null}
+                {editing &&
+                (payable(editing, me).length ||
+                  editing.covers?.some((one) => one.byId === me)) ? (
+                  <section
+                    className={styles.payFor}
+                    aria-label="Pagar por otra persona"
+                  >
+                    {payingNote(editing, ({ expense, person }) =>
+                      payFromForm(expense, person),
+                    )}
+                    {editing.covers?.some((one) => one.byId === me) ? null : (
+                      <p>¿Pagas la parte de alguien?</p>
+                    )}
+                    <PayButton
+                      expense={editing}
+                      me={me}
+                      onPick={(expense) => payFromForm(expense, null)}
+                    />
+                  </section>
+                ) : null}
                 <p
                   id="expense-split-error"
                   role="status"
@@ -1357,6 +1489,7 @@ export default function ExpenseWorkspace({
                         <th scope="row">
                           <h3>{e.description}</h3>
                           <MovedNote expense={e} />
+                          {marked ? null : payingNote(e)}
                         </th>
                         <td className="expense-date">
                           <time dateTime={e.spentOn}>
@@ -1453,6 +1586,7 @@ export default function ExpenseWorkspace({
                       {formatMoney(BigInt(e.amountMinor), e.currency)}
                     </strong>
                     <MovedNote expense={e} />
+                    {marked ? null : payingNote(e)}
                     {marked && unmovable(e) ? (
                       <span className="expense-moved">{unmovable(e)}</span>
                     ) : null}

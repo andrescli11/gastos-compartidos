@@ -14,7 +14,7 @@ import type { ExpenseRecord } from "@/server/expense-repository";
 import { SavedItems } from "./expense-items";
 import MonthSelect from "./month-select";
 import { MovedNote, useMove } from "./move-expenses";
-import { PartNote, usePayFor } from "./pay-for";
+import { PartNote, PayButton, PayingNote, usePayFor } from "./pay-for";
 import { currentMonth, spaceApi, SpaceError } from "./space-client";
 import styles from "./users.module.css";
 
@@ -188,6 +188,14 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
       </>
     );
   };
+  const paying = (e: MonthExpense) => (
+    <PayingNote
+      expense={e}
+      me={e.me}
+      name={(id) => e.names[id] ?? "Participante"}
+      onUndo={payFor.choose}
+    />
+  );
   // The space keeps its own rules, so it is changed there.
   const actions = (e: MonthExpense) => (
     <div className="actions">
@@ -226,6 +234,11 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
       >
         Abrir espacio
       </Link>
+      <PayButton
+        expense={e}
+        me={e.me}
+        onPick={(expense) => payFor.pick(expense, e.me)}
+      />
     </div>
   );
   return (
@@ -366,6 +379,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                         <th scope="row">
                           <h3>{e.description}</h3>
                           <MovedNote expense={e} />
+                          {paying(e)}
                         </th>
                         <td className="expense-date">
                           <time dateTime={e.spentOn}>{day(e.spentOn)}</time>
@@ -414,6 +428,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                       </p>
                     ) : null}
                     <MovedNote expense={e} />
+                    {paying(e)}
                   </div>
                   {toggler(e, "mobile")}
                   <div
