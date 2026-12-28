@@ -9,6 +9,7 @@ import {
   type ChatRequest,
 } from "../domain/expense-chat.ts";
 import {
+  isCharge,
   draftTotal,
   ITEM_LIMITS,
   signed,
@@ -124,7 +125,7 @@ const tool = (keys: string[] | null, assigning: boolean) => {
                   item: text,
                   who: {
                     type: "string",
-                    enum: ["EVERYONE", "EVERYONE_EXCEPT", "ONLY"],
+                    enum: ["EVERYONE", "EVERYONE_EXCEPT", "ONLY", "CONSUMED"],
                   },
                   people: list(person),
                 }),
@@ -185,7 +186,8 @@ const answerSchema = z.object({
       z.object({
         expense: z.number().int(),
         n: z.number().int(),
-        who,
+        /** «CONSUMED»: a tip in proportion to what each one had. */
+        who: z.enum([...who.options, "CONSUMED"]),
         people: z.array(z.string()).max(200),
       }),
     )
@@ -317,6 +319,7 @@ ${
   - "El flan es mío y Hugo no tomó café": el flan con ONLY y quien escribe; cada café con EVERYONE_EXCEPT y Hugo; nada más.
   - "Agrega a Hugo al flan": el flan con quienes ya lo pagaban y también Hugo.
   - "Hugo solo comió el flan": el flan con ONLY y Hugo, y además una entrada con "n" 0 e "item" "las demás líneas" con EVERYONE_EXCEPT y Hugo. "n" 0 abarca todas las líneas que no listaste: úsala siempre que digan que alguien solo consumió algo, o que hablen del resto o de lo demás; si no, no la pongas.
+  - Una propina, servicio o recargo también es una línea y puede cambiar: "la propina la pago yo" es ONLY y quien escribe; "la propina en partes iguales" o "entre todos" es EVERYONE; "la propina según lo que consumió cada uno" es CONSUMED con "people" vacío. CONSUMED es solo para esas líneas.
   - La app aplica "changes" sobre el borrador: en ese caso copia "lines" y "parts" del borrador sin tocarlos.
 `
     : ""
@@ -1059,10 +1062,10 @@ function keepChosen(
   );
   if (!before) return split;
   const items = split.items.map((item, at) => {
-    const { who, people, name } = before.items[at];
-    return item.extra ||
+    const { who, people, name, extra } = before.items[at];
+    return extra ||
       item.who !== "EVERYONE" ||
-      who === "EVERYONE" ||
+      (who === "EVERYONE" && !item.extra) ||
       !people.every(present) ||
       same(name)
         .split(" ")
@@ -1073,7 +1076,7 @@ function keepChosen(
             words.includes(word),
         )
       ? item
-      : { ...item, who, people };
+      : { ...item, extra, who, people };
   });
   return items.some((item, at) => item !== split.items[at])
     ? { items, byItem: true, parts: [] }
@@ -1083,7 +1086,7 @@ function keepChosen(
 function applyChanges(
   split: Pick<ChatExpense, "items" | "byItem" | "parts">,
   draft: ChatExpense,
-  changes: ({ n: number } & Who)[],
+  changes: ({ n: number; consumed: boolean } & Who)[],
 ): typeof split {
   const equal = (one: DraftItem, other?: DraftItem) =>
     !!other &&
@@ -1104,20 +1107,22 @@ function applyChanges(
   const items =
     whole && (draft.byItem || plainly) ? [...draft.items] : [...split.items];
   const named = new Set<number>();
-  for (const { n, who, people } of changes) {
+  for (const { n, who, people, consumed } of changes) {
     const wanted = draft.items[n - 1];
-    if (!wanted || wanted.extra) continue;
+    if (!wanted || (wanted.extra || consumed ? !isCharge(wanted) : false))
+      continue;
     const at = equal(wanted, items[n - 1])
       ? n - 1
       : items.findIndex((item) => equal(wanted, item));
     if (at < 0) continue;
     named.add(at);
-    items[at] = { ...items[at], who, people };
+    items[at] = { ...items[at], extra: consumed, who, people };
   }
   const others = changes.find((change) => change.n === 0);
   if (others)
     items.forEach((item, at) => {
-      if (item.extra || named.has(at)) return;
+      // A tip only changes when it is named.
+      if (item.extra || isCharge(item) || named.has(at)) return;
       const out = others.people;
       // Whoever leaves the rest leaves each item with the people it had.
       items[at] = {
@@ -1135,6 +1140,7 @@ function applyChanges(
               }),
       };
     });
+  if (items.every((item) => item.extra)) return split;
   const byItem = items.some((item) => item.who !== "EVERYONE");
   return {
     items,
@@ -1248,7 +1254,11 @@ function toReply(
                       same(message),
                     )),
               )
-              .map((change) => ({ ...change, ...resolve(change) }))
+              .map(({ n, who, people }) =>
+                who === "CONSUMED"
+                  ? { n, who: "EVERYONE" as const, people: [], consumed: true }
+                  : { n, consumed: false, ...resolve({ who, people }) },
+              )
           : [];
       const payerId = item.payer === null ? undefined : byKey(item.payer);
       const known = list.find((person) => person.id === payerId);

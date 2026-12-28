@@ -293,6 +293,64 @@ test("si los ítems no suman el total, pregunta qué es la diferencia", async ({
   });
 });
 
+test("la propina se reparte según lo consumido o entre quienes se elija", async ({
+  page,
+}) => {
+  const { commands } = await open(page, [
+    {
+      reply: "Listo",
+      expenses: [
+        {
+          ...lunch,
+          amount: "110.00",
+          items: [
+            ...lunch.items,
+            {
+              ...lunch.items[1],
+              name: "Propina",
+              amount: "10.00",
+              extra: true,
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  await accept(page);
+  await say(page, "Registra la boleta");
+  await press(page, "Sí, está bien");
+  await press(page, "Continuar");
+  await press(page, /^Por ítem/);
+  await page.getByRole("button", { name: /^Propina/ }).click();
+  const tip = page.getByRole("group", { name: "Quiénes pagan Propina" });
+  await expect(
+    tip.getByRole("radio", { name: "Según lo consumido" }),
+  ).toBeChecked();
+  await expect(tip.getByRole("checkbox")).toHaveCount(0);
+  await tip.getByRole("radio", { name: "En partes iguales" }).check();
+  await expect(tip.getByText("Entre 2: S/ 5.00 cada uno")).toBeVisible();
+  await tip.getByRole("checkbox", { name: "Tú" }).uncheck();
+  await expect(tip.getByText("1 persona: S/ 10.00")).toBeVisible();
+  await tip.getByRole("radio", { name: "Según lo consumido" }).check();
+  await expect(page.getByText("Según lo que consumió cada uno")).toBeVisible();
+  await tip.getByRole("radio", { name: "En partes iguales" }).check();
+  await tip.getByRole("checkbox", { name: "Tú" }).uncheck();
+  await press(page, "Continuar");
+  await expect(
+    page.getByRole("heading", { name: "Todo listo. Revisa y agrega" }),
+  ).toBeVisible();
+  await press(page, "Agregar gasto");
+  await expect.poll(() => commands.length).toBe(2);
+  expect(commands[0]).toMatchObject({
+    rows: [
+      {
+        items: [{}, {}, { name: "Propina", participantIds: [bruno] }],
+        splits: [{ amountMinor: "5000" }, { amountMinor: "6000" }],
+      },
+    ],
+  });
+});
+
 test("todo en un mensaje: solo confirma cada paso", async ({ page }) => {
   const { commands } = await open(page, [
     {

@@ -101,7 +101,7 @@ const signature = (row: EditableRow, session: Session) => {
       row.spentOn,
       row.amountMinor,
       row.currency,
-      row.draftItems.map(({ name, amount, extra }) => [name, amount, extra]),
+      row.draftItems.map(({ name, amount }) => [name, amount]),
     ]),
     personas: JSON.stringify([row.payerId, amongIds(row, session)]),
     reparto: row.byItem

@@ -7,6 +7,7 @@ import {
   draftTotal,
   each,
   everyoneItem,
+  isCharge,
   ITEM_LIMITS,
   itemPeople,
   signed,
@@ -317,7 +318,8 @@ export function ItemPayers({
   const id = useId();
   if (shown !== items) {
     setShown(items);
-    const paying = (item: DraftItem) => itemPeople(item, everyone).join();
+    const paying = (item: DraftItem) =>
+      item.extra ? "extra" : itemPeople(item, everyone).join();
     const same =
       shown.length === items.length &&
       shown.every((item, at) => item.name === items[at].name);
@@ -331,9 +333,16 @@ export function ItemPayers({
     // What was open may not be what the message was about.
     setOpen(same && open !== null && items[open] ? open : null);
   }
-  function pick(at: number, ids: string[]) {
+  /** Without people it goes in proportion to what each one had. */
+  function pick(at: number, ids: string[] | null) {
     const next = items.map((item, index) =>
-      index === at ? { ...item, ...choose(ids, everyone) } : item,
+      index === at
+        ? {
+            ...item,
+            extra: !ids,
+            ...choose(ids ?? everyone, everyone),
+          }
+        : item,
     );
     setShown(next);
     setNews(news.filter((other) => other !== at));
@@ -383,14 +392,15 @@ export function ItemPayers({
               ) : null}
             </span>
           );
-          if (item.extra)
+          // A discount belongs to what each one had.
+          if (item.extra && !isCharge(item))
             return (
               <li key={at} className={styles.payerRow}>
                 {text}
               </li>
             );
           const next = items.findIndex(
-            (other, index) => index > at && !other.extra,
+            (other, index) => index > at && (!other.extra || isCharge(other)),
           );
           return (
             <li key={at} data-open={open === at}>
@@ -412,31 +422,60 @@ export function ItemPayers({
                   aria-label={`Quiénes pagan ${item.name}`}
                   className={styles.picker}
                 >
-                  <AllOrNone
-                    everyone={everyone}
-                    chosen={people}
-                    disabled={disabled}
-                    onChange={(ids) => pick(at, ids)}
-                  />
-                  <PeopleChips
-                    everyone={everyone}
-                    chosen={people}
-                    name={name}
-                    disabled={disabled}
-                    all={false}
-                    onChange={(ids) => pick(at, ids)}
-                  />
-                  <p role="status" data-missing={!people.length}>
-                    {people.length
-                      ? people.length > 1
-                        ? `Entre ${people.length}: ${format(each(value, people.length))} cada uno`
-                        : `1 persona: ${format(value)}`
-                      : "Elige al menos una persona"}
+                  {isCharge(item) &&
+                  items.some((other) => other !== item && !other.extra) ? (
+                    <div className={styles.chips}>
+                      <Chip
+                        type="radio"
+                        name={`${id}-${at}-how`}
+                        checked={item.extra}
+                        disabled={disabled}
+                        onChange={() => pick(at, null)}
+                      >
+                        Según lo consumido
+                      </Chip>
+                      <Chip
+                        type="radio"
+                        name={`${id}-${at}-how`}
+                        checked={!item.extra}
+                        disabled={disabled}
+                        onChange={() => pick(at, everyone)}
+                      >
+                        En partes iguales
+                      </Chip>
+                    </div>
+                  ) : null}
+                  {item.extra ? null : (
+                    <>
+                      <AllOrNone
+                        everyone={everyone}
+                        chosen={people}
+                        disabled={disabled}
+                        onChange={(ids) => pick(at, ids)}
+                      />
+                      <PeopleChips
+                        everyone={everyone}
+                        chosen={people}
+                        name={name}
+                        disabled={disabled}
+                        all={false}
+                        onChange={(ids) => pick(at, ids)}
+                      />
+                    </>
+                  )}
+                  <p role="status" data-missing={!item.extra && !people.length}>
+                    {item.extra
+                      ? "Quien consumió más, paga más."
+                      : people.length
+                        ? people.length > 1
+                          ? `Entre ${people.length}: ${format(each(value, people.length))} cada uno`
+                          : `1 persona: ${format(value)}`
+                        : "Elige al menos una persona"}
                   </p>
                   <button
                     type="button"
                     className={styles.secondary}
-                    disabled={disabled || !people.length}
+                    disabled={disabled || (!item.extra && !people.length)}
                     onClick={() => go(next < 0 ? null : next, at)}
                   >
                     {next < 0 ? "Listo" : "Siguiente ítem"}
