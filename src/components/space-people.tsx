@@ -6,7 +6,8 @@ import { useRef, useState } from "react";
 import ContactPicker from "./contact-picker";
 import ExpenseWindow from "./expense-window";
 import { unnamed } from "./loose-people";
-import { spaceApi, spaceCommand, type SpaceRole } from "./spaces-home";
+import { spaceApi, spaceCommand } from "./space-client";
+import type { SpaceRole } from "./spaces-home";
 
 type Person = {
   id: string;
@@ -137,7 +138,8 @@ export function SpacePeople({
                 type="button"
                 data-close
                 aria-label="Cerrar"
-                disabled={busy}
+                // Once saved, only the list is being read again.
+                disabled={busy && !notice}
                 onClick={() => {
                   setOpen(false);
                   if (added.current) refresh();

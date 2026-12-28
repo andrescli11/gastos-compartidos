@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Cover } from "../domain/money.ts";
 import { validItems, type ExpenseItem } from "../domain/expense-items.ts";
 if (typeof window !== "undefined")
   throw new Error("Módulo exclusivo del servidor.");
@@ -19,6 +20,12 @@ export type ExpenseRecord = {
   items?: ExpenseItem[];
   /** In Personal, where the balances of a shared expense are kept. */
   ledgerId?: string;
+  /** Who pays the part of somebody else. */
+  covers?: Cover[];
+  /** Whose part was already paid; missing where everything is netted. */
+  settled?: string[];
+  /** It came from another space; its name, only for whoever belongs there. */
+  moved?: { by: string; mine: boolean; on: string; from: string | null };
 };
 type ExpenseFields = Pick<
   ExpenseRecord,
@@ -205,7 +212,23 @@ function record(value: unknown): ExpenseRecord {
     !["manual", "bulk", "csv", "excel", "image"].includes(
       value.source as string,
     ) ||
-    !validFields(value)
+    !validFields(value) ||
+    (value.covers !== undefined &&
+      (!Array.isArray(value.covers) ||
+        value.covers.some(
+          (cover) =>
+            !object(cover) ||
+            !isUuid(cover.participantId) ||
+            !isUuid(cover.byId) ||
+            typeof cover.gift !== "boolean",
+        ))) ||
+    (value.settled !== undefined &&
+      (!Array.isArray(value.settled) || !value.settled.every(isUuid))) ||
+    (value.moved !== undefined &&
+      (!object(value.moved) ||
+        typeof value.moved.by !== "string" ||
+        !realDate(value.moved.on) ||
+        !(value.moved.from === null || typeof value.moved.from === "string")))
   )
     throw new PersistenceError("UNAVAILABLE");
   // Contrato JSON: importes como strings; jamás convertir bigint a Number.
@@ -226,6 +249,26 @@ function record(value: unknown): ExpenseRecord {
     })),
     ...(clean.items ? { items: clean.items } : {}),
     ...(isUuid(clean.ledgerId) ? { ledgerId: clean.ledgerId } : {}),
+    ...(clean.covers
+      ? {
+          covers: clean.covers.map(({ participantId, byId, gift }) => ({
+            participantId,
+            byId,
+            gift,
+          })),
+        }
+      : {}),
+    ...(clean.settled ? { settled: clean.settled } : {}),
+    ...(clean.moved
+      ? {
+          moved: {
+            by: clean.moved.by,
+            mine: clean.moved.mine === true,
+            on: clean.moved.on,
+            from: clean.moved.from,
+          },
+        }
+      : {}),
   };
 }
 function safeFailure(error: unknown): never {

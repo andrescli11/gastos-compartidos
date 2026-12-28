@@ -439,3 +439,43 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Validación:** la app acepta ítems cuyo reparto se aleje de lo consumido hasta 10 céntimos por persona, o un céntimo por participante si son más de 10, y siempre exige la suma exacta. Exigir el céntimo exacto bloqueaba Personal: el desempate dependía de los identificadores, que allí son otros. PostgreSQL ya exige la suma y las personas.
 
 **Datos:** sin migración. Los gastos guardados conservan su reparto hasta que se editen.
+
+## ADR046 — Pagar por otra persona
+
+**Decisión del propietario:** una persona puede pagar la parte que otra le debe a quien pagó el gasto. Elige «Me lo debe», y entonces esa persona pasa a deberle a ella, o «Yo invito», y nadie se la debe. No hace falta que los demás lo aprueben, pero todos los participantes del gasto lo ven.
+
+**Reglas:**
+
+- Solo en nombre propio: nadie hace deudor a otro, tampoco un organizador o administrador.
+- La parte completa, no un importe parcial.
+- Un solo paso: no se puede pagar por quien ya paga por otra persona, ni si alguien ya paga por uno.
+- Solo si esa parte no se ha pagado. Se puede deshacer mientras nadie haya liquidado con ella.
+- Sigue las correcciones del gasto. Si la persona sale del reparto o pasa a ser quien pagó, o si quien prestó pasa a ser quien pagó, termina.
+- No se ofrece en espacios consolidados: ahí las deudas ya se compensan entre todos.
+
+**Datos:** el reparto (`expense_splits`) sigue diciendo quién consumió qué. `expense_covers` guarda aparte quién paga cada parte, y las posiciones salen de ambos: «me lo debe» crea dos (de la persona a quien paga por ella, y de esta a quien pagó) e «invitar» solo la segunda. Si alguien debe varias partes de un gasto a la misma persona, se suman en una posición, así que pagos, compensaciones y créditos no cambian. «Tu gasto» suma lo que uno invita y resta lo que le invitan; prestar no lo cambia.
+
+**Seguridad:** PostgreSQL comprueba cuenta, participación y versión del gasto, y compara todos los saldos del libro antes y después: si cambia algo más que las deudas esperadas, o aparece un crédito o una conciliación, no guarda nada. La vista previa ejecuta la misma operación y la revierte, así que lo mostrado es lo que se guarda. Es idempotente y queda en el historial y la auditoría.
+
+**Fuera de esta entrega:** «cuentas juntas» (que una persona pague siempre por otra) queda en el backlog.
+
+**Migración y rollback:** `20261231000000_paid_for_others.sql` agrega una tabla y ajusta funciones; sin ninguna parte pagada por otro, todos los saldos son idénticos. Debe aplicarse antes de publicar la app. La anterior funciona con ella mientras no se use la función; si ya hay invitaciones, mostraría una diferencia en los totales consolidados, por lo que conviene corregir hacia adelante.
+
+## ADR047 — Mover gastos a otro espacio
+
+**Decisión del propietario:** un gasto registrado en el espacio equivocado se puede mover a otro, uno por uno o varios a la vez (hasta 50).
+
+**Reglas:**
+
+- Lo mueve quien puede editarlo, y solo a un espacio donde participa y puede registrar gastos de ese pagador.
+- No se mueve si alguna parte se liquidó o tiene un pago pendiente: ese pago quedaría sin su gasto. Las liquidaciones hechas dentro del espacio se pueden revertir; las hechas desde el inicio no.
+- Si alguien del reparto no está en el destino, se elige agregarlo, con los permisos de siempre, o cambiar antes el reparto. Nadie se agrega sin confirmarlo, porque verá todos los gastos de ese espacio.
+- Lo que alguien paga por otra persona (ADR046) va con el gasto, salvo a un espacio consolidado, donde primero hay que deshacerlo.
+- En un espacio consolidado cambia a quién le toca pagar: se muestran los saldos antes y después.
+- Varios gastos se mueven todos o ninguno.
+
+**Datos:** mover es anular en el origen y crear en el destino en una sola transacción. El origen conserva su historial y `expense_moves` guarda el enlace, quién lo hizo y cuándo. El gasto movido dice quién lo trajo y desde dónde; el nombre del origen solo lo ve quien participa en él.
+
+**Seguridad:** PostgreSQL usa la misma operación que registra y anula gastos, con sus permisos, y comprueba sesión, versión, participación y saldos entre personas; si algo no coincide, no guarda nada. La vista previa ejecuta la misma operación y la revierte. Es idempotente y queda en la auditoría.
+
+**Migración y rollback:** `20261231000001_move_expenses.sql` agrega una tabla y funciones; no cambia ningún gasto ni saldo. Se aplica después de `20261231000000_paid_for_others.sql` y antes de publicar la app. La anterior funciona con ella: muestra los gastos movidos como gastos normales.

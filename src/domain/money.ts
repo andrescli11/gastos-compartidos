@@ -72,7 +72,33 @@ export type Expense = {
   currency: Currency;
   amountMinor: bigint;
   splits: readonly Split[];
+  covers?: readonly Cover[];
 };
+/** Somebody who pays another person's part: lent, or as an invitation. */
+export type Cover = { participantId: string; byId: string; gift: boolean };
+/** Whose expense a part is: of whoever invites, or of the person themselves. */
+export function bearer(covers: readonly Cover[] | undefined, id: string) {
+  return (
+    covers?.find((cover) => cover.gift && cover.participantId === id)?.byId ??
+    id
+  );
+}
+/** What an expense costs somebody, invitations included. */
+export function shareOf(
+  expense: {
+    splits: readonly { participantId: string; amountMinor: string }[];
+    covers?: readonly Cover[];
+  },
+  id: string | null,
+) {
+  return expense.splits.reduce(
+    (sum, part) =>
+      bearer(expense.covers, part.participantId) === id
+        ? sum + BigInt(part.amountMinor)
+        : sum,
+    0n,
+  );
+}
 export function calculateBalances(expenses: readonly Expense[]) {
   const books: Record<Currency, Map<string, bigint>> = {
     PEN: new Map(),
@@ -87,11 +113,11 @@ export function calculateBalances(expenses: readonly Expense[]) {
       expense.payerId,
       (book.get(expense.payerId) ?? 0n) + expense.amountMinor,
     );
-    for (const split of expense.splits)
-      book.set(
-        split.participantId,
-        (book.get(split.participantId) ?? 0n) - split.amountMinor,
-      );
+    // Lending changes who each one owes, not anybody's net amount.
+    for (const split of expense.splits) {
+      const id = bearer(expense.covers, split.participantId);
+      book.set(id, (book.get(id) ?? 0n) - split.amountMinor);
+    }
   }
   return books;
 }

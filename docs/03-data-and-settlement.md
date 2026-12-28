@@ -101,6 +101,14 @@ El administrador registra una tasa estrictamente positiva como razón o decimal 
 
 La tasa y el modo se registran con quién y cuándo los definió. No se obtiene un tipo de cambio en vivo.
 
+### Partes que paga otra persona
+
+El reparto no cambia. Si A paga la parte `s` de C a quien pagó, P, las posiciones son C→A por `s` y A→P por `s`; si A invita, solo A→P. Las de un mismo gasto, emisor y receptor se suman después de redondear. En los netos, prestar no altera a nadie; invitar pasa `s` de C a A (ADR046).
+
+### Gastos movidos a otro espacio
+
+Mover anula el gasto en el origen y lo crea en el destino en una sola transacción, con las mismas personas (por cuenta), importes, ítems y partes pagadas por otros. Cada libro sigue siendo inmutable y `expense_moves` enlaza ambos. Entre personas los saldos no cambian; si el origen o el destino es consolidado, cambia a quién le toca pagar y se muestra antes de confirmar (ADR047).
+
 ## 7. Optimización de transferencias
 
 Entrada: balances netos distintos de cero en una sola moneda o ya convertidos a PEN.

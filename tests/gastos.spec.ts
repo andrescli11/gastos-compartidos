@@ -672,7 +672,8 @@ test("siete participantes y filtros activos caben en laptop y móvil", async ({
       7,
     );
     await expect(reparto.locator(width >= 900 ? "tbody td" : "dd")).toHaveText(
-      Array(7).fill("1.00"),
+      // On wide screens what is known of each part goes under its amount.
+      [width >= 900 ? "1.00Pagó la cuenta" : "1.00", ...Array(6).fill("1.00")],
     );
     await expect(
       page.getByRole("button", { name: "Ocultar repartos", exact: true }),

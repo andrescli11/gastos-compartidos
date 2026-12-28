@@ -89,6 +89,8 @@ Campos mínimos: descripción, fecha, importe, moneda, pagador y uno o más part
 10. Tras el primer pago confirmado, el modo y el tipo de cambio quedan bloqueados. Para cambiarlos, el administrador debe anular primero todos los pagos confirmados.
 11. Las sugerencias de transferencia son derivadas; los saldos se recalculan desde gastos y pagos confirmados.
 12. Editar o eliminar un gasto después de pagos confirmados conserva historial y puede originar nuevos saldos.
+13. Una persona puede pagar, solo en nombre propio, la parte completa que otra debe de un gasto: se la prestan («Me lo debe») o la invitan («Yo invito»). Se puede deshacer mientras no se haya liquidado (ADR046).
+14. Quien puede editar un gasto puede moverlo a otro de sus espacios, solo o con otros, mientras ninguna parte se haya liquidado. Quien falte allí se agrega solo si quien mueve lo confirma y tiene permiso; el espacio de origen conserva el gasto anulado en su historial (ADR047).
 
 ## 5. Recorridos principales
 

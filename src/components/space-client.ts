@@ -48,3 +48,47 @@ export function today() {
 export function currentMonth() {
   return today().slice(0, 7);
 }
+
+export class SpaceError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function spaceApi<T>(
+  query = "",
+  options?: RequestInit,
+): Promise<T> {
+  const response = await fetch("/api/spaces" + query, {
+    cache: "no-store",
+    ...options,
+  });
+  const data = await response.json();
+  if (!response.ok)
+    throw new SpaceError(
+      data.error ?? "No se pudo completar la operación.",
+      response.status,
+      data.code,
+    );
+  return data;
+}
+
+export function spaceCommand<T>(
+  csrfToken: string,
+  key: string,
+  command: object,
+) {
+  return spaceApi<T>("", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRF-Token": csrfToken,
+      "Idempotency-Key": key,
+    },
+    body: JSON.stringify(command),
+  });
+}

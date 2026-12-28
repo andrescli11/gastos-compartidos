@@ -11,7 +11,6 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type ReactNode,
 } from "react";
 import { formatMoney, type Currency } from "@/domain/money";
 import {
@@ -26,7 +25,14 @@ import ContactPicker, { type Choice } from "./contact-picker";
 import { message as reason, usersApi } from "./users-client";
 import { reduceImage, SpaceImage } from "./space-image";
 import MonthSelect from "./month-select";
-import { currentMonth } from "./space-client";
+import { PayForPicker, type OwedPart } from "./pay-for";
+import SpaceModal from "./space-modal";
+import {
+  currentMonth,
+  spaceApi,
+  spaceCommand,
+  SpaceError,
+} from "./space-client";
 import ExpenseWindow from "./expense-window";
 import ImportWorkspace, { type EntryCarry } from "./import-workspace";
 import { TripNavigation, useNavigationGuards } from "./trip-navigation";
@@ -112,9 +118,37 @@ type Review = {
       description: string | null;
       spentOn: string | null;
       amountMinor: string;
+      /** The debtor's own part, when more is known about who pays it. */
+      own?: boolean;
+      /** Somebody else's part, which the debtor pays. */
+      partOf?: string;
+      /** Whom the creditor pays it for the debtor. */
+      paidTo?: string;
     }[];
   }[];
 };
+type Origin = NonNullable<Review["spaces"][number]["expenses"]>[number];
+/** «tu parte», «su parte» or whose part it is, and who pays whom. */
+function originText(origin: Origin, other: string) {
+  const owe = origin.amountMinor.startsWith("-");
+  const date = origin.spentOn?.split("-").reverse().join("/");
+  const title = origin.description ?? "Ajuste por pagos anteriores";
+  if (origin.partOf)
+    return {
+      title: `${title} · parte de ${origin.partOf}`,
+      note: owe
+        ? `Pagas tú por ${origin.partOf}`
+        : `${other} paga por ${origin.partOf}`,
+    };
+  return {
+    title: origin.own ? `${title} · ${owe ? "tu" : "su"} parte` : title,
+    note: origin.paidTo
+      ? owe
+        ? `${other} se la paga a ${origin.paidTo}`
+        : `Se la pagas tú a ${origin.paidTo}`
+      : date,
+  };
+}
 type Settlement = {
   operation: "settle";
   person: string;
@@ -124,7 +158,8 @@ type Settlement = {
 type Panel =
   | { kind: "create" }
   | { kind: "created"; id: string }
-  | { kind: "balance"; person: Balance; currency: Currency };
+  | { kind: "balance"; person: Balance; currency: Currency }
+  | { kind: "payFor"; person: Balance; currency: Currency };
 
 const currencies = ["PEN", "USD"] as const;
 const scope = "cross-space" as const;
@@ -144,88 +179,6 @@ const signed = (value: string, currency: Currency) => {
     formatMoney(amount < 0n ? -amount : amount, currency)
   );
 };
-
-export class SpaceError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly code?: string,
-  ) {
-    super(message);
-  }
-}
-
-export async function spaceApi<T>(
-  query = "",
-  options?: RequestInit,
-): Promise<T> {
-  const response = await fetch("/api/spaces" + query, {
-    cache: "no-store",
-    ...options,
-  });
-  const data = await response.json();
-  if (!response.ok)
-    throw new SpaceError(
-      data.error ?? "No se pudo completar la operación.",
-      response.status,
-      data.code,
-    );
-  return data;
-}
-
-export function spaceCommand<T>(
-  csrfToken: string,
-  key: string,
-  command: object,
-) {
-  return spaceApi<T>("", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-CSRF-Token": csrfToken,
-      "Idempotency-Key": key,
-    },
-    body: JSON.stringify(command),
-  });
-}
-
-function Modal({
-  title,
-  children,
-  onClose,
-  locked = false,
-}: {
-  title: string;
-  children: ReactNode;
-  onClose: () => void;
-  locked?: boolean;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const target = dialog.current;
-    target?.showModal();
-    return () => target?.close();
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      className={styles.modal}
-      aria-labelledby="spaces-dialog-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!locked) onClose();
-      }}
-    >
-      <div className={styles.heading}>
-        <h2 id="spaces-dialog-title">{title}</h2>
-        <button className={styles.link} onClick={onClose} disabled={locked}>
-          Cerrar
-        </button>
-      </div>
-      {children}
-    </dialog>
-  );
-}
 
 function DashboardLists({
   spaces,
@@ -484,6 +437,7 @@ export default function SpacesHome() {
   const [state, setState] = useState<State | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [review, setReview] = useState<Review | null>(null);
+  const [owed, setOwed] = useState<OwedPart[]>([]);
   const [pending, setPending] = useState<PendingOperation<Settlement> | null>(
     null,
   );
@@ -576,7 +530,11 @@ export default function SpacesHome() {
     setMessage("");
     setPanel(value);
   }
-  async function selectBalance(person: Balance, currency: Currency) {
+  async function selectBalance(
+    person: Balance,
+    currency: Currency,
+    notice = "",
+  ) {
     if (person.apart) {
       if (canLeave())
         router.push(
@@ -589,16 +547,22 @@ export default function SpacesHome() {
       return;
     }
     open({ kind: "balance", person, currency });
+    setMessage(notice);
     setReview(null);
+    setOwed([]);
     setBusy(true);
     try {
-      setReview(
-        (
-          await spaceApi<{ review: Review }>(
-            `?person=${person.id}&currency=${currency}`,
-          )
-        ).review,
-      );
+      const [{ review }, { options }] = await Promise.all([
+        spaceApi<{ review: Review }>(
+          `?person=${person.id}&currency=${currency}`,
+        ),
+        // Only a shortcut: without it the balance is still shown.
+        spaceApi<{ options?: OwedPart[] }>(
+          `?owed=${person.id}&currency=${currency}`,
+        ).catch(() => ({ options: [] })),
+      ]);
+      setReview(review);
+      setOwed(options ?? []);
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -802,7 +766,7 @@ export default function SpacesHome() {
               />
             </ExpenseWindow>
           )}
-          {message && <p role="status">{message}</p>}
+          {message && !panel && <p role="status">{message}</p>}
           <section aria-labelledby="my-expenses">
             <div className={styles.heading}>
               <div className={styles.headingActions}>
@@ -883,8 +847,28 @@ export default function SpacesHome() {
             </p>
           )}
         </main>
-        {panel && (
-          <Modal
+        {panel?.kind === "payFor" && state && (
+          <PayForPicker
+            person={panel.person.name}
+            currency={panel.currency}
+            options={owed}
+            csrfToken={state.csrfToken}
+            onClose={() => {
+              setPanel({ ...panel, kind: "balance" });
+              setError("");
+            }}
+            onDone={(notice) => {
+              void load();
+              void selectBalance(panel.person, panel.currency, notice);
+            }}
+            onStale={(notice) => {
+              void load();
+              void selectBalance(panel.person, panel.currency, notice);
+            }}
+          />
+        )}
+        {panel && panel.kind !== "payFor" && (
+          <SpaceModal
             title={
               panel.kind === "create"
                 ? "Crear espacio"
@@ -968,6 +952,11 @@ export default function SpacesHome() {
             )}
             {panel.kind === "balance" && (
               <>
+                {message && (
+                  <p role="status" className={styles.notice}>
+                    {message}
+                  </p>
+                )}
                 {busy && !currentReview && (
                   <p role="status">Cargando desglose…</p>
                 )}
@@ -982,28 +971,28 @@ export default function SpacesHome() {
                             : detail(part.amountMinor, currentReview.currency)}
                           {part.expenses?.length ? (
                             <ul className={styles.origins}>
-                              {part.expenses.map((origin, index) => (
-                                <li key={index}>
-                                  <span>
-                                    {origin.description ??
-                                      "Ajuste por pagos anteriores"}
-                                    {origin.spentOn ? (
-                                      <small>
-                                        {origin.spentOn
-                                          .split("-")
-                                          .reverse()
-                                          .join("/")}
-                                      </small>
-                                    ) : null}
-                                  </span>
-                                  <span>
-                                    {signed(
-                                      origin.amountMinor,
-                                      currentReview.currency,
-                                    )}
-                                  </span>
-                                </li>
-                              ))}
+                              {part.expenses.map((origin, index) => {
+                                const text = originText(
+                                  origin,
+                                  panel.person.name,
+                                );
+                                return (
+                                  <li key={index}>
+                                    <span>
+                                      {text.title}
+                                      {text.note ? (
+                                        <small>{text.note}</small>
+                                      ) : null}
+                                    </span>
+                                    <span>
+                                      {signed(
+                                        origin.amountMinor,
+                                        currentReview.currency,
+                                      )}
+                                    </span>
+                                  </li>
+                                );
+                              })}
                             </ul>
                           ) : null}
                         </li>
@@ -1011,9 +1000,28 @@ export default function SpacesHome() {
                     </ul>
                     <p>
                       <strong>
-                        {detail(currentReview.netMinor, currentReview.currency)}
+                        {currentReview.netMinor === "0"
+                          ? "Sin deuda entre ustedes"
+                          : detail(
+                              currentReview.netMinor,
+                              currentReview.currency,
+                            )}
                       </strong>
                     </p>
+                    {owed.length > 0 && !pending && (
+                      <button
+                        type="button"
+                        className={`${styles.secondary} ${styles.full}`}
+                        disabled={busy}
+                        onClick={() => {
+                          setMessage("");
+                          setError("");
+                          setPanel({ ...panel, kind: "payFor" });
+                        }}
+                      >
+                        Pagar por otra persona
+                      </button>
+                    )}
                     {currentReview.blocked ? (
                       <p>
                         Revisa los pagos pendientes o la configuración de los
@@ -1048,7 +1056,7 @@ export default function SpacesHome() {
                 )}
               </>
             )}
-          </Modal>
+          </SpaceModal>
         )}
       </div>
     </TripNavigation.Provider>
