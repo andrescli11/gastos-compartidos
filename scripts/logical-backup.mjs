@@ -131,6 +131,10 @@ export async function restoreLogicalSnapshotInCi(client, value) {
         `alter table app_private.${ident(fk.table_name)} alter constraint ${ident(fk.conname)} deferrable initially deferred`,
       );
     await client.query("set constraints all deferred");
+    // The copy already has the contacts that this trigger would add again.
+    await client.query(
+      "alter table app_private.accounts disable trigger contact_of_guest",
+    );
     for (const name of names)
       await client.query(`delete from app_private.${ident(name)}`);
     for (const table of value.tables)
@@ -139,6 +143,9 @@ export async function restoreLogicalSnapshotInCi(client, value) {
         [table.rowsJson],
       );
     await client.query("set constraints all immediate");
+    await client.query(
+      "alter table app_private.accounts enable trigger contact_of_guest",
+    );
     for (const fk of foreignKeys)
       await client.query(
         `alter table app_private.${ident(fk.table_name)} alter constraint ${ident(fk.conname)} ${fk.condeferrable ? "deferrable initially " + (fk.condeferred ? "deferred" : "immediate") : "not deferrable"}`,
