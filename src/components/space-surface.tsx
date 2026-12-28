@@ -82,7 +82,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
       personal={space.kind === "personal"}
       loose={space.loose}
       imageControl={
-        space.owner && !space.loose ? (
+        space.role !== "participant" && !space.loose ? (
           <SpaceImageControl
             hasImage={!!space.image}
             busy={busy}
@@ -91,8 +91,10 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
         ) : null
       }
       peopleControl={
-        space.owner && space.kind === "shared" && !space.loose
-          ? (page) => <SpacePeople space={id} csrf={csrf} {...page} />
+        space.kind === "shared" && !space.loose
+          ? (page) => (
+              <SpacePeople space={id} role={space.role} csrf={csrf} {...page} />
+            )
           : undefined
       }
     >

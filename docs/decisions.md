@@ -356,6 +356,22 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 **Migración y rollback:** `20261228000001_pinned_spaces.sql` es aditiva y debe aplicarse antes de publicar. La app anterior funciona con ella: mostraría los fijados primero, sin el botón.
 
-**Participantes:** por decisión del propietario, se ven y se agregan desde un ícono de persona junto al nombre del espacio, disponible en Gastos y en Saldos. Abre una ventana. Lo ve quien puede agregar personas.
+## ADR041 — Creador, organizadores y participantes
 
-**Adiós Yacolino:** `20261228000002_trip_people.sql` evita que alguien que ya tiene PIN aparezca repetido en «Gestionar PIN» al agregarlo al viaje, y que la cuenta del administrador figure como participante. Es aditiva y no cambia quién puede agregar personas.
+**Decisión del propietario:** cada espacio compartido distingue tres roles. Todos ven los gastos, los saldos y quiénes participan, y gestionan los gastos que pagaron.
+
+- **Creador:** agrega personas, cambia la imagen y nombra o retira organizadores.
+- **Organizador:** agrega personas y cambia la imagen. Debe tener acceso a la app. No nombra a otros.
+- **Participante:** no gestiona el espacio.
+
+Se llama «Organizador» para no confundirlo con la cuenta «Administrador», que crea usuarios, gestiona los PIN y configura Adiós Yacolino. Esa cuenta no figura como participante. Nadie edita por su rol los gastos que pagó otra persona con acceso.
+
+**Personas sin acceso (amplía ADR034):** el creador actúa por todas las de su espacio y cada organizador solo por las que agregó. Así, si alguien deja de ser organizador, esas personas no quedan sin quien registre sus gastos. Una liquidación entre varios espacios en su nombre exige poder actuar por ellas en todos los que comparten.
+
+**Interfaz:** un ícono de persona junto al nombre del espacio, en Gastos y en Saldos, abre la ventana de participantes con el rol de cada uno. Quien no gestiona solo consulta la lista.
+
+**Adiós Yacolino:** no tenía creador. Por decisión del propietario, lo es la cuenta que creó los demás espacios compartidos. Se asigna una sola vez en producción al publicar; no cambia gastos, repartos ni saldos. Alguien que ya tiene PIN no se repite en «Gestionar PIN» al agregarlo al viaje.
+
+**Datos:** `space_members.organizer`; el creador sigue siendo `trip.owner_account_id`. PostgreSQL comprueba el rol en cada operación.
+
+**Migración y rollback:** `20261228000002_space_roles.sql` es aditiva y debe aplicarse antes de publicar. Si una definición desplegada no coincide con la revisada, aborta sin cambios. La app anterior funciona con ella, pero sus organizadores no verían los controles.

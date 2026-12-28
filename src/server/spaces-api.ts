@@ -41,6 +41,12 @@ const command = z.discriminatedUnion("operation", [
     data: z.base64().max(87384).nullable(),
   }),
   z.strictObject({
+    operation: z.literal("organizer"),
+    space: id,
+    person: id,
+    organizer: z.boolean(),
+  }),
+  z.strictObject({
     operation: z.literal("pin"),
     space: id,
     pinned: z.boolean(),
@@ -180,6 +186,15 @@ export async function spacesApi(request: Request) {
               hash,
               input.names,
             ]),
+      );
+    if (input.operation === "organizer")
+      return jsonResponse(
+        await rpc("select app_api.space_organizer($1,$2,$3,$4) as result", [
+          hash,
+          input.space,
+          input.person,
+          input.organizer,
+        ]),
       );
     if (input.operation === "pin")
       return jsonResponse(

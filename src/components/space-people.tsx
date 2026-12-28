@@ -1,21 +1,31 @@
 "use client";
 
-import { UserPlusIcon, XIcon } from "@phosphor-icons/react";
+import { UserPlusIcon, UsersIcon, XIcon } from "@phosphor-icons/react";
 import { useRef, useState, type FormEvent } from "react";
 import ExpenseWindow from "./expense-window";
 import { unnamed } from "./loose-people";
-import { spaceApi, spaceCommand } from "./spaces-home";
+import { spaceApi, spaceCommand, type SpaceRole } from "./spaces-home";
 
-type Person = { id: string; name: string; member: boolean; guest: boolean };
+type Person = {
+  id: string;
+  name: string;
+  member: boolean;
+  guest: boolean;
+  /** Null for whoever is not in the space. */
+  role: SpaceRole | null;
+};
+const roles = { creator: "Creador", organizer: "Organizador" };
 
-/** Beside the name of the space, for whoever may add people to it. */
+/** Beside the name of the space: who is in it and, for some, managing them. */
 export function SpacePeople({
   space,
+  role,
   csrf,
   canLeave,
   refresh,
 }: {
   space: string;
+  role: SpaceRole;
   csrf: string;
   canLeave: () => boolean;
   /** Called on closing when somebody was added. */
@@ -26,6 +36,7 @@ export function SpacePeople({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const manages = role !== "participant";
   const added = useRef(false);
   const submitKey = useRef<string | null>(null);
 
@@ -71,6 +82,31 @@ export function SpacePeople({
       setBusy(false);
     }
   }
+  async function setOrganizer(person: Person) {
+    if (busy) return;
+    const organizer = person.role !== "organizer";
+    setBusy(true);
+    setNotice("");
+    setError("");
+    try {
+      await spaceCommand(csrf, crypto.randomUUID(), {
+        operation: "organizer",
+        space,
+        person: person.id,
+        organizer,
+      });
+      setNotice(
+        organizer
+          ? `${person.name} ahora es organizador.`
+          : `${person.name} ya no es organizador.`,
+      );
+      await load();
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   const changed = () => {
     submitKey.current = null;
   };
@@ -84,11 +120,15 @@ export function SpacePeople({
         type="button"
         className="space-people-open"
         aria-label="Participantes"
-        title="Ver y agregar participantes"
+        title={manages ? "Ver y agregar participantes" : "Ver participantes"}
         aria-haspopup="dialog"
         onClick={() => void show()}
       >
-        <UserPlusIcon size={26} aria-hidden="true" />
+        {manages ? (
+          <UserPlusIcon size={26} aria-hidden="true" />
+        ) : (
+          <UsersIcon size={26} aria-hidden="true" />
+        )}
       </button>
       {open && (
         <ExpenseWindow title="space-people-title">
@@ -122,47 +162,84 @@ export function SpacePeople({
                     .filter((person) => person.member)
                     .map((person) => (
                       <li key={person.id}>
-                        <span>{person.name}</span>
-                        {person.guest && <small>Sin acceso</small>}
+                        <span>
+                          {person.name}
+                          {person.role && person.role !== "participant" ? (
+                            <small className="space-role">
+                              {roles[person.role]}
+                            </small>
+                          ) : null}
+                        </span>
+                        {person.guest ? (
+                          <small>Sin acceso</small>
+                        ) : role === "creator" && person.role !== "creator" ? (
+                          <button
+                            type="button"
+                            // Kept enabled so that the focus is not lost.
+                            aria-disabled={busy}
+                            aria-label={`${person.role === "organizer" ? "Quitar organizador" : "Hacer organizador"}: ${person.name}`}
+                            onClick={() => void setOrganizer(person)}
+                          >
+                            {person.role === "organizer"
+                              ? "Quitar organizador"
+                              : "Hacer organizador"}
+                          </button>
+                        ) : null}
                       </li>
                     ))}
                 </ul>
-                <h3>Agregar</h3>
-                {available.length > 0 && (
-                  <form
-                    onChange={changed}
-                    onSubmit={(event) => void add(event, false)}
-                  >
-                    <label>
-                      Persona existente
-                      <select name="person" required defaultValue="">
-                        <option value="">Seleccionar</option>
-                        {available.map((person) => (
-                          <option key={person.id} value={person.id}>
-                            {person.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <button disabled={busy}>Agregar al espacio</button>
-                  </form>
+                {role === "creator" &&
+                  people.some(
+                    (person) =>
+                      person.member &&
+                      !person.guest &&
+                      person.role !== "creator",
+                  ) && (
+                    <p className="space-people-help">
+                      Un organizador puede agregar personas, cambiar la imagen y
+                      registrar gastos de quienes agregó sin acceso.
+                    </p>
+                  )}
+                {manages && (
+                  <>
+                    <h3>Agregar</h3>
+                    {available.length > 0 && (
+                      <form
+                        onChange={changed}
+                        onSubmit={(event) => void add(event, false)}
+                      >
+                        <label>
+                          Persona existente
+                          <select name="person" required defaultValue="">
+                            <option value="">Seleccionar</option>
+                            {available.map((person) => (
+                              <option key={person.id} value={person.id}>
+                                {person.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <button disabled={busy}>Agregar al espacio</button>
+                      </form>
+                    )}
+                    <form
+                      onChange={changed}
+                      onSubmit={(event) => void add(event, true)}
+                    >
+                      <label>
+                        Participante sin acceso
+                        <input
+                          name="guest"
+                          required
+                          maxLength={100}
+                          placeholder="Nombre"
+                          autoComplete="off"
+                        />
+                      </label>
+                      <button disabled={busy}>Agregar participante</button>
+                    </form>
+                  </>
                 )}
-                <form
-                  onChange={changed}
-                  onSubmit={(event) => void add(event, true)}
-                >
-                  <label>
-                    Participante sin acceso
-                    <input
-                      name="guest"
-                      required
-                      maxLength={100}
-                      placeholder="Nombre"
-                      autoComplete="off"
-                    />
-                  </label>
-                  <button disabled={busy}>Agregar participante</button>
-                </form>
               </>
             )}
           </div>

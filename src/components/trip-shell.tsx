@@ -38,7 +38,7 @@ export default function TripShell({
   loose?: boolean;
   /** Shown over the space image to whoever may change it. */
   imageControl?: ReactNode;
-  /** Shown beside the name to whoever may add people. */
+  /** Shown beside the name: who is in the space. */
   peopleControl?: (page: {
     canLeave: () => boolean;
     /** Reads the open view again. */

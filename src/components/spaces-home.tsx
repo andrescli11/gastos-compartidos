@@ -28,6 +28,8 @@ import ImportWorkspace, { type EntryCarry } from "./import-workspace";
 import { TripNavigation, useNavigationGuards } from "./trip-navigation";
 import styles from "./spaces-home.module.css";
 
+/** What each member may do is decided by PostgreSQL. */
+export type SpaceRole = "creator" | "organizer" | "participant";
 export type Space = {
   id: string;
   name: string;
@@ -35,6 +37,7 @@ export type Space = {
   /** The private ledger of one-off expenses: not listed as a space. */
   loose?: boolean;
   owner: boolean;
+  role: SpaceRole;
   /** Version of the current image. */
   image?: string | null;
   /** Chosen by this user to go first and stay visible. */

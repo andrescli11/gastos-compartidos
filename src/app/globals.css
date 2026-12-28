@@ -2429,6 +2429,31 @@ span.trip-logo {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.space-people .space-role {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e3e7dd;
+  color: #234b35;
+}
+.space-people li button {
+  flex: none;
+  min-height: 44px;
+  margin: -8px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #234b35;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.space-people-help {
+  margin: -8px 0 24px;
+  color: #45584e;
+  font-size: 14px;
+}
 .space-people li small {
   flex: none;
   color: #45584e;
