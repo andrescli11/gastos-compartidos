@@ -33,20 +33,18 @@ import styles from "./spaces-home.module.css";
 
 /** What each member may do is decided by PostgreSQL. */
 export type BalanceType = "pair" | "group";
-/** Both sides apart: they are debts with different people. */
+/** One net amount per currency: what they owe you minus what you owe. */
 function balanceTotals(balances: Balance[]) {
-  return [
-    { label: "Te deben hoy", sign: 1n },
-    { label: "Debes hoy", sign: -1n },
-  ].flatMap(({ label, sign }) => {
-    const totals = currencies.flatMap((currency): [Currency, bigint][] => {
-      const total = balances
-        .map((balance) => BigInt(balance[currency]) * sign)
-        .filter((amount) => amount > 0n)
-        .reduce((sum, amount) => sum + amount, 0n);
-      return total ? [[currency, total]] : [];
-    });
-    return totals.length ? [{ label, totals }] : [];
+  return currencies.map((currency) => {
+    const net = balances.reduce(
+      (sum, balance) => sum + BigInt(balance[currency]),
+      0n,
+    );
+    return {
+      currency,
+      label: net > 0n ? "Te deben" : net < 0n ? "Debes" : "Saldo",
+      total: net < 0n ? -net : net,
+    };
   });
 }
 /** A space opens on its balances; Personal has none. */
@@ -426,16 +424,19 @@ function DashboardLists({
           <p className={styles.caption}>No tienes saldos pendientes.</p>
         )}
         {balances.length > 0 && (
-          <dl className={styles.balanceTotals}>
-            {balanceTotals(balances).map(({ label, totals }) => (
-              <div key={label}>
-                <dt className={styles.amountLabel}>{label}</dt>
-                {totals.map(([currency, total]) => (
-                  <dd key={currency}>{formatMoney(total, currency)}</dd>
-                ))}
-              </div>
-            ))}
-          </dl>
+          <>
+            <p id="balance-totals" className={styles.amountLabel}>
+              En total
+            </p>
+            <dl className={styles.amounts} aria-labelledby="balance-totals">
+              {balanceTotals(balances).map(({ currency, label, total }) => (
+                <div key={currency}>
+                  <dt>{label}</dt>
+                  <dd>{formatMoney(total, currency)}</dd>
+                </div>
+              ))}
+            </dl>
+          </>
         )}
         <ul
           ref={balanceList}

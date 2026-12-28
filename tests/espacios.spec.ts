@@ -1285,7 +1285,7 @@ test("un saldo consolidado lleva a su espacio, no a liquidar por persona", async
   );
 });
 
-test("los saldos se totalizan por moneda, sin restar lo que debes", async ({
+test("los saldos se totalizan en un solo monto por moneda", async ({
   page,
 }) => {
   await page.route("**/api/spaces?month=*", (route) =>
@@ -1301,11 +1301,30 @@ test("los saldos se totalizan por moneda, sin restar lo que debes", async ({
   );
   await page.goto("/");
   const totals = page.getByRole("region", { name: "Saldos" });
-  await expect(totals.locator("dt")).toHaveText(["Te deben hoy", "Debes hoy"]);
+  await expect(totals.locator("dt")).toHaveText(["Te deben", "Debes"]);
   await expect(totals.locator("dd")).toHaveText([
-    /^S\/\s?284\.00$/,
-    /^S\/\s?13\.14$/,
+    /^S\/\s?270\.86$/,
     /^US\$\s?125\.90$/,
+  ]);
+});
+
+test("una moneda compensada muestra saldo cero", async ({ page }) => {
+  await page.route("**/api/spaces?month=*", (route) =>
+    route.fulfill({
+      json: home({
+        balances: [
+          { ...balances[0], id: "a", PEN: "1000", USD: "0" },
+          { ...balances[0], id: "b", PEN: "-1000", USD: "500" },
+        ],
+      }),
+    }),
+  );
+  await page.goto("/");
+  const totals = page.getByRole("region", { name: "Saldos" });
+  await expect(totals.locator("dt")).toHaveText(["Saldo", "Te deben"]);
+  await expect(totals.locator("dd")).toHaveText([
+    /^S\/\s?0\.00$/,
+    /^US\$\s?5\.00$/,
   ]);
 });
 
