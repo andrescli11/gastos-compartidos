@@ -355,3 +355,7 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 **Datos:** `space_members.pinned_at`. PostgreSQL comprueba que la persona sea miembro activo del espacio.
 
 **Migración y rollback:** `20261228000001_pinned_spaces.sql` es aditiva y debe aplicarse antes de publicar. La app anterior funciona con ella: mostraría los fijados primero, sin el botón.
+
+**Participantes:** por decisión del propietario, se ven y se agregan desde un ícono de persona junto al nombre del espacio, disponible en Gastos y en Saldos. Abre una ventana. Lo ve quien puede agregar personas.
+
+**Adiós Yacolino:** `20261228000002_trip_people.sql` evita que alguien que ya tiene PIN aparezca repetido en «Gestionar PIN» al agregarlo al viaje, y que la cuenta del administrador figure como participante. Es aditiva y no cambia quién puede agregar personas.

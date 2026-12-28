@@ -338,6 +338,14 @@ test("quien creó el espacio agrega personas y registra sus gastos, no los de ot
     .getByRole("button", { name: "Agregar participante", exact: true })
     .click();
   await expect(page.getByText("Participante agregado.")).toBeVisible();
+  const participants = page.getByRole("dialog", { name: "Participantes" });
+  await expect(participants.getByRole("listitem")).toHaveText(["Dueña"]);
+  // It closes with the keyboard and returns to the icon beside the name.
+  await page.keyboard.press("Escape");
+  await expect(participants).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Participantes", exact: true }),
+  ).toBeFocused();
   expect(commands[0]).toMatchObject({
     operation: "member",
     space: spaces[2].id,
