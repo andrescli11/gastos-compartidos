@@ -377,7 +377,7 @@ export default function ExpenseWorkspace({
     }
     splits =
       mode === "items" && itemized
-        ? validateCustomSplit(total, itemShares(itemized))
+        ? validateCustomSplit(total, itemShares(itemized, payer))
         : custom
           ? validateCustomSplit(
               total,
@@ -386,7 +386,7 @@ export default function ExpenseWorkspace({
                 amountMinor: parseMoney(parts[id] ?? ""),
               })),
             )
-          : equalSplit(total, selected);
+          : equalSplit(total, selected, payer);
   } catch (error) {
     splitError = error instanceof Error ? error.message : "Revisa el reparto.";
   }

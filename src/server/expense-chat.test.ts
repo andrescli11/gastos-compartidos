@@ -772,9 +772,9 @@ describe("chat de gastos", () => {
       expenses.map(({ byItem, items }) => byItem && items[1].people),
     ).toEqual([[bruno], [bruno], [bruno, ana], [], false, false]);
     expect(custom(expenses[0])).toEqual({
-      [ana]: "18.84",
-      [bruno]: "58.83",
-      [guest]: "18.83",
+      [ana]: "18.80",
+      [bruno]: "58.90",
+      [guest]: "18.80",
     });
     expect(custom(expenses[4])).toBeNull();
     expect(custom(expenses[5])).toEqual({
@@ -913,7 +913,7 @@ describe("chat de gastos", () => {
     const { options } = provider(read, read);
     const { expenses } = await answerChat(turn(), context, options);
     expect(expenses.map((value) => custom(value))).toEqual([
-      { [ana]: "46.17", [bruno]: "46.17", [guest]: "4.16" },
+      { [ana]: "46.16", [bruno]: "46.17", [guest]: "4.17" },
       { [bruno]: "30.00", [ana]: "33.25", [guest]: "33.25" },
       // Does not add up: the form asks for the missing 1.50.
       { [bruno]: "90.00", [ana]: "5.00" },
@@ -958,9 +958,9 @@ describe("chat de gastos", () => {
     const { expenses } = await answerChat(turn(), context, options);
     // The exact cents are left for the end, not rounded part by part.
     expect(custom(expenses[0])).toEqual({
-      [ana]: "42.17",
-      [guest]: "42.16",
-      [bruno]: "12.17",
+      [ana]: "42.20",
+      [guest]: "42.20",
+      [bruno]: "12.10",
     });
     expect(expenses[0].warnings).toEqual([]);
     expect(calls).toHaveLength(2);

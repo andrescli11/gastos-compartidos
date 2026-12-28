@@ -1,3 +1,4 @@
+import { apportion, fairSplit, roundingLimit } from "./fair-split.ts";
 import { parseMoney, type Split } from "./money.ts";
 
 /** One line of an expense, as it is saved with it. */
@@ -28,23 +29,6 @@ const gcd = (one: bigint, other: bigint): bigint =>
   other ? gcd(other, one % other) : one;
 const sum = (values: bigint[]) => values.reduce((all, one) => all + one, 0n);
 
-/** Divides without losing a cent: whoever is closest to the next one gets it. */
-function apportion(total: bigint, weights: bigint[]) {
-  const whole = sum(weights);
-  const parts = weights.map((weight) => (total * weight) / whole);
-  let left = total - sum(parts);
-  const order = weights
-    .map((weight, index) => ({ index, rest: (total * weight) % whole }))
-    .sort((a, b) =>
-      a.rest === b.rest ? a.index - b.index : a.rest > b.rest ? -1 : 1,
-    );
-  for (const { index } of order) {
-    if (!left) break;
-    parts[index] += 1n;
-    left -= 1n;
-  }
-  return parts;
-}
 /** What each person had, over one common denominator. */
 function had(items: ExpenseItem[]) {
   const own = items.filter((item) => item.participantIds.length);
@@ -62,29 +46,37 @@ function had(items: ExpenseItem[]) {
 export const itemsTotal = (items: ExpenseItem[]) =>
   sum(items.map((item) => BigInt(item.amountMinor)));
 
-/** Exact part of each person. Empty when nobody has been assigned anything. */
-export function itemShares(items: ExpenseItem[]): Split[] {
+/** Part of each person and how it was rounded. */
+export function itemSplit(items: ExpenseItem[], payerId?: string) {
   const { own, ids, of } = had(items);
   const total = itemsTotal(items);
-  if (!ids.length || total <= 0n) return [];
-  const weights = ids.map((id) => sum(own.map((item) => of(item, id))));
-  const parts = apportion(total, weights);
-  return ids.map((participantId, index) => ({
-    participantId,
-    amountMinor: parts[index],
-  }));
+  if (!ids.length || total <= 0n) return { shares: [], how: "exact" as const };
+  const { amounts, how } = fairSplit(
+    total,
+    ids.map((id) => ({ id, weight: sum(own.map((item) => of(item, id))) })),
+    payerId,
+  );
+  return {
+    shares: ids.map((participantId, index): Split => ({
+      participantId,
+      amountMinor: amounts[index],
+    })),
+    how,
+  };
 }
+/** Empty when nobody has been assigned anything. */
+export const itemShares = (items: ExpenseItem[], payerId?: string) =>
+  itemSplit(items, payerId).shares;
 /** One person's part line by line, adding up to exactly what they pay. */
-export function itemDetail(items: ExpenseItem[], id: string) {
+export function itemDetail(items: ExpenseItem[], id: string, share: bigint) {
   const { own, base, of } = had(items);
-  const share = itemShares(items).find((part) => part.participantId === id);
   const mine = own.filter((item) => item.participantIds.includes(id));
-  if (!share || !mine.length) return [];
+  if (!mine.length) return [];
   const weights = mine.map((item) => of(item, id));
   const extras = items.filter((item) => !item.participantIds.length);
   const eaten = extras.length
     ? (sum(weights) * 2n + base) / (base * 2n)
-    : share.amountMinor;
+    : share;
   const parts = apportion(eaten, weights);
   return [
     ...mine.map((item, index) => ({
@@ -95,7 +87,7 @@ export function itemDetail(items: ExpenseItem[], id: string) {
       ? [
           {
             name: extras.map((item) => item.name).join(" y "),
-            amountMinor: share.amountMinor - eaten,
+            amountMinor: share - eaten,
           },
         ]
       : []),
@@ -147,26 +139,20 @@ export function validItems(
     splits.some((part) => !/^[1-9][0-9]{0,13}$/.test(part.amountMinor))
   )
     return false;
+  // Rounding moves everyone a few cents at most (ADR045), and who gets them
+  // depends on who paid and on the ids, which change with the place.
   const total = BigInt(amountMinor);
   const weights = ids.map((id) => sum(own.map((item) => of(item, id))));
   const whole = sum(weights);
-  const parts = ids.map((id, index) => {
-    const part = splits.find((one) => one.participantId === id);
-    return {
-      cent: BigInt(part?.amountMinor ?? 0) - (total * weights[index]) / whole,
-      rest: (total * weights[index]) % whole,
-    };
-  });
-  // The cents left over belong to whoever is closest to the next one. Among
-  // equals anyone will do: the ids that decided it change with the place.
+  const most = BigInt(roundingLimit(ids.length)) * whole;
   return (
-    parts.every(({ cent }) => cent === 0n || cent === 1n) &&
     sum(splits.map((part) => BigInt(part.amountMinor))) === total &&
-    parts.every(
-      (one) =>
-        one.cent === 0n ||
-        parts.every((other) => other.cent === 1n || other.rest <= one.rest),
-    )
+    ids.every((id, index) => {
+      const part = splits.find((one) => one.participantId === id);
+      if (!part) return false;
+      const away = BigInt(part.amountMinor) * whole - total * weights[index];
+      return away <= most && -away <= most;
+    })
   );
 }
 

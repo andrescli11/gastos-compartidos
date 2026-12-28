@@ -1,3 +1,5 @@
+import { fairSplit } from "./fair-split.ts";
+
 export type Currency = "PEN" | "USD";
 export type Split = { participantId: string; amountMinor: bigint };
 
@@ -27,15 +29,21 @@ function validateParticipants(ids: readonly string[]) {
     throw new Error("Selecciona beneficiarios únicos y válidos.");
 }
 
-export function equalSplit(amount: bigint, ids: readonly string[]): Split[] {
+/** The cents left over go to whoever paid, when they take part. */
+export function equalSplit(
+  amount: bigint,
+  ids: readonly string[],
+  payerId?: string,
+): Split[] {
   validateParticipants(ids);
   const count = BigInt(ids.length);
   if (amount < count)
     throw new Error("Cada beneficiario debe recibir al menos un céntimo.");
-  const remainder = amount % count;
-  return [...ids].sort().map((participantId, index) => ({
-    participantId,
-    amountMinor: amount / count + (BigInt(index) < remainder ? 1n : 0n),
+  const people = [...ids].sort().map((id) => ({ id, weight: 1n }));
+  const { amounts } = fairSplit(amount, people, payerId);
+  return people.map(({ id }, index) => ({
+    participantId: id,
+    amountMinor: amounts[index],
   }));
 }
 

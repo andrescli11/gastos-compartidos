@@ -8,6 +8,7 @@ import {
   everyoneItem,
   itemDetail,
   itemPeople,
+  itemSplit,
   signed,
   type DraftItem,
 } from "@/domain/expense-items";
@@ -30,6 +31,7 @@ import {
 import {
   Acknowledgement,
   amongIds,
+  equalParts,
   equally,
   itemsGap,
   narrow,
@@ -326,17 +328,26 @@ export default function ExpenseGuide({
   const others = session.participants.filter(
     (person) => person.id !== me && canActFor(session, person.id),
   );
-  const share = (total: string, count: number) => {
-    const value = signed(total) ?? 0n;
-    const low = value / BigInt(count);
-    return value % BigInt(count)
-      ? `${format(low)} o ${money(low + 1n)}`
-      : format(low);
+  /** What everybody but the payer has to put in. */
+  const share = (value: EditableRow, ids: string[]) => {
+    const parts = equalParts(ids, value.amountText, value.payerId);
+    const rest = parts.filter((part) => part.participantId !== value.payerId);
+    const [low = 0n, high = low] = [
+      ...new Set((rest.length ? rest : parts).map((part) => part.amountMinor)),
+    ]
+      .map(BigInt)
+      .sort((one, other) => (one < other ? -1 : 1));
+    return low === high ? format(low) : `${format(low)} o ${money(high)}`;
   };
   const everyone = row ? amongIds(row, session) : [];
 
   function shares(value: EditableRow) {
-    const groups: { ids: string[]; low: bigint; high: bigint }[] = [];
+    const groups: {
+      ids: string[];
+      low: bigint;
+      high: bigint;
+      paid: boolean;
+    }[] = [];
     const list = value.splits
       .map((part) => ({
         id: part.participantId,
@@ -347,11 +358,16 @@ export default function ExpenseGuide({
       );
     for (const { id, amount } of list) {
       const last = groups.at(-1);
-      // The odd cent does not make them different.
-      if (last && amount - last.low <= 1n) {
+      const paid = id === value.payerId;
+      // The odd cent does not make them different, unless it is the payer's.
+      if (
+        last &&
+        amount - last.low <= (paid || last.paid ? last.high - last.low : 1n)
+      ) {
         last.ids.push(id);
         last.high = amount;
-      } else groups.push({ ids: [id], low: amount, high: amount });
+        last.paid ||= paid;
+      } else groups.push({ ids: [id], low: amount, high: amount, paid });
     }
     const items = value.byItem
       ? savedItems(
@@ -359,6 +375,11 @@ export default function ExpenseGuide({
           session.participants.map((person) => person.id),
         )
       : undefined;
+    const how = items
+      ? itemSplit(items, value.payerId).how
+      : !value.custom && groups.length > 1
+        ? "payer"
+        : "exact";
     const grouped = groups.length <= 3 && groups.length < list.length;
     const order = [...list].sort(
       (one, other) =>
@@ -367,7 +388,7 @@ export default function ExpenseGuide({
     );
     order.sort((one, other) => Number(other.id === me) - Number(one.id === me));
     const each = order.map(({ id, amount }) => {
-      const detail = items ? itemDetail(items, id) : [];
+      const detail = items ? itemDetail(items, id, amount) : [];
       return (
         <li key={id}>
           {detail.length ? (
@@ -438,6 +459,13 @@ export default function ExpenseGuide({
             <dd>{format(list.reduce((sum, part) => sum + part.amount, 0n))}</dd>
           </div>
         </dl>
+        {how === "rounded" || how === "payer" ? (
+          <p className={styles.note}>
+            {how === "payer"
+              ? "Quien pagó asume la diferencia de céntimos, para que los demás paguen igual."
+              : "Ajustado unos céntimos para que quienes consumieron lo mismo paguen igual."}
+          </p>
+        ) : null}
         {grouped && items ? (
           <details className={styles.more}>
             <summary>Ver qué paga cada persona</summary>
@@ -770,7 +798,9 @@ export default function ExpenseGuide({
                     value={row.payerId}
                     name={name}
                     disabled={disabled}
-                    onChange={(payerId) => onChange({ ...row, payerId })}
+                    onChange={(payerId) =>
+                      onChange(recalculate({ ...row, payerId }, session))
+                    }
                   />
                   <button
                     type="button"
@@ -921,7 +951,7 @@ export default function ExpenseGuide({
           >
             <strong>En partes iguales</strong>
             <span>
-              {share(row.amountText, everyone.length)}
+              {share(row, everyone)}
               {everyone.length > 1 ? " cada uno" : ""}
             </span>
           </button>

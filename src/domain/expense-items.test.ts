@@ -93,7 +93,7 @@ describe("ítems de un gasto", () => {
       expect(total(items)).toBe(expected);
       for (const share of itemShares(items))
         expect(
-          itemDetail(items, share.participantId).reduce(
+          itemDetail(items, share.participantId, share.amountMinor).reduce(
             (sum, line) => sum + line.amountMinor,
             0n,
           ),
@@ -161,7 +161,7 @@ describe("ítems de un gasto", () => {
     expect(settledItems([everyoneItem("", "3.00")], all)).toBeNull();
     expect(each(7500n, 8)).toBe(938n);
   });
-  it("acepta el céntimo sobrante en cualquiera de los que empatan", () => {
+  it("acepta el redondeo a favor de cualquiera, pero no otro reparto", () => {
     // The same person has another id in each place where the expense is seen.
     const items = [item("Cena", "1000", all.slice(0, 3))];
     const part = (...amounts: string[]) =>
@@ -173,21 +173,14 @@ describe("ítems de un gasto", () => {
       ["334", "333", "333"],
       ["333", "334", "333"],
       ["333", "333", "334"],
+      ["330", "330", "340"],
     ])
       expect(validItems(items, "1000", part(...amounts))).toBe(true);
     for (const amounts of [
-      ["335", "333", "332"],
       ["333", "333", "333"],
-      ["334", "334", "333"],
+      ["350", "325", "325"],
       ["500", "250", "250"],
     ])
       expect(validItems(items, "1000", part(...amounts))).toBe(false);
-    // 83.83, 83.83 and 33.33: the two cents have an owner here.
-    const uneven = [
-      item("Vino", "101", all.slice(0, 2)),
-      item("Pan", "100", all.slice(0, 3)),
-    ];
-    expect(validItems(uneven, "201", part("84", "84", "33"))).toBe(true);
-    expect(validItems(uneven, "201", part("84", "83", "34"))).toBe(false);
   });
 });

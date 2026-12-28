@@ -74,7 +74,7 @@ Cuotas persistentes por actor, viaje y operación. No dependen de memoria local 
 
 ### Igual
 
-Dividir `amount_minor` entre el número de beneficiarios. Asignar el residuo de un céntimo en orden estable por identificador de participante. La interfaz muestra esta asignación antes de confirmar. Si `amount_minor` es menor que el número de beneficiarios, rechazar el reparto para evitar partes de cero.
+Dividir `amount_minor` entre el número de beneficiarios. Si no es exacto, todos pagan igual al céntimo y quien pagó asume la diferencia; si no participa, el residuo se asigna en orden estable por identificador de participante. El reparto por ítem sigue la misma idea (ADR045). La interfaz muestra esta asignación antes de confirmar. Si `amount_minor` es menor que el número de beneficiarios, rechazar el reparto para evitar partes de cero.
 
 ### Personalizado
 

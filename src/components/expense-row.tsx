@@ -91,12 +91,20 @@ export function editable(row: ImportRow): EditableRow {
     const equal = equalSplit(
       BigInt(row.amountMinor),
       row.splits.map((s) => s.participantId),
+      row.payerId,
     );
-    custom = equal.some(
-      (s) =>
-        row.splits.find((v) => v.participantId === s.participantId)
-          ?.amountMinor !== s.amountMinor.toString(),
-    );
+    const each = BigInt(row.amountMinor) / BigInt(row.splits.length);
+    // Before ADR045 the cents left over went to anyone.
+    custom =
+      equal.some(
+        (s) =>
+          row.splits.find((v) => v.participantId === s.participantId)
+            ?.amountMinor !== s.amountMinor.toString(),
+      ) &&
+      row.splits.some((s) => {
+        const more = BigInt(s.amountMinor) - each;
+        return more !== 0n && more !== 1n;
+      });
   } catch {
     custom = row.splits.length > 0;
   }
@@ -259,6 +267,7 @@ function splitFields(
   amountText: string,
   beneficiaries: string[],
   customAmounts: Record<string, string> | null,
+  payerId: string,
 ) {
   return {
     beneficiaries,
@@ -274,7 +283,7 @@ function splitFields(
           } catch {}
           return { participantId, amountMinor };
         })
-      : equalParts(beneficiaries, amountText),
+      : equalParts(beneficiaries, amountText, payerId),
   };
 }
 export const amongIds = (row: EditableRow, session: Session) =>
@@ -301,6 +310,7 @@ export function recalculate(row: EditableRow, session: Session): EditableRow {
             items: row.draftItems,
             byItem: row.byItem,
             parts: row.parts ?? [],
+            payerId: row.payerId,
           },
           everyone,
         )
@@ -313,7 +323,12 @@ export function recalculate(row: EditableRow, session: Session): EditableRow {
   return {
     ...row,
     amountMinor,
-    ...splitFields(row.amountText, shares.beneficiaries, shares.customAmounts),
+    ...splitFields(
+      row.amountText,
+      shares.beneficiaries,
+      shares.customAmounts,
+      row.payerId,
+    ),
     // Correcting the items is what the warning asked for.
     warnings:
       row.draftItems.length && itemsGap(row) === 0n
@@ -476,9 +491,13 @@ export function needsAcknowledgement(row: ImportRow) {
 /** Something the person wrote: the date alone comes filled in. */
 export const started = (row: EditableRow) =>
   !!(row.description || row.amountText);
-export function equalParts(ids: string[], amountText: string) {
+export function equalParts(
+  ids: string[],
+  amountText: string,
+  payerId?: string,
+) {
   try {
-    return equalSplit(parseMoney(amountText), ids).map((part) => ({
+    return equalSplit(parseMoney(amountText), ids, payerId).map((part) => ({
       participantId: part.participantId,
       amountMinor: part.amountMinor.toString(),
     }));
@@ -595,7 +614,7 @@ export default function ExpenseRow({
           } catch {}
           return { participantId, amountMinor };
         })
-      : equalParts(ids, row.amountText);
+      : equalParts(ids, row.amountText, row.payerId);
     onChange({ beneficiaries: ids, splits, customAmounts });
   }
   const errors = started(row) ? rowErrors(row, session) : [];
@@ -636,7 +655,9 @@ export default function ExpenseRow({
                 amountMinor,
                 ...(row.custom
                   ? {}
-                  : { splits: equalParts(row.beneficiaries, text) }),
+                  : {
+                      splits: equalParts(row.beneficiaries, text, row.payerId),
+                    }),
               });
             }}
           />
@@ -716,7 +737,7 @@ export default function ExpenseRow({
               const custom = e.target.value === "custom";
               const splits = custom
                 ? row.splits
-                : equalParts(row.beneficiaries, row.amountText);
+                : equalParts(row.beneficiaries, row.amountText, row.payerId);
               onChange({
                 custom,
                 splits,
