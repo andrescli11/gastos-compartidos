@@ -131,9 +131,9 @@ test("pagar por otra persona desde el gasto y deshacerlo, con teclado", async ({
     gift: true,
     undo: false,
   });
-  await expect(page.getByRole("status")).toHaveText(
-    "Invitas a Carla: S/ 176.90",
-  );
+  await expect(
+    page.getByRole("status").filter({ hasText: "Invitas a Carla: S/ 176.90" }),
+  ).toBeVisible();
   await expect(split.getByText("Invitas tú")).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Total de tus gastos" }),

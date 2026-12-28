@@ -24,6 +24,8 @@ export type ExpenseRecord = {
   covers?: Cover[];
   /** Whose part was already paid; missing where everything is netted. */
   settled?: string[];
+  /** It came from another space; its name, only for whoever belongs there. */
+  moved?: { by: string; mine: boolean; on: string; from: string | null };
 };
 type ExpenseFields = Pick<
   ExpenseRecord,
@@ -221,7 +223,12 @@ function record(value: unknown): ExpenseRecord {
             typeof cover.gift !== "boolean",
         ))) ||
     (value.settled !== undefined &&
-      (!Array.isArray(value.settled) || !value.settled.every(isUuid)))
+      (!Array.isArray(value.settled) || !value.settled.every(isUuid))) ||
+    (value.moved !== undefined &&
+      (!object(value.moved) ||
+        typeof value.moved.by !== "string" ||
+        !realDate(value.moved.on) ||
+        !(value.moved.from === null || typeof value.moved.from === "string")))
   )
     throw new PersistenceError("UNAVAILABLE");
   // Contrato JSON: importes como strings; jamás convertir bigint a Number.
@@ -252,6 +259,16 @@ function record(value: unknown): ExpenseRecord {
         }
       : {}),
     ...(clean.settled ? { settled: clean.settled } : {}),
+    ...(clean.moved
+      ? {
+          moved: {
+            by: clean.moved.by,
+            mine: clean.moved.mine === true,
+            on: clean.moved.on,
+            from: clean.moved.from,
+          },
+        }
+      : {}),
   };
 }
 function safeFailure(error: unknown): never {

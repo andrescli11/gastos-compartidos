@@ -1736,6 +1736,141 @@ span.trip-logo {
   line-height: 1.35;
   transform: translateX(-50%);
 }
+.expense-moved {
+  display: block;
+  color: #45584e;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.move-status {
+  position: fixed;
+  z-index: 20;
+  bottom: 20px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 4px 6px 4px 18px;
+  min-height: 52px;
+  transform: translateX(-50%);
+  border-radius: 8px;
+  background: #345c46;
+  color: white;
+  font-size: 16px;
+  line-height: 1.35;
+}
+.move-status a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 6px;
+  color: white;
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+.move-status p {
+  margin: 0;
+}
+.move-status button {
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: white;
+  font-size: 24px;
+  line-height: 1;
+}
+.move-status :is(a, button):focus-visible {
+  outline: 3px solid white;
+}
+.expense-list-page .expense-repartos-all[hidden] {
+  display: none;
+}
+.expense-list-page .expense-repartos-all + .expense-repartos-all {
+  margin-left: 0;
+}
+.expense-list-page input.expense-marker {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 2px 0;
+  padding: 0;
+  accent-color: #345c46;
+}
+.expense-table input.expense-marker {
+  margin: 11px 0;
+  vertical-align: middle;
+}
+.expense-list-page .expense-choice {
+  display: flex;
+  gap: 14px;
+}
+.expense-list-page .expense-choice[data-chosen="true"],
+.expense-table > tbody > tr:has(.expense-marker:checked) {
+  background: #e5ead9;
+}
+.move-bar {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-left: auto;
+}
+.move-bar strong {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.expense-list-page .move-bar button {
+  min-width: 120px;
+  min-height: 48px;
+  margin: 0;
+}
+.expense-list-page .move-bar .move-cancel {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #234b35;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 899px) {
+  .move-bar {
+    position: fixed;
+    z-index: 20;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    padding: 12px 16px;
+    border-top: 1px solid #d4dbd1;
+    background: white;
+  }
+  .move-bar {
+    gap: 14px;
+  }
+  .move-bar strong {
+    flex: 1;
+  }
+  .expense-list-page .move-bar button:not(.move-cancel) {
+    min-width: 96px;
+  }
+  .expense-list-page .expense-list-heading .expense-repartos-all {
+    padding: 9px 11px;
+    font-size: 15px;
+  }
+  .expense-list-page
+    .expense-repartos-all:has(+ .expense-repartos-all):not([hidden]) {
+    margin-right: -2px;
+  }
+  .expense-list-page:has(.move-bar) {
+    padding-bottom: 96px;
+  }
+}
 .expense-list-page [data-self="true"] {
   background: #e1e9d7;
 }
@@ -1803,6 +1938,8 @@ span.trip-logo {
     gap: 12px;
   }
   .expense-table .actions :is(button, a) {
+    display: inline-flex;
+    align-items: center;
     margin: 0;
     padding: 8px 0;
     min-height: 44px;

@@ -460,3 +460,22 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Fuera de esta entrega:** «cuentas juntas» (que una persona pague siempre por otra) queda en el backlog.
 
 **Migración y rollback:** `20261231000000_paid_for_others.sql` agrega una tabla y ajusta funciones; sin ninguna parte pagada por otro, todos los saldos son idénticos. Debe aplicarse antes de publicar la app. La anterior funciona con ella mientras no se use la función; si ya hay invitaciones, mostraría una diferencia en los totales consolidados, por lo que conviene corregir hacia adelante.
+
+## ADR047 — Mover gastos a otro espacio
+
+**Decisión del propietario:** un gasto registrado en el espacio equivocado se puede mover a otro, uno por uno o varios a la vez (hasta 50).
+
+**Reglas:**
+
+- Lo mueve quien puede editarlo, y solo a un espacio donde participa y puede registrar gastos de ese pagador.
+- No se mueve si alguna parte se liquidó o tiene un pago pendiente: ese pago quedaría sin su gasto. Las liquidaciones hechas dentro del espacio se pueden revertir; las hechas desde el inicio no.
+- Si alguien del reparto no está en el destino, se elige agregarlo, con los permisos de siempre, o cambiar antes el reparto. Nadie se agrega sin confirmarlo, porque verá todos los gastos de ese espacio.
+- Lo que alguien paga por otra persona (ADR046) va con el gasto, salvo a un espacio consolidado, donde primero hay que deshacerlo.
+- En un espacio consolidado cambia a quién le toca pagar: se muestran los saldos antes y después.
+- Varios gastos se mueven todos o ninguno.
+
+**Datos:** mover es anular en el origen y crear en el destino en una sola transacción. El origen conserva su historial y `expense_moves` guarda el enlace, quién lo hizo y cuándo. El gasto movido dice quién lo trajo y desde dónde; el nombre del origen solo lo ve quien participa en él.
+
+**Seguridad:** PostgreSQL usa la misma operación que registra y anula gastos, con sus permisos, y comprueba sesión, versión, participación y saldos entre personas; si algo no coincide, no guarda nada. La vista previa ejecuta la misma operación y la revierte. Es idempotente y queda en la auditoría.
+
+**Migración y rollback:** `20261231000001_move_expenses.sql` agrega una tabla y funciones; no cambia ningún gasto ni saldo. Se aplica después de `20261231000000_paid_for_others.sql` y antes de publicar la app. La anterior funciona con ella: muestra los gastos movidos como gastos normales.

@@ -35,11 +35,11 @@ export type PayRequest = {
 };
 
 const absolute = (value: string) => value.replace("-", "");
-const balance = (value: string, currency: Currency) =>
+export const balance = (value: string, currency: Currency) =>
   value === "0"
     ? "Sin deuda"
     : `${value.startsWith("-") ? "Le debes" : "Te debe"} ${formatMoney(BigInt(absolute(value)), currency)}`;
-const listed = (names: string[]) =>
+export const listed = (names: string[]) =>
   new Intl.ListFormat("es", { type: "conjunction" }).format(names);
 
 /** Under each person of a split: who pays that part, and what can be done. */

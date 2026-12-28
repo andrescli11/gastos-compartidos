@@ -20,6 +20,7 @@ import {
   FunnelIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { MovedNote, selectionTotal, useMove } from "./move-expenses";
 import { PartNote, usePayFor } from "./pay-for";
 import PinLogin from "./pin-login";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
@@ -170,6 +171,8 @@ export default function ExpenseWorkspace({
   const [expandedExpenses, setExpandedExpenses] = useState<Set<string>>(
     () => new Set(),
   );
+  /** Expenses marked to move together, or null outside that choice. */
+  const [marked, setMarked] = useState<string[] | null>(null);
   const operationKey = useRef<string | null>(null);
   /** There is nobody to share it with. */
   const alone =
@@ -673,7 +676,7 @@ export default function ExpenseWorkspace({
       return next;
     });
   }
-  const payFor = usePayFor({
+  const shared = {
     csrfToken: context?.csrfToken ?? "",
     name,
     reload: async () => {
@@ -688,6 +691,19 @@ export default function ExpenseWorkspace({
       } catch (error) {
         invalidate(error);
       }
+    },
+  };
+  const payFor = usePayFor(shared);
+  const move = useMove({
+    ...shared,
+    reload: async () => {
+      setMarked(null);
+      await shared.reload();
+    },
+    focus: "list-title",
+    onSplit: (expense) => {
+      setMarked(null);
+      edit(expense);
     },
   });
   if (loading)
@@ -715,6 +731,46 @@ export default function ExpenseWorkspace({
       0n,
     );
   const canManage = (e: ExpenseRecord) => canActFor(context, e.payerId);
+  const from = spaceName ?? "este espacio";
+  const chosen = expenses.filter((e) => marked?.includes(e.id));
+  const startMove = (list: ExpenseRecord[]) => {
+    setMessage("");
+    move.choose({
+      expenses: list,
+      from,
+      balances: list[0].ledgerId
+        ? `/espacios/${list[0].ledgerId}/pagos`
+        : loose || !spaceId
+          ? "/"
+          : `/espacios/${spaceId}/pagos`,
+    });
+  };
+  /** Why an expense cannot be marked; the server decides again when moving. */
+  const unmovable = (e: ExpenseRecord) =>
+    !canManage(e)
+      ? `Solo ${name(e.payerId)} puede moverlo`
+      : e.settled?.length
+        ? "Ya se liquidó una parte"
+        : "";
+  const marker = (e: ExpenseRecord) => (
+    <input
+      type="checkbox"
+      className="expense-marker"
+      aria-label={`Elegir ${e.description}`}
+      checked={!!marked?.includes(e.id)}
+      disabled={
+        !!unmovable(e) || (chosen.length >= 50 && !marked?.includes(e.id))
+      }
+      onChange={(event) => {
+        const on = event.target.checked;
+        setMarked((current) =>
+          on
+            ? [...(current ?? []), e.id]
+            : (current ?? []).filter((id) => id !== e.id),
+        );
+      }}
+    />
+  );
   const shareAmount = (e: ExpenseRecord, participantId: string) => {
     const split = e.splits.find((s) => s.participantId === participantId);
     return split ? decimal(split.amountMinor) : "No participa";
@@ -762,6 +818,11 @@ export default function ExpenseWorkspace({
             <button disabled={!!review} onClick={() => askVoid(e)}>
               Anular
             </button>
+            {spaceId ? (
+              <button disabled={!!review} onClick={() => startMove([e])}>
+                Mover
+              </button>
+            ) : null}
           </>
         ) : null}
         {e.ledgerId ? (
@@ -787,6 +848,7 @@ export default function ExpenseWorkspace({
         {showForm ? "" : message}
       </p>
       {payFor.view}
+      {move.view}
       {showForm ? (
         <ExpenseWindow title="expense-window-title">
           <div className={`${styles.panel} ${styles.window}`}>
@@ -1149,13 +1211,16 @@ export default function ExpenseWorkspace({
         aria-labelledby="list-title"
       >
         <div className="expense-list-heading">
-          <h2 id="list-title">Gastos registrados</h2>
+          <h2 id="list-title" tabIndex={-1}>
+            {marked ? "Elige los gastos" : "Gastos registrados"}
+          </h2>
           <span className="expense-list-count">
             {filtered.length} {filtered.length === 1 ? "gasto" : "gastos"}
           </span>
           <button
             type="button"
             className="expense-repartos-all"
+            hidden={!!marked}
             disabled={!filtered.length}
             onClick={toggleAllRepartos}
           >
@@ -1166,6 +1231,50 @@ export default function ExpenseWorkspace({
             )}
             {allRepartosOpen ? "Ocultar repartos" : "Mostrar repartos"}
           </button>
+          {marked ? (
+            <div className="move-bar">
+              <strong role="status">
+                {chosen.length
+                  ? `${chosen.length} ${chosen.length === 1 ? "gasto" : "gastos"} · ${selectionTotal(chosen).replaceAll("/ ", "/\u00a0")}`
+                  : "Ninguno elegido"}
+              </strong>
+              <button
+                type="button"
+                className="move-cancel"
+                onClick={() => {
+                  setMarked(null);
+                  requestAnimationFrame(() =>
+                    document.getElementById("move-several")?.focus(),
+                  );
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={!chosen.length}
+                onClick={() => startMove(chosen)}
+              >
+                Mover
+              </button>
+            </div>
+          ) : spaceId && expenses.filter((e) => !unmovable(e)).length > 1 ? (
+            <button
+              type="button"
+              id="move-several"
+              className="expense-repartos-all"
+              disabled={!!review}
+              onClick={() => {
+                move.clear();
+                setMarked([]);
+                document
+                  .getElementById("list-title")
+                  ?.focus({ preventScroll: true });
+              }}
+            >
+              Mover varios
+            </button>
+          ) : null}
         </div>
         <details className="home-filter-panel">
           <summary aria-label="Buscar y filtrar" title="Buscar y filtrar">
@@ -1227,7 +1336,7 @@ export default function ExpenseWorkspace({
                 <thead>
                   <tr>
                     <th scope="col" className="expense-reparto-column">
-                      Reparto
+                      {marked ? "Elegir" : "Reparto"}
                     </th>
                     <th scope="col">Descripción</th>
                     <th scope="col">Fecha</th>
@@ -1243,10 +1352,11 @@ export default function ExpenseWorkspace({
                     <Fragment key={e.id}>
                       <tr>
                         <td className="expense-reparto-column">
-                          {repartoToggle(e)}
+                          {marked ? marker(e) : repartoToggle(e)}
                         </td>
                         <th scope="row">
                           <h3>{e.description}</h3>
+                          <MovedNote expense={e} />
                         </th>
                         <td className="expense-date">
                           <time dateTime={e.spentOn}>
@@ -1260,17 +1370,24 @@ export default function ExpenseWorkspace({
                           </strong>
                         </td>
                         <td>
-                          {expenseActions(e) ?? (
-                            <span className="sr-only">
-                              Sin acciones disponibles
+                          {marked ? (
+                            <span className="expense-moved">
+                              {unmovable(e)}
                             </span>
-                          )}
+                          ) : null}
+                          {marked
+                            ? null
+                            : (expenseActions(e) ?? (
+                                <span className="sr-only">
+                                  Sin acciones disponibles
+                                </span>
+                              ))}
                         </td>
                       </tr>
                       <tr
                         id={`expense-reparto-desktop-${e.id}`}
                         className="expense-reparto-row"
-                        hidden={!expandedExpenses.has(e.id)}
+                        hidden={!!marked || !expandedExpenses.has(e.id)}
                       >
                         <td colSpan={6}>
                           <table
@@ -1318,7 +1435,12 @@ export default function ExpenseWorkspace({
             </div>
             <div className="expense-mobile">
               {filtered.map((e) => (
-                <article className="expense-card" key={e.id}>
+                <article
+                  className={`expense-card${marked ? " expense-choice" : ""}`}
+                  data-chosen={!!marked?.includes(e.id)}
+                  key={e.id}
+                >
+                  {marked ? marker(e) : null}
                   <div>
                     <h3>{e.description}</h3>
                     <p>
@@ -1330,12 +1452,16 @@ export default function ExpenseWorkspace({
                     <strong>
                       {formatMoney(BigInt(e.amountMinor), e.currency)}
                     </strong>
+                    <MovedNote expense={e} />
+                    {marked && unmovable(e) ? (
+                      <span className="expense-moved">{unmovable(e)}</span>
+                    ) : null}
                   </div>
-                  {repartoToggle(e, true)}
+                  {marked ? null : repartoToggle(e, true)}
                   <div
                     id={`expense-reparto-mobile-${e.id}`}
                     className="expense-reparto-mobile"
-                    hidden={!expandedExpenses.has(e.id)}
+                    hidden={!!marked || !expandedExpenses.has(e.id)}
                   >
                     <h4>Reparto · {e.currency}</h4>
                     <dl aria-label={`Reparto de ${e.description}`}>
@@ -1357,7 +1483,7 @@ export default function ExpenseWorkspace({
                     </dl>
                     {itemLines(e)}
                   </div>
-                  {expenseActions(e)}
+                  {marked ? null : expenseActions(e)}
                 </article>
               ))}
             </div>

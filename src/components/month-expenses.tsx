@@ -7,11 +7,13 @@ import {
   FunnelIcon,
 } from "@phosphor-icons/react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { formatMoney, shareOf, type Currency } from "@/domain/money";
 import type { ExpenseRecord } from "@/server/expense-repository";
 import { SavedItems } from "./expense-items";
 import MonthSelect from "./month-select";
+import { MovedNote, useMove } from "./move-expenses";
 import { PartNote, usePayFor } from "./pay-for";
 import { currentMonth, spaceApi, SpaceError } from "./space-client";
 import styles from "./users.module.css";
@@ -48,13 +50,23 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
       "?detail=" + value,
       { signal },
     );
-  const payFor = usePayFor({
+  const router = useRouter();
+  const shared = {
     csrfToken,
-    name: (id) =>
+    name: (id: string) =>
       expenses?.find((e) => e.names[id])?.names[id] ?? "Participante",
     reload: async () => {
       const data = await read(month);
       if (latest.current === month) setExpenses(data.expenses);
+    },
+  };
+  const payFor = usePayFor(shared);
+  const move = useMove({
+    ...shared,
+    focus: "month-title",
+    onSplit: (expense) => {
+      const space = expenses?.find((e) => e.id === expense.id)?.spaceId;
+      if (space) router.push(`/espacios/${space}?editar=${expense.id}`);
     },
   });
   useEffect(() => {
@@ -193,6 +205,19 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
           >
             Anular
           </Link>
+          <button
+            type="button"
+            aria-label={`Mover ${e.description}`}
+            onClick={() =>
+              move.choose({
+                expenses: [e],
+                from: e.spaceName,
+                balances: `/espacios/${e.ledgerId ?? e.spaceId}/pagos`,
+              })
+            }
+          >
+            Mover
+          </button>
         </>
       ) : null}
       <Link
@@ -210,12 +235,13 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
         <span aria-current="page">Detalle de gastos</span>
       </nav>
       {payFor.view}
+      {move.view}
       <section
         className="settlement home-movements"
         aria-labelledby="month-title"
       >
         <div className="expense-list-heading">
-          <h1 id="month-title" className="month-title">
+          <h1 id="month-title" className="month-title" tabIndex={-1}>
             Detalle de gastos
           </h1>
           <span className="expense-list-count">
@@ -339,6 +365,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                         </td>
                         <th scope="row">
                           <h3>{e.description}</h3>
+                          <MovedNote expense={e} />
                         </th>
                         <td className="expense-date">
                           <time dateTime={e.spentOn}>{day(e.spentOn)}</time>
@@ -386,6 +413,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                         Total {formatMoney(BigInt(e.amountMinor), e.currency)}
                       </p>
                     ) : null}
+                    <MovedNote expense={e} />
                   </div>
                   {toggler(e, "mobile")}
                   <div
