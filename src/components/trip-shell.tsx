@@ -209,7 +209,10 @@ export default function TripShell({
               onLogout={() => void logout()}
             />
             <div className="trip-actions">
-              <nav className="trip-view-selector" aria-label="Vistas del viaje">
+              <nav
+                className="trip-view-selector"
+                aria-label="Vistas del espacio"
+              >
                 {!personal && (
                   <Link
                     href={paymentsPath}

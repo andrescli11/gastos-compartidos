@@ -25,7 +25,7 @@ const labels = {
   UNKNOWN_CURRENCY: "Moneda desconocida",
   FORMULA_LIKE_CONTENT:
     "Contiene texto parecido a una fórmula; no se ha ejecutado",
-  OUTSIDE_TRIP_DATES: "Fuera de las fechas del viaje",
+  OUTSIDE_TRIP_DATES: "Fuera de las fechas del espacio",
 };
 function ReviewRow({
   candidate,

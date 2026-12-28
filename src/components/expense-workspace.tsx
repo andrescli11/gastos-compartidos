@@ -649,7 +649,7 @@ export default function ExpenseWorkspace({
   if (loading)
     return (
       <main>
-        <h1>{spaceName ?? "Gastos del viaje"}</h1>
+        <h1>{spaceName ?? "Gastos del espacio"}</h1>
         <p role="status">Cargando tu sesión…</p>
       </main>
     );
@@ -1176,7 +1176,7 @@ export default function ExpenseWorkspace({
           </div>
         </details>
         {!expenses.length ? (
-          <p>El viaje todavía no tiene gastos. Registra el primero.</p>
+          <p>Todavía no hay gastos. Registra el primero.</p>
         ) : !filtered.length ? (
           <p>No hay gastos con estos filtros.</p>
         ) : (
@@ -1328,8 +1328,8 @@ export default function ExpenseWorkspace({
         ) : null}
       </section>
       {summary ? (
-        <section className="home-trip-totals" aria-label="Totales del viaje">
-          <h2>Total de gastos del viaje</h2>
+        <section className="home-trip-totals" aria-label="Totales del espacio">
+          <h2>{loose ? "Total de gastos" : "Total de gastos del espacio"}</h2>
           <div>
             {(["PEN", "USD"] as const).map((currency) => (
               <p key={currency}>
