@@ -308,7 +308,7 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 **Acceso:** solo su titular puede abrirlo. PostgreSQL lo impide a cualquier otra cuenta, incluso si una de esas personas recibe acceso después, y no permite añadir a quien ya tiene acceso; para compartir con usuarios de la app se usa un espacio.
 
-**Inicio:** no aparece en «Tus espacios». Sus gastos cuentan en el gasto del mes y lo pendiente aparece en «Saldos», donde se confirma el cobro.
+**Inicio:** no aparece en «Espacios». Sus gastos cuentan en el gasto del mes y lo pendiente aparece en «Saldos», donde se confirma el cobro.
 
 **No llevar la cuenta:** guarda únicamente la parte propia como gasto en Personal, tras la misma confirmación. No se registra quién más participó ni quién debe. «Copiar resumen para enviar» copia el reparto como texto.
 
@@ -375,3 +375,35 @@ Se llama «Organizador» para no confundirlo con la cuenta «Administrador», qu
 **Datos:** `space_members.organizer`; el creador sigue siendo `trip.owner_account_id`. PostgreSQL comprueba el rol en cada operación.
 
 **Migración y rollback:** `20261228000002_space_roles.sql` es aditiva y debe aplicarse antes de publicar. Si una definición desplegada no coincide con la revisada, aborta sin cambios. La app anterior funciona con ella, pero sus organizadores no verían los controles.
+
+## ADR042 — Usuarios, contactos e invitaciones
+
+**Decisión del propietario:** cada persona entra con su nombre de usuario (por defecto `nombre_apellido`) o su celular y un PIN de 6 dígitos. El ingreso ya no muestra la lista de usuarios. El dispositivo puede recordar quién entra, nunca su PIN, y pedir solo el PIN la próxima vez.
+
+**Contactos:** libreta propia de cada usuario, con nombre y celular opcional. Los espacios agregan contactos, también al crearlos. El celular que alguien anotó solo lo ve quien lo anotó. Un contacto puede no tener acceso y participar igual (ADR034).
+
+**Invitaciones:** un enlace personal, de un solo uso y con 7 días de vigencia, permite que el contacto cree su usuario o vincule el que ya tiene; conserva los espacios y saldos con los que ya figuraba. No hay registro público: sin enlace no se crea una cuenta. Esto precisa el límite de ADR033 y de `AGENTS.md`.
+
+**PIN:** al crear un usuario, el administrador da un PIN inicial con los 6 últimos dígitos del celular; vale 3 días y solo para el primer ingreso, donde se elige otro. No se aceptan secuencias, repeticiones ni el final del celular. Quien lo olvida recibe del administrador un enlace de 24 horas. Los PIN de 3 dígitos existentes sirven una vez, durante 30 días para participantes y sin plazo para el administrador, y obligan a registrar el celular y elegir uno nuevo.
+
+**Intentos:** cinco fallos bloquean ese usuario 15 minutos. Un nombre inexistente responde y se bloquea igual, para no revelar quién tiene cuenta. Sustituye el ingreso sin límite de ADR026. En contra: alguien que conozca un nombre de usuario puede bloquearlo por 15 minutos.
+
+**Exportación:** se retira el Excel de PIN vigentes (ADR028): nadie, tampoco el administrador, conoce el PIN de otra persona. Las copias cifradas dejan de usarse; borrarlas requiere una decisión aparte.
+
+**Gastos sueltos:** siguen siendo privados. Si una de esas personas llega a ser usuario, no los ve y quien los registró sigue liquidándolos ahí.
+
+**Migración y rollback:** `20261229000000_users_contacts.sql` es aditiva, asigna nombres de usuario y no cambia gastos, pagos ni saldos. Conserva las funciones de la versión anterior. Al volver a la app anterior, quien ya eligió un PIN de 6 dígitos no puede entrar en ella hasta que el administrador le asigne uno de 3; por eso conviene corregir hacia adelante.
+
+## ADR043 — Tipo de liquidación de cada espacio
+
+**Decisión del propietario:** cada espacio compartido se liquida «Por persona» (predeterminado) o «Consolidado». Se elige al crearlo; después lo cambia solo su creador. Adiós Yacolino usa Consolidado, porque el grupo se pagó así.
+
+**Inicio:** de un espacio consolidado aparecen solo las transferencias que resultan de compensar todo, las mismas que propone su vista «Consolidado», y llevan a ella. Si el neto de alguien es cero, no aparece nada. No se suman con lo que se debe por persona en otros espacios, ni entran en la liquidación conjunta de ADR033: ahí se cobraría una deuda ya compensada.
+
+**Dentro del espacio:** se abre en la vista de su tipo. «Por persona» sigue disponible para ver de qué gastos viene cada monto.
+
+**Qué no cambia:** ningún gasto, pago, posición ni versión del libro. Es una forma de presentar y ofrecer pagos; no es el modo de liquidación por moneda ni el tipo de cambio, que siguen bloqueados tras el primer pago confirmado.
+
+**Al abrir un espacio** se muestra Saldos. Personal, que no tiene saldos, abre en Gastos.
+
+**Migración y rollback:** `20261229000001_balance_types.sql` agrega una columna con valor predeterminado. La app anterior funciona con ella, pero no mostraría en el inicio los saldos de espacios consolidados.

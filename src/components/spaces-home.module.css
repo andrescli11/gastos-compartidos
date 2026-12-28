@@ -77,6 +77,28 @@
     bold clamp(28px, 3.6vw, 44px)/1.1 Georgia,
     serif;
 }
+.balanceTotals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  margin: 2px 0 4px;
+}
+.balanceTotals dt {
+  margin: 0 0 2px;
+  font-size: 14px;
+}
+.balanceTotals dd {
+  display: inline-block;
+  margin: 0;
+  font:
+    bold clamp(20px, 2.2vw, 28px)/1.2 Georgia,
+    serif;
+}
+.balanceTotals dd + dd {
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px solid var(--space-line);
+}
 .amounts span + span {
   padding-left: 20px;
   border-left: 1px solid var(--space-line);
@@ -244,15 +266,46 @@
   gap: 12px;
   margin-top: 14px;
 }
-.form input {
+.form input:not([type="checkbox"], [type="radio"]) {
   width: 100%;
 }
 @media (max-width: 740px) {
+  .section {
+    margin-top: 14px;
+    padding-top: 10px;
+  }
+  .balanceTotals > div {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
   .wrap {
     width: calc(100% - 32px);
   }
   .account {
     display: contents;
+  }
+  .brand {
+    font-size: 18px;
+  }
+  .top .wrap {
+    column-gap: 10px;
+  }
+  .page .account :global(.trip-icon) {
+    width: 38px;
+  }
+  .account :global(.trip-account) {
+    flex: 1 1 0;
+    justify-content: flex-end;
+    min-width: 0;
+    gap: 0;
+  }
+  .account :global(.trip-account-name) {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .page .addExpense {
     justify-content: center;

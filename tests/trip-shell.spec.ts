@@ -350,9 +350,6 @@ test("una sesión vencida en el modal retira también el contenido subyacente", 
   page,
 }) => {
   await mock(page);
-  await page.route("**/api/access/pin/users", (r) =>
-    r.fulfill({ json: { users: [] } }),
-  );
   await page.route("**/api/imports", (r) =>
     r.fulfill({ status: 401, json: { error: "La sesión terminó." } }),
   );
@@ -369,7 +366,7 @@ test("una sesión vencida en el modal retira también el contenido subyacente", 
   ).toHaveCount(0);
   await expect(
     page.getByRole("heading", {
-      name: "Ingresa a tus espacios",
+      name: "Entrar",
       exact: true,
     }),
   ).toBeVisible();
@@ -501,7 +498,7 @@ test("una cuenta ajena al viaje vuelve a su inicio en vez de abrir otro libro", 
     await page.goto(path);
     await expect(page).toHaveURL("/");
     await expect(
-      page.getByRole("heading", { name: "Mis gastos", exact: true }),
+      page.getByRole("heading", { name: "Gastos", exact: true }),
     ).toBeVisible();
   }
 });

@@ -1,28 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const participant = {
-  id: "10000000-0000-4000-8000-000000000001",
-  displayName: "Fixture participante",
-  role: "participant",
-};
-const administrator = {
-  id: "10000000-0000-4000-8000-000000000002",
-  displayName: "Administrador",
-  role: "admin",
-};
-const publicUsers = [participant, administrator];
-async function mockDashboard(
-  page: Page,
-  user = participant,
-  authenticated = () => false,
-) {
+const pinLabel = "PIN de 6 dígitos";
+async function dashboard(page: Page, inside: () => boolean, name = "Hugo") {
   await page.route("**/api/spaces?month=*", (route) =>
-    authenticated()
+    inside()
       ? route.fulfill({
           json: {
             dashboard: {
-              displayName: user.displayName,
-              admin: user.role === "admin",
+              displayName: name,
+              admin: false,
               spaces: [],
               expenses: [],
               balances: [],
@@ -32,132 +18,166 @@ async function mockDashboard(
         })
       : route.fulfill({ status: 401, json: { error: "Acceso privado" } }),
   );
-  await page.route("**/api/access/pin/users", (route) =>
-    route.fulfill({ json: { users: publicUsers } }),
+}
+const stored = (page: Page) =>
+  page.evaluate(() =>
+    JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
   );
-}
-async function browserStorage(page: Page) {
-  return page.evaluate(() => ({
-    local: { ...localStorage },
-    session: { ...sessionStorage },
-  }));
-}
-
-for (const user of publicUsers) {
-  test(`el acceso por PIN conserva ceros iniciales para ${user.role}`, async ({
-    page,
-  }) => {
-    let authenticated = false;
-    await mockDashboard(page, user, () => authenticated);
-    const attempts: { id: string; pin: string }[] = [];
-    await page.route("**/api/access/pin", (route) => {
-      attempts.push(route.request().postDataJSON());
-      authenticated = true;
-      return route.fulfill({ json: { ok: true } });
-    });
-    await page.goto("/");
-    await expect(
-      page.getByRole("heading", {
-        name: "Ingresa a tus espacios",
-        exact: true,
-      }),
-    ).toBeVisible();
-    await page.getByLabel("Usuario", { exact: true }).selectOption(user.id);
-    const pin = page.getByLabel("PIN de acceso", { exact: true });
-    await expect(pin).toHaveAttribute("type", "password");
-    await expect(pin).toHaveAttribute("inputmode", "numeric");
-    await pin.fill("007");
-    expect(await browserStorage(page)).toEqual({ local: {}, session: {} });
-    await page.getByRole("button", { name: "Ingresar", exact: true }).click();
-    await expect(
-      page.getByRole("heading", { name: "Mis gastos", exact: true }),
-    ).toBeVisible();
-    await expect(page).toHaveURL(/\/$/);
-    expect(attempts).toEqual([{ id: user.id, pin: "007" }]);
-    await expect(
-      page.getByRole("link", { name: "Administración", exact: true }),
-    ).toHaveCount(user.role === "admin" ? 1 : 0);
-    expect(JSON.stringify(await browserStorage(page))).not.toContain("007");
-  });
-}
-
-test("el formulario no envía PIN incompletos ni caracteres ajenos a los tres dígitos", async ({
-  page,
-}) => {
-  await mockDashboard(page);
-  let posts = 0;
-  await page.route("**/api/access/pin", (route) => {
-    posts++;
-    return route.fulfill({ status: 401, json: {} });
-  });
-  await page.goto("/");
-  const submit = page.getByRole("button", { name: "Ingresar", exact: true });
-  await expect(submit).toBeDisabled();
-  await page
-    .getByLabel("Usuario", { exact: true })
-    .selectOption(participant.id);
-  const pin = page.getByLabel("PIN de acceso", { exact: true });
-  for (const invalid of ["", "0", "07", "0a7"]) {
-    await pin.fill(invalid);
-    await expect(submit).toBeDisabled();
-    await pin.press("Enter");
-    expect(posts).toBe(0);
-  }
-  await pin.fill("007");
-  await expect(submit).toBeEnabled();
-  expect(posts).toBe(0);
-});
-
-test("un PIN incorrecto se limpia y permite reintentar sin bloqueo ni almacenamiento", async ({
-  page,
-}) => {
-  let authenticated = false;
-  await mockDashboard(page, participant, () => authenticated);
-  let posts = 0;
-  await page.route("**/api/access/pin", (route) => {
-    posts++;
-    authenticated = posts === 5;
-    return route.fulfill(
-      authenticated
-        ? { json: { ok: true } }
-        : { status: 401, json: { error: "Invalid credential" } },
-    );
-  });
-  await page.goto("/");
-  await page
-    .getByLabel("Usuario", { exact: true })
-    .selectOption(participant.id);
-  const pin = page.getByLabel("PIN de acceso", { exact: true });
-  const submit = page.getByRole("button", { name: "Ingresar", exact: true });
-  for (let attempt = 0; attempt < 4; attempt++) {
-    await pin.fill("008");
-    await expect(submit).toBeEnabled();
-    await submit.click();
-    await expect(page.getByRole("main").getByRole("alert")).toHaveText(
-      "Usuario o PIN incorrectos.",
-    );
-    await expect(pin).toHaveValue("");
-    await expect(pin).toBeFocused();
-    expect(posts).toBe(attempt + 1);
-    expect(await browserStorage(page)).toEqual({ local: {}, session: {} });
-  }
-  await pin.fill("007");
-  await expect(submit).toBeEnabled();
-  await submit.click();
-  await expect(
-    page.getByRole("heading", { name: "Mis gastos", exact: true }),
+const home = (page: Page) =>
+  expect(
+    page.getByRole("heading", { name: "Gastos", exact: true }),
   ).toBeVisible();
-  expect(posts).toBe(5);
-});
 
-test("un enlace anterior lleva al PIN sin canjear el fragmento", async ({
+test("se entra con celular o usuario y luego basta el PIN", async ({
   page,
 }) => {
-  await mockDashboard(page);
+  let inside = false;
+  const attempts: unknown[] = [];
+  await dashboard(page, () => inside);
+  await page.route("**/api/access/pin", (route) => {
+    attempts.push(route.request().postDataJSON());
+    inside = true;
+    return route.fulfill({
+      json: { name: "Hugo Ríos", username: "hugo_rios" },
+    });
+  });
+  await page.goto("/entrar");
+  await expect(page.getByRole("combobox")).toHaveCount(0);
+  await page.getByLabel("Usuario o celular").fill("900 000 101");
+  const pin = page.getByLabel(pinLabel);
+  await expect(pin).toHaveAttribute("type", "password");
+  await expect(pin).toHaveAttribute("inputmode", "numeric");
+  await pin.fill("007381");
+  await page.getByRole("button", { name: "Entrar", exact: true }).click();
+  await home(page);
+  expect(await stored(page)).toContain("hugo_rios");
+  expect(await stored(page)).not.toContain("007381");
+
+  // The home asks for its data with the session it still has.
+  await page.waitForLoadState("networkidle");
+  inside = false;
+  await page.goto("/entrar");
+  await expect(page.getByRole("heading", { name: "Hola, Hugo" })).toBeVisible();
+  await expect(page.getByLabel("Usuario o celular")).toHaveCount(0);
+  await expect(page.getByLabel(pinLabel)).toBeFocused();
+  await page.keyboard.type("007381");
+  await home(page);
+  expect(attempts).toEqual([
+    { login: "900 000 101", pin: "007381" },
+    { login: "hugo_rios", pin: "007381" },
+  ]);
+});
+
+test("un PIN incorrecto se limpia, avisa del bloqueo y permite otro usuario", async ({
+  page,
+}) => {
+  let posts = 0;
+  await dashboard(page, () => false);
+  await page.route("**/api/access/pin", (route) =>
+    ++posts < 2
+      ? route.fulfill({
+          status: 401,
+          json: { error: "Usuario o PIN incorrectos." },
+        })
+      : route.fulfill({
+          status: 429,
+          json: { error: "Demasiados intentos.", lockedMinutes: 15 },
+        }),
+  );
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "gastos-compartidos:usuario",
+      JSON.stringify({ login: "hugo_rios", name: "Hugo Ríos" }),
+    ),
+  );
+  await page.goto("/entrar");
+  const pin = page.getByLabel(pinLabel);
+  const alert = page.getByRole("main").getByRole("alert");
+  await pin.pressSequentially("111222");
+  await expect(alert).toHaveText("Usuario o PIN incorrectos.");
+  await expect(pin).toHaveValue("");
+  await expect(pin).toBeFocused();
+  await pin.pressSequentially("111222");
+  await expect(alert).toContainText("en 15 minutos");
+  expect(posts).toBe(2);
+  await page
+    .getByRole("button", { name: "No recordarme en este dispositivo" })
+    .click();
+  await expect(page.getByLabel("Usuario o celular")).toBeVisible();
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  expect(await stored(page)).not.toContain("hugo_rios");
+});
+
+test("el PIN inicial obliga a elegir uno propio antes de entrar", async ({
+  page,
+}) => {
+  let inside = false;
+  const commands: Record<string, unknown>[] = [];
+  await dashboard(page, () => inside);
+  await page.route("**/api/access/pin", (route) =>
+    route.fulfill({ json: { change: "T".repeat(43) } }),
+  );
+  await page.route("**/api/access/invitation", (route) => {
+    const command = route.request().postDataJSON();
+    commands.push(command);
+    if (command.operation === "view")
+      return route.fulfill({
+        json: {
+          invitation: {
+            kind: "pin",
+            name: "Zoé Luna",
+            username: "zoe_luna",
+            phone: null,
+            needsPhone: true,
+            inviter: null,
+            spaces: null,
+          },
+        },
+      });
+    inside = true;
+    return route.fulfill({ json: { name: "Zoé Luna", username: "zoe_luna" } });
+  });
+  await page.goto("/entrar");
+  await page.getByLabel("Usuario o celular").fill("zoe_luna");
+  await page.getByLabel(pinLabel).fill("007");
+  await page.getByLabel("Recordarme en este dispositivo").uncheck();
+  await page.getByRole("button", { name: "Entrar", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Elige tu PIN" }),
+  ).toBeVisible();
+  await page.getByLabel("Celular").fill("900000104");
+  const pin = page.getByLabel("PIN nuevo de 6 dígitos");
+  const again = page.getByLabel("Repite el PIN");
+  const save = page.getByRole("button", { name: "Guardar y entrar" });
+  const alert = page.getByRole("main").getByRole("alert");
+  await pin.fill("123456");
+  await again.fill("123456");
+  await save.click();
+  await expect(alert).toContainText("Elige otro PIN");
+  await pin.fill("482913");
+  await save.click();
+  await expect(alert).toContainText("no coinciden");
+  expect(commands).toHaveLength(1);
+  await again.fill("482913");
+  await save.click();
+  await home(page);
+  expect(commands[1]).toEqual({
+    operation: "pin",
+    token: "T".repeat(43),
+    pin: "482913",
+    phone: "900000104",
+  });
+  expect(await stored(page)).not.toContain("zoe_luna");
+});
+
+test("un enlace anterior lleva al ingreso sin canjear el fragmento", async ({
+  page,
+}) => {
+  await dashboard(page, () => false);
   await page.route("**/api/access/exchange", () => {
     throw new Error("El fragmento ya no se canjea.");
   });
   await page.goto("/entrar#token=" + "A".repeat(43));
-  await expect(page.getByLabel("PIN de acceso", { exact: true })).toBeVisible();
+  await expect(page.getByLabel(pinLabel)).toBeVisible();
   await expect(page).toHaveURL("/entrar");
 });

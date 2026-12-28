@@ -20,6 +20,8 @@ begin
   insert into app_private.sessions(trip_id,link_id,token_hash,link_version,expires_at)
     select trip_id,id,creator_hash,version,clock_timestamp()+interval '1 hour' from app_private.access_links where id=creator;
   perform app_private.add_space_member(legacy,creator);
+  -- Only contacts, or people of a shared space, can be added.
+  insert into app_private.contacts(owner_id,person_id,name) select a.id,b.id,b.display_name from app_private.accounts a cross join app_private.accounts b where a.id<>b.id on conflict do nothing;
   begin perform app_api.space_member_add(creator_hash,legacy,friend,null); raise exception 'a member managed the trip';
   exception when insufficient_privilege then null; end;
 

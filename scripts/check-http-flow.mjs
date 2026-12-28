@@ -60,10 +60,19 @@ try {
     );
     if (!rollback) {
       const { hashPin } = await import("../src/server/pin-crypto.ts");
-      actor.pin = String(index).padStart(3, "0");
+      actor.pin = `48291${index}`;
       await client.query(
         "insert into app_private.pin_credentials(link_id,verifier) values($1,$2)",
         [actor.link, await hashPin(actor.pin, actor.link, env.PIN_SECRET)],
+      );
+      actor.login = `http_fixture_${index}`;
+      const account = await client.query(
+        "insert into app_private.accounts(display_name,login_link_id,username) values($1,$2,$3) returning id",
+        [`HTTP fixture ${index}`, actor.link, actor.login],
+      );
+      await client.query(
+        "insert into app_private.space_members(account_id,trip_id,link_id) values($1,$2,$3)",
+        [account.rows[0].id, trip, actor.link],
       );
     }
   }
@@ -103,7 +112,9 @@ try {
     const response = await request(
       rollback ? "/api/access/exchange" : "/api/access/pin",
       null,
-      rollback ? { token: actor.token } : { id: actor.link, pin: actor.pin },
+      rollback
+        ? { token: actor.token }
+        : { login: actor.login, pin: actor.pin },
     );
     check(response.status === 200);
     const cookie = response.headers.get("set-cookie") || "";
@@ -206,11 +217,9 @@ try {
   check(
     (
       await json(
-        rollback ? "/api/access/revoke" : "/api/access/pin/manage",
+        rollback ? "/api/access/revoke" : "/api/users",
         admin,
-        rollback
-          ? { linkId: a.link }
-          : { id: a.link, operation: "disable", expectedVersion: 1 },
+        rollback ? { linkId: a.link } : { operation: "disable", id: a.link },
       )
     ).ok === true,
   );

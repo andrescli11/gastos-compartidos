@@ -1,7 +1,9 @@
 "use client";
 
 import { UserPlusIcon, UsersIcon, XIcon } from "@phosphor-icons/react";
-import { useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useRef, useState } from "react";
+import ContactPicker from "./contact-picker";
 import ExpenseWindow from "./expense-window";
 import { unnamed } from "./loose-people";
 import { spaceApi, spaceCommand, type SpaceRole } from "./spaces-home";
@@ -38,7 +40,7 @@ export function SpacePeople({
   const [error, setError] = useState("");
   const manages = role !== "participant";
   const added = useRef(false);
-  const submitKey = useRef<string | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
 
   async function load() {
     setPeople((await spaceApi<{ people: Person[] }>("?space=" + space)).people);
@@ -46,6 +48,7 @@ export function SpacePeople({
   async function show() {
     if (!canLeave()) return;
     added.current = false;
+    setChosen([]);
     setOpen(true);
     setNotice("");
     setError("");
@@ -55,26 +58,24 @@ export function SpacePeople({
       setError((cause as Error).message);
     }
   }
-  async function add(event: FormEvent<HTMLFormElement>, guest: boolean) {
-    event.preventDefault();
-    if (busy) return;
+  async function add() {
+    if (busy || !chosen.length) return;
     setBusy(true);
     setNotice("");
     setError("");
-    const form = event.currentTarget;
-    const fields = new FormData(form);
-    const key = (submitKey.current ??= crypto.randomUUID());
     try {
-      await spaceCommand(csrf, key, {
-        operation: "member",
+      await spaceCommand(csrf, crypto.randomUUID(), {
+        operation: "members",
         space,
-        person: guest ? key : fields.get("person"),
-        ...(guest ? { guest: fields.get("guest") } : {}),
+        people: chosen,
       });
-      form.reset();
-      submitKey.current = null;
       added.current = true;
-      setNotice("Participante agregado.");
+      setNotice(
+        chosen.length === 1
+          ? "Participante agregado."
+          : "Participantes agregados.",
+      );
+      setChosen([]);
       await load();
     } catch (cause) {
       setError((cause as Error).message);
@@ -107,9 +108,6 @@ export function SpacePeople({
       setBusy(false);
     }
   }
-  const changed = () => {
-    submitKey.current = null;
-  };
   // «Persona 2» only stands for somebody of a one-off expense.
   const available = (people ?? []).filter(
     (person) => !person.member && !(person.guest && unnamed(person.name)),
@@ -203,41 +201,48 @@ export function SpacePeople({
                 {manages && (
                   <>
                     <h3>Agregar</h3>
-                    {available.length > 0 && (
-                      <form
-                        onChange={changed}
-                        onSubmit={(event) => void add(event, false)}
-                      >
-                        <label>
-                          Persona existente
-                          <select name="person" required defaultValue="">
-                            <option value="">Seleccionar</option>
-                            {available.map((person) => (
-                              <option key={person.id} value={person.id}>
-                                {person.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <button disabled={busy}>Agregar al espacio</button>
-                      </form>
-                    )}
-                    <form
-                      onChange={changed}
-                      onSubmit={(event) => void add(event, true)}
+                    <ContactPicker
+                      legend="Elige de tus contactos"
+                      contacts={available}
+                      chosen={chosen}
+                      csrf={csrf}
+                      disabled={busy}
+                      onChoose={setChosen}
+                      onAdded={(contact) => {
+                        setPeople((current) => [
+                          {
+                            ...contact,
+                            member: false,
+                            guest: true,
+                            role: null,
+                          },
+                          ...(current ?? []),
+                        ]);
+                        setChosen((current) => [...current, contact.id]);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="space-people-add"
+                      disabled={busy || !chosen.length}
+                      onClick={() => void add()}
                     >
-                      <label>
-                        Participante sin acceso
-                        <input
-                          name="guest"
-                          required
-                          maxLength={100}
-                          placeholder="Nombre"
-                          autoComplete="off"
-                        />
-                      </label>
-                      <button disabled={busy}>Agregar participante</button>
-                    </form>
+                      Agregar al espacio
+                    </button>
+                    {people.some((person) => person.member && person.guest) && (
+                      <p className="space-people-help">
+                        Quien está «Sin acceso» puede tener su propio usuario:{" "}
+                        <Link
+                          href="/contactos"
+                          onNavigate={(event) => {
+                            if (!canLeave()) event.preventDefault();
+                          }}
+                        >
+                          invítalo desde Contactos
+                        </Link>
+                        .
+                      </p>
+                    )}
                   </>
                 )}
               </>

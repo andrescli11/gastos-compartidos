@@ -21,6 +21,9 @@ import {
   type PendingOperation,
 } from "@/domain/pending-operation";
 import AccountControls from "./account-controls";
+import { BalanceTypeChoice } from "./balance-type";
+import ContactPicker, { type Choice } from "./contact-picker";
+import { message as reason, usersApi } from "./users-client";
 import { reduceImage, SpaceImage } from "./space-image";
 import { currentMonth } from "./space-client";
 import ExpenseWindow from "./expense-window";
@@ -29,6 +32,26 @@ import { TripNavigation, useNavigationGuards } from "./trip-navigation";
 import styles from "./spaces-home.module.css";
 
 /** What each member may do is decided by PostgreSQL. */
+export type BalanceType = "pair" | "group";
+/** Both sides apart: they are debts with different people. */
+function balanceTotals(balances: Balance[]) {
+  return [
+    { label: "Te deben hoy", sign: 1n },
+    { label: "Debes hoy", sign: -1n },
+  ].flatMap(({ label, sign }) => {
+    const totals = currencies.flatMap((currency): [Currency, bigint][] => {
+      const total = balances
+        .map((balance) => BigInt(balance[currency]) * sign)
+        .filter((amount) => amount > 0n)
+        .reduce((sum, amount) => sum + amount, 0n);
+      return total ? [[currency, total]] : [];
+    });
+    return totals.length ? [{ label, totals }] : [];
+  });
+}
+/** A space opens on its balances; Personal has none. */
+const spacePath = (space: { id: string; kind: "personal" | "shared" }) =>
+  `/espacios/${space.id}${space.kind === "shared" ? "/pagos" : ""}`;
 export type SpaceRole = "creator" | "organizer" | "participant";
 export type Space = {
   id: string;
@@ -38,6 +61,8 @@ export type Space = {
   loose?: boolean;
   owner: boolean;
   role: SpaceRole;
+  /** «group» nets everything; its balances are the resulting transfers. */
+  balanceType?: BalanceType;
   /** Version of the current image. */
   image?: string | null;
   /** Chosen by this user to go first and stay visible. */
@@ -60,6 +85,9 @@ type Balance = {
   USD: string;
   /** The creditor or debtor has no access and was created by this user. */
   managed?: boolean;
+  /** The space where it is settled, instead of together with the others. */
+  apart?: string | null;
+  consolidated?: boolean;
   spaceCount: number;
   spaceName: string;
 };
@@ -285,7 +313,12 @@ function DashboardLists({
       );
     }
     let frame = requestAnimationFrame(measure);
+    let width = window.innerWidth;
     const resize = () => {
+      // While scrolling, phones hide the address bar and only the height
+      // changes: measuring then shortens the page and makes it jump.
+      if (window.innerWidth === width && window.scrollY > 0) return;
+      width = window.innerWidth;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
     };
@@ -303,7 +336,7 @@ function DashboardLists({
       <section className={styles.section} aria-labelledby="spaces-title">
         <div className={styles.heading}>
           <div className={styles.headingActions}>
-            <h2 id="spaces-title">Tus espacios</h2>
+            <h2 id="spaces-title">Espacios</h2>
             {moreSpaces && (
               <button
                 type="button"
@@ -336,7 +369,7 @@ function DashboardLists({
               }
             >
               <Link
-                href={`/espacios/${space.id}`}
+                href={spacePath(space)}
                 onNavigate={(event) => {
                   if (!canLeave()) event.preventDefault();
                 }}
@@ -389,11 +422,21 @@ function DashboardLists({
             </button>
           )}
         </div>
-        <p className={styles.caption}>
-          {balances.length
-            ? "Pendientes al día de hoy"
-            : "No tienes saldos pendientes."}
-        </p>
+        {!balances.length && (
+          <p className={styles.caption}>No tienes saldos pendientes.</p>
+        )}
+        {balances.length > 0 && (
+          <dl className={styles.balanceTotals}>
+            {balanceTotals(balances).map(({ label, totals }) => (
+              <div key={label}>
+                <dt className={styles.amountLabel}>{label}</dt>
+                {totals.map(([currency, total]) => (
+                  <dd key={currency}>{formatMoney(total, currency)}</dd>
+                ))}
+              </div>
+            ))}
+          </dl>
+        )}
         <ul
           ref={balanceList}
           id="dashboard-balances"
@@ -401,7 +444,7 @@ function DashboardLists({
         >
           {balances.map((balance, index) => (
             <li
-              key={balance.id}
+              key={balance.id + (balance.apart ?? "")}
               hidden={index >= limits.balances && !expanded.balances}
             >
               <span>
@@ -410,6 +453,7 @@ function DashboardLists({
                   {balance.spaceCount === 1
                     ? balance.spaceName
                     : `${balance.spaceCount} espacios`}
+                  {balance.consolidated ? " · consolidado" : ""}
                 </small>
               </span>
               <div className={styles.balanceActions}>
@@ -447,6 +491,9 @@ export default function SpacesHome() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const requestKey = useRef<string | null>(null);
+  const [contacts, setContacts] = useState<Choice[] | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [type, setType] = useState<BalanceType>("pair");
   const [entry, setEntry] = useState<{
     space: string;
     carry?: EntryCarry;
@@ -530,6 +577,13 @@ export default function SpacesHome() {
     setPanel(value);
   }
   async function selectBalance(person: Balance, currency: Currency) {
+    if (person.apart) {
+      if (canLeave())
+        router.push(
+          `/espacios/${person.apart}/pagos${person.consolidated ? `?vista=consolidado&moneda=${currency}` : ""}`,
+        );
+      return;
+    }
     if (pending) {
       setError("Resuelve la liquidación pendiente antes de iniciar otra.");
       return;
@@ -550,6 +604,15 @@ export default function SpacesHome() {
     } finally {
       setBusy(false);
     }
+  }
+  function openCreate() {
+    open({ kind: "create" });
+    setChosen([]);
+    setType("pair");
+    setContacts(null);
+    void usersApi<{ contacts: Choice[] }>("/api/contacts")
+      .then((data) => setContacts(data.contacts))
+      .catch((cause) => setError(reason(cause)));
   }
   /** Sent once at a time; the list comes back in its new order. */
   async function pin(space: Space) {
@@ -590,6 +653,8 @@ export default function SpacesHome() {
       const result = await spaceCommand<{ id: string }>(state.csrfToken, key, {
         operation: "create",
         name: fields.get("name"),
+        people: chosen,
+        type,
       });
       if (data)
         try {
@@ -603,7 +668,7 @@ export default function SpacesHome() {
           setPanel({ kind: "created", id: result.id });
           return;
         }
-      router.push(`/espacios/${result.id}`);
+      router.push(`/espacios/${result.id}/pagos`);
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -769,7 +834,7 @@ export default function SpacesHome() {
           <section aria-labelledby="my-expenses">
             <div className={styles.heading}>
               <div className={styles.headingActions}>
-                <h1 id="my-expenses">Mis gastos</h1>
+                <h1 id="my-expenses">Gastos</h1>
                 {data && (
                   <button
                     className={styles.link}
@@ -818,7 +883,7 @@ export default function SpacesHome() {
               onCreate={() => {
                 if (!canLeave()) return;
                 setEntry(null);
-                open({ kind: "create" });
+                openCreate();
               }}
               onChoose={(person, currency) =>
                 void selectBalance(person, currency)
@@ -943,6 +1008,34 @@ export default function SpacesHome() {
                   Imagen (opcional){" "}
                   <input name="image" type="file" accept="image/*" />
                 </label>
+                {contacts ? (
+                  <ContactPicker
+                    legend="Personas (opcional)"
+                    contacts={contacts}
+                    chosen={chosen}
+                    csrf={state!.csrfToken}
+                    disabled={busy}
+                    onChoose={(people) => {
+                      requestKey.current = null;
+                      setChosen(people);
+                    }}
+                    onAdded={(contact) => {
+                      requestKey.current = null;
+                      setContacts((current) => [contact, ...(current ?? [])]);
+                      setChosen((current) => [...current, contact.id]);
+                    }}
+                  />
+                ) : error ? null : (
+                  <p role="status">Cargando contactos…</p>
+                )}
+                <BalanceTypeChoice
+                  value={type}
+                  disabled={busy}
+                  onChange={(value) => {
+                    requestKey.current = null;
+                    setType(value);
+                  }}
+                />
                 <button className={styles.primary} disabled={busy}>
                   Crear espacio
                 </button>
@@ -954,7 +1047,10 @@ export default function SpacesHome() {
                   No se pudo guardar la imagen. Puedes agregarla desde el
                   espacio.
                 </p>
-                <Link className={styles.link} href={`/espacios/${panel.id}`}>
+                <Link
+                  className={styles.link}
+                  href={`/espacios/${panel.id}/pagos`}
+                >
                   Abrir espacio
                 </Link>
               </>

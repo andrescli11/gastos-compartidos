@@ -46,6 +46,8 @@ begin
     insert into pg_temp.who values(n,i,token);
   end loop;
   spot:=(app_api.space_create(pg_temp.h('O'),gen_random_uuid(),'Casa')->>'id')::uuid;
+  -- Only contacts, or people of a shared space, can be added.
+  insert into app_private.contacts(owner_id,person_id,name) select a.id,b.id,b.display_name from app_private.accounts a cross join app_private.accounts b where a.id<>b.id on conflict do nothing;
   perform app_api.space_member_add(pg_temp.h('O'),spot,pg_temp.a('V'),null);
   perform app_api.space_member_add(pg_temp.h('O'),spot,pg_temp.a('C'),null);
   perform set_config('app.space_id',spot::text,true);

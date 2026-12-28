@@ -1,6 +1,12 @@
 "use client";
 import { canActFor, useSpaceApi } from "./space-client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import { CaretRightIcon } from "@phosphor-icons/react";
 import { useSearchParams } from "next/navigation";
@@ -98,7 +104,7 @@ function writeView(
     url.searchParams.set("vista", "consolidado");
     url.searchParams.set("moneda", currency);
   } else {
-    url.searchParams.delete("vista");
+    url.searchParams.set("vista", "persona");
     url.searchParams.delete("moneda");
   }
   window.history[replace ? "replaceState" : "pushState"](
@@ -110,8 +116,13 @@ function writeView(
 export default function PaymentWorkspace({
   spaceId,
   loose = false,
+  balanceType = "pair",
+  typeControl,
 }: {
   spaceId?: string;
+  /** The view it opens with; the other one stays for reference. */
+  balanceType?: "pair" | "group";
+  typeControl?: (disabled: boolean) => ReactNode;
   /** Holds unrelated expenses: people without any are not listed. */
   loose?: boolean;
 } = {}) {
@@ -143,7 +154,10 @@ export default function PaymentWorkspace({
     [ack, setAck] = useState(false);
   const params = useSearchParams();
   const requestedView =
-    params.get("vista") === "consolidado" ? "group" : "person";
+    (params.get("vista") ??
+      (balanceType === "group" ? "consolidado" : "persona")) === "consolidado"
+      ? "group"
+      : "person";
   const requestedCurrency: Currency =
     params.get("moneda") === "USD" ? "USD" : "PEN";
   const [routeLock, setRouteLock] = useState<{
@@ -560,8 +574,16 @@ export default function PaymentWorkspace({
             Consolidado
           </button>
         </nav>
+        {typeControl?.(blocked || uncertain)}
         {view === "person" ? (
-          <p>Revisa lo que debes y te deben con cada persona.</p>
+          balanceType === "group" ? (
+            <p>
+              Este espacio se liquida consolidado: lo que falta pagar está en
+              «Consolidado». Aquí ves de dónde viene cada monto.
+            </p>
+          ) : (
+            <p>Revisa lo que debes y te deben con cada persona.</p>
+          )
         ) : null}
       </section>
       {error && !review && !detail ? (

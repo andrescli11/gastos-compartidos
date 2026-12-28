@@ -40,6 +40,8 @@ begin
 
   -- A general payment after a joint settlement is attributed to the open expense.
   space:=(app_api.space_create(o_hash,gen_random_uuid(),'Casa')->>'id')::uuid;
+  -- Only contacts, or people of a shared space, can be added.
+  insert into app_private.contacts(owner_id,person_id,name) select a.id,b.id,b.display_name from app_private.accounts a cross join app_private.accounts b where a.id<>b.id on conflict do nothing;
   perform app_api.space_member_add(o_hash,space,v,null);
   perform set_config('app.space_id',space::text,true);
   op:=(app_api.session_context(o_hash)->>'participantId')::uuid; vp:=(app_api.session_context(v_hash)->>'participantId')::uuid;

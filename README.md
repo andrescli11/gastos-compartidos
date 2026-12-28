@@ -2,9 +2,9 @@
 
 App privada para registrar, repartir y liquidar los gastos del único viaje a Cusco.
 
-**MVP operativo:** [abrir la app](https://gastos-compartidos-preview.vercel.app). Los participantes y el administrador pueden elegir su usuario e introducir su PIN de tres dígitos; los enlaces privados siguen disponibles durante la transición. El inicio abre Saldos. El encabezado compartido permite alternar Saldos y Gastos, y «Ingresar gastos» abre un modal para registro individual, por lote y desde Excel/CSV. Las URLs `/pagos` y `/gastos` conservan la vista al refrescar; `/gastos/nuevo` sigue disponible como acceso directo al formulario. El simulador independiente sigue disponible en `/simulador` y no guarda movimientos.
+**MVP operativo:** [abrir la app](https://gastos-compartidos-preview.vercel.app). Se entra con usuario o celular y un PIN de 6 dígitos. Un espacio abre en Saldos. El encabezado compartido permite alternar Saldos y Gastos, y «Ingresar gastos» abre un modal para registro individual, por lote y desde Excel/CSV. Las URLs `/pagos` y `/gastos` conservan la vista al refrescar; `/gastos/nuevo` sigue disponible como acceso directo al formulario. El simulador independiente sigue disponible en `/simulador` y no guarda movimientos.
 
-La versión multi-espacio incorpora «Mis gastos», espacios personales y compartidos y un saldo por persona y moneda. Adiós Yacolino conserva su libro y las liquidaciones bilaterales y de grupo. La configuración y el alta de usuarios continúan mediante PIN.
+La versión multi-espacio incorpora un inicio con Gastos, Espacios y Saldos, espacios personales y compartidos y un saldo por persona y moneda. Adiós Yacolino conserva su libro y las liquidaciones bilaterales y de grupo. Cada usuario tiene sus contactos, puede agregarlos a sus espacios e invitarlos a crear su usuario. Cada espacio se liquida por persona o consolidado.
 
 ## Funciones disponibles
 
@@ -16,7 +16,7 @@ La versión multi-espacio incorpora «Mis gastos», espacios personales y compar
 - Evidencia, advertencias de fechas/duplicados, selección y confirmación versionada; reintentos sin duplicar filas.
 - [Plantilla Excel descargable](https://gastos-compartidos-preview.vercel.app/api/imports/template), con hoja Gastos vacía e instrucciones. CSV hasta 15 MB; Excel .xlsx hasta 4 MB.
 - Administración de enlaces: renovar y revocar con confirmación. Limpieza horaria de temporales y recuperación documentada.
-- Gestión administrativa de PIN con descarga de los códigos vigentes en Excel. El servidor conserva verificadores para autenticación y una copia cifrada independiente para la exportación autorizada.
+- Gestión administrativa de usuarios: alta con PIN inicial, enlace para elegir un PIN nuevo y desactivación. Nadie puede consultar el PIN de otra persona.
 
 La extracción de imágenes con IA permanece deshabilitada según Gate E: requiere corpus, presupuesto y condiciones de privacidad aprobados. El resto del MVP funciona sin ella. Los originales Excel se procesan en memoria y se descartan; CSV se procesa en el navegador. No se envían archivos a un proveedor de IA.
 

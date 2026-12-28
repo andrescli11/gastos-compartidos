@@ -7,7 +7,9 @@
 - Capturas bancarias, boletas y datos extraídos.
 - Claves de Supabase, OpenAI, GitHub y Vercel.
 - Credenciales y configuración de base de datos.
-- PIN de acceso y archivos descargados por el administrador: los verificadores de autenticación se complementan con copias AES-256-GCM para la exportación autorizada (ADR028).
+- PIN de acceso: solo se guardan verificadores; un PIN no se puede consultar ni exportar (ADR042). Quedan copias AES-256-GCM anteriores sin uso.
+- Celulares de usuarios y contactos: el de un contacto solo lo ve quien lo anotó.
+- Enlaces de invitación y de PIN: se guarda su hash, sirven una vez y vencen.
 
 ## 2. Amenazas prioritarias
 

@@ -552,10 +552,6 @@ for (const status of [401, 409] as const)
             : { error: "La sesión terminó." },
       });
     });
-    if (status === 401)
-      await page.route("**/api/access/pin/users", (r) =>
-        r.fulfill({ json: { users: [] } }),
-      );
     await page.goto("/pagos?vista=consolidado&moneda=PEN");
     await transfer(page, "Ana", "Carla")
       .getByRole("button", { name: "Registrar pago", exact: true })
