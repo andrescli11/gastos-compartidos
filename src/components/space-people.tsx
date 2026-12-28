@@ -138,7 +138,8 @@ export function SpacePeople({
                 type="button"
                 data-close
                 aria-label="Cerrar"
-                disabled={busy}
+                // Once saved, only the list is being read again.
+                disabled={busy && !notice}
                 onClick={() => {
                   setOpen(false);
                   if (added.current) refresh();

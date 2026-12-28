@@ -418,11 +418,13 @@ test("quien creó el espacio agrega personas y registra sus gastos, no los de ot
   page,
 }) => {
   const commands: Record<string, unknown>[] = [];
-  await page.route("**/api/spaces**", (route) => {
+  await page.route("**/api/spaces**", async (route) => {
     if (route.request().method() === "POST") {
       commands.push(route.request().postDataJSON());
       return route.fulfill({ json: { ok: true } });
     }
+    // Once added, the list is slow to arrive: the window closes all the same.
+    if (commands.length) await new Promise((done) => setTimeout(done, 700));
     return route.fulfill({
       json: new URL(route.request().url()).searchParams.has("space")
         ? {
