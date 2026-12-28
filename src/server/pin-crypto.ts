@@ -1,8 +1,9 @@
 import { createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { PersistenceError } from "./expense-repository.ts";
 const format = /^scrypt1\$([A-Za-z0-9_-]{22})\$([A-Za-z0-9_-]{86})$/;
+/** The three digits only remain until each person chooses a new one. */
 export const validPin = (value: unknown): value is string =>
-  typeof value === "string" && /^[0-9]{3}$/.test(value);
+  typeof value === "string" && /^(?:[0-9]{3}|[0-9]{6})$/.test(value);
 export function validPinVerifier(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const match = format.exec(value);

@@ -21,6 +21,8 @@ import {
   type PendingOperation,
 } from "@/domain/pending-operation";
 import AccountControls from "./account-controls";
+import ContactPicker, { type Choice } from "./contact-picker";
+import { message as reason, usersApi } from "./users-client";
 import { reduceImage, SpaceImage } from "./space-image";
 import { currentMonth } from "./space-client";
 import ExpenseWindow from "./expense-window";
@@ -60,6 +62,8 @@ type Balance = {
   USD: string;
   /** The creditor or debtor has no access and was created by this user. */
   managed?: boolean;
+  /** One-off expenses with somebody who is a user: private, settled there. */
+  apart?: string | null;
   spaceCount: number;
   spaceName: string;
 };
@@ -401,7 +405,7 @@ function DashboardLists({
         >
           {balances.map((balance, index) => (
             <li
-              key={balance.id}
+              key={balance.id + (balance.apart ?? "")}
               hidden={index >= limits.balances && !expanded.balances}
             >
               <span>
@@ -447,6 +451,8 @@ export default function SpacesHome() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const requestKey = useRef<string | null>(null);
+  const [contacts, setContacts] = useState<Choice[] | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
   const [entry, setEntry] = useState<{
     space: string;
     carry?: EntryCarry;
@@ -530,6 +536,10 @@ export default function SpacesHome() {
     setPanel(value);
   }
   async function selectBalance(person: Balance, currency: Currency) {
+    if (person.apart) {
+      if (canLeave()) router.push(`/espacios/${person.apart}/pagos`);
+      return;
+    }
     if (pending) {
       setError("Resuelve la liquidación pendiente antes de iniciar otra.");
       return;
@@ -550,6 +560,14 @@ export default function SpacesHome() {
     } finally {
       setBusy(false);
     }
+  }
+  function openCreate() {
+    open({ kind: "create" });
+    setChosen([]);
+    setContacts(null);
+    void usersApi<{ contacts: Choice[] }>("/api/contacts")
+      .then((data) => setContacts(data.contacts))
+      .catch((cause) => setError(reason(cause)));
   }
   /** Sent once at a time; the list comes back in its new order. */
   async function pin(space: Space) {
@@ -590,6 +608,7 @@ export default function SpacesHome() {
       const result = await spaceCommand<{ id: string }>(state.csrfToken, key, {
         operation: "create",
         name: fields.get("name"),
+        people: chosen,
       });
       if (data)
         try {
@@ -818,7 +837,7 @@ export default function SpacesHome() {
               onCreate={() => {
                 if (!canLeave()) return;
                 setEntry(null);
-                open({ kind: "create" });
+                openCreate();
               }}
               onChoose={(person, currency) =>
                 void selectBalance(person, currency)
@@ -943,6 +962,26 @@ export default function SpacesHome() {
                   Imagen (opcional){" "}
                   <input name="image" type="file" accept="image/*" />
                 </label>
+                {contacts ? (
+                  <ContactPicker
+                    legend="Personas (opcional)"
+                    contacts={contacts}
+                    chosen={chosen}
+                    csrf={state!.csrfToken}
+                    disabled={busy}
+                    onChoose={(people) => {
+                      requestKey.current = null;
+                      setChosen(people);
+                    }}
+                    onAdded={(contact) => {
+                      requestKey.current = null;
+                      setContacts((current) => [contact, ...(current ?? [])]);
+                      setChosen((current) => [...current, contact.id]);
+                    }}
+                  />
+                ) : error ? null : (
+                  <p role="status">Cargando contactos…</p>
+                )}
                 <button className={styles.primary} disabled={busy}>
                   Crear espacio
                 </button>

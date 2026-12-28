@@ -28,6 +28,8 @@ begin
   select id into strict bob_space from app_private.trip where owner_account_id=bob and space_kind='personal';
   home:=(app_api.space_create(alice_hash,gen_random_uuid(),'Casa')->>'id')::uuid;
   trip:=(app_api.space_create(bob_hash,gen_random_uuid(),'Viaje juntos')->>'id')::uuid;
+  -- Only contacts, or people of a shared space, can be added.
+  insert into app_private.contacts(owner_id,person_id,name) select a.id,b.id,b.display_name from app_private.accounts a cross join app_private.accounts b where a.id<>b.id on conflict do nothing;
   perform app_api.space_member_add(alice_hash,home,bob,null);
   perform app_api.space_member_add(bob_hash,trip,alice,null);
   begin

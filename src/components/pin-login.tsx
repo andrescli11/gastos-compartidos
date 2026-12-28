@@ -1,149 +1,266 @@
 "use client";
-import { useEffect, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
+import {
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import ChoosePin from "./choose-pin";
+import PinField from "./pin-field";
+import {
+  message,
+  remember,
+  remembered,
+  usersApi,
+  UsersError,
+  type Remembered,
+} from "./users-client";
+import type { Entered, Invitation } from "./users-types";
+import styles from "./users.module.css";
 
-type LoginUser = {
-  id: string;
-  displayName: string;
-  role: "admin" | "participant";
-};
-export default function PinLogin() {
-  const [users, setUsers] = useState<LoginUser[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState("");
-  const [pin, setPin] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (!busy && error) inputRef.current?.focus();
-  }, [busy, error]);
-  useEffect(() => {
-    let active = true;
-    void fetch("/api/access/pin/users", {
-      credentials: "same-origin",
-      cache: "no-store",
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error();
-        const data = await response.json();
-        if (!Array.isArray(data.users)) throw new Error();
-        if (active) setUsers(data.users);
-      })
-      .catch(() => {
-        if (active)
-          setError(
-            "No se pudieron cargar los usuarios. Recarga la página para intentarlo de nuevo.",
-          );
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (busy || !selected || !/^[0-9]{3}$/.test(pin)) return;
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch("/api/access/pin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        cache: "no-store",
-        body: JSON.stringify({ id: selected, pin }),
-      });
-      if (!response.ok) {
-        setError(
-          response.status === 401
-            ? "Usuario o PIN incorrectos."
-            : "No se pudo iniciar sesión. Inténtalo de nuevo.",
-        );
-        return;
-      }
-      window.location.replace("/");
-    } catch {
-      setError("No se pudo conectar. Inténtalo de nuevo.");
-    } finally {
-      setPin("");
-      setBusy(false);
-    }
-  }
+export function AccessPage({ children }: { children: ReactNode }) {
   return (
-    <main className="pin-login-page">
+    <main className={styles.access}>
       <Image
         className="trip-logo"
         src="/images/yacolino.png"
         alt=""
-        width={72}
-        height={72}
+        width={64}
+        height={64}
         priority
       />
       <h1>Gastos compartidos</h1>
-      <section className="pin-login-card" aria-labelledby="pin-login-title">
-        <h2 id="pin-login-title">Ingresa a tus espacios</h2>
-        {loading ? <p role="status">Cargando usuarios…</p> : null}
-        {error ? (
-          <p role="alert" id="pin-login-error" className="error">
-            {error}
-          </p>
-        ) : null}
-        {!loading && !error && !users.length ? (
-          <p>El administrador todavía no ha configurado los PIN.</p>
-        ) : null}
-        <form onSubmit={submit}>
-          <fieldset disabled={loading || busy || !users.length}>
-            <label htmlFor="pin-user">Usuario</label>
-            <select
-              id="pin-user"
-              value={selected}
-              onChange={(event) => {
-                setSelected(event.target.value);
-                setPin("");
-                setError("");
-              }}
-              autoComplete="username"
-              required
-            >
-              <option value="">Selecciona tu usuario</option>
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.displayName}
-                </option>
-              ))}
-            </select>
-            <label htmlFor="login-pin">PIN de acceso</label>
-            <input
-              ref={inputRef}
-              id="login-pin"
-              type="password"
-              inputMode="numeric"
-              autoComplete="current-password"
-              pattern="[0-9]{3}"
-              minLength={3}
-              maxLength={3}
-              value={pin}
-              onChange={(event) => setPin(event.target.value)}
-              aria-describedby={
-                error ? "pin-login-help pin-login-error" : "pin-login-help"
-              }
-              required
-            />
-            <p id="pin-login-help" className="hint">
-              Introduce tu PIN de 3 dígitos.
-            </p>
-            <button
-              type="submit"
-              disabled={busy || !selected || !/^[0-9]{3}$/.test(pin)}
-            >
-              {busy ? "Ingresando…" : "Ingresar"}
-            </button>
-          </fieldset>
-        </form>
-      </section>
+      {children}
     </main>
+  );
+}
+const nothing = () => () => {};
+export function RememberMe({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <label className={styles.check}>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span>
+        Recordarme en este dispositivo
+        <small>La próxima vez solo escribirás tu PIN.</small>
+      </span>
+    </label>
+  );
+}
+
+/** Asks for who and PIN, or only the PIN on a remembered device. */
+export function LoginForm({ onDone }: { onDone: () => void }) {
+  const mounted = useSyncExternalStore(
+    nothing,
+    () => true,
+    () => false,
+  );
+  const [other, setOther] = useState(false);
+  const [login, setLogin] = useState("");
+  const [pin, setPin] = useState("");
+  const [keep, setKeep] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [minutes, setMinutes] = useState(0);
+  const [change, setChange] = useState<{
+    token: string;
+    invitation: Invitation;
+    keep: boolean;
+  } | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  if (!mounted) return <p role="status">Cargando…</p>;
+  const known: Remembered | null = other ? null : remembered();
+  function done(who: Entered, save: boolean) {
+    remember(save ? { login: who.username, name: who.name } : null);
+    onDone();
+  }
+  async function enter(value: string) {
+    if (busy) return;
+    const save = known ? true : keep;
+    setBusy(true);
+    setError("");
+    setMinutes(0);
+    try {
+      const result = await usersApi<Entered & { change?: string }>(
+        "/api/access/pin",
+        { login: known?.login ?? login, pin: value },
+      );
+      if (result.change) {
+        const { invitation } = await usersApi<{ invitation: Invitation }>(
+          "/api/access/invitation",
+          { operation: "view", token: result.change },
+        );
+        setChange({ token: result.change, invitation, keep: save });
+        return;
+      }
+      done(result, save);
+    } catch (cause) {
+      const wait =
+        cause instanceof UsersError ? cause.data.lockedMinutes : undefined;
+      if (typeof wait === "number") setMinutes(wait);
+      else setError(message(cause));
+      setPin("");
+      setBusy(false);
+      requestAnimationFrame(() => field.current?.focus());
+    }
+  }
+  if (change)
+    return (
+      <ChoosePin
+        token={change.token}
+        invitation={change.invitation}
+        initial
+        onDone={(who) => done(who, change.keep)}
+      />
+    );
+  const notices = (
+    <>
+      {error ? (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      ) : null}
+      {minutes ? (
+        <p role="alert" className="error">
+          <strong>Demasiados intentos</strong>
+          <br />
+          Podrás volver a intentarlo en{" "}
+          {minutes === 1 ? "1 minuto" : `${minutes} minutos`}. Si olvidaste tu
+          PIN, pide un enlace para crear uno nuevo.
+        </p>
+      ) : null}
+    </>
+  );
+  const forgotten = (
+    <details className={styles.forgotten}>
+      <summary>Olvidé mi PIN</summary>
+      <p>
+        Pide al administrador un enlace para crear uno nuevo. Te lo puede enviar
+        por WhatsApp y vale 24 horas.
+      </p>
+    </details>
+  );
+  if (known)
+    return (
+      <form
+        className={`${styles.form} ${styles.quick}`}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (pin.length === 6) void enter(pin);
+        }}
+      >
+        <span className={styles.bigAvatar} aria-hidden="true">
+          {known.name.trim().charAt(0).toUpperCase()}
+        </span>
+        <h2>Hola, {known.name.trim().split(/\s+/)[0]}</h2>
+        <p className={styles.muted}>Escribe tu PIN para entrar</p>
+        <input
+          type="text"
+          name="username"
+          autoComplete="username"
+          value={known.login}
+          readOnly
+          hidden
+        />
+        {notices}
+        <PinField
+          ref={field}
+          label="PIN de 6 dígitos"
+          hideLabel
+          current
+          autoFocus
+          help={busy ? "Entrando…" : "Entras al completar el sexto dígito."}
+          value={pin}
+          // Kept enabled so that the keyboard of the phone stays open.
+          onChange={(value) => {
+            if (busy) return;
+            setPin(value);
+            if (value.length === 6 && value !== pin) void enter(value);
+          }}
+        />
+        <button
+          type="button"
+          className={styles.link}
+          onClick={() => {
+            setOther(true);
+            setPin("");
+            setError("");
+            setMinutes(0);
+          }}
+        >
+          Entrar con otro usuario
+        </button>
+        <button
+          type="button"
+          className={styles.link}
+          onClick={() => {
+            remember(null);
+            setOther(true);
+            setKeep(false);
+            setPin("");
+            setError("");
+            setMinutes(0);
+          }}
+        >
+          No recordarme en este dispositivo
+        </button>
+        {forgotten}
+      </form>
+    );
+  return (
+    <form
+      className={styles.form}
+      onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        void enter(pin);
+      }}
+    >
+      <h2>Entrar</h2>
+      {notices}
+      <div className={styles.field}>
+        <label htmlFor="login-name">Usuario o celular</label>
+        <input
+          id="login-name"
+          name="username"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={60}
+          required
+          value={login}
+          onChange={(event) => setLogin(event.target.value)}
+        />
+      </div>
+      <PinField
+        ref={field}
+        label="PIN de 6 dígitos"
+        current
+        help="Si el tuyo todavía tiene 3 dígitos, escríbelo igual: luego elegirás uno nuevo."
+        value={pin}
+        onChange={setPin}
+      />
+      <RememberMe checked={keep} onChange={setKeep} />
+      <button disabled={busy}>{busy ? "Entrando…" : "Entrar"}</button>
+      {forgotten}
+    </form>
+  );
+}
+
+export default function PinLogin() {
+  return (
+    <AccessPage>
+      <LoginForm onDone={() => window.location.replace("/")} />
+    </AccessPage>
   );
 }

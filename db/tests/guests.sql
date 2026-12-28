@@ -18,6 +18,8 @@ begin
     select trip_id,id,case id when owner_link then owner_hash else friend_hash end,version,clock_timestamp()+interval '1 hour'
     from app_private.access_links where id in(owner_link,friend_link);
   space:=(app_api.space_create(owner_hash,gen_random_uuid(),'Casa')->>'id')::uuid;
+  -- Only contacts, or people of a shared space, can be added.
+  insert into app_private.contacts(owner_id,person_id,name) select a.id,b.id,b.display_name from app_private.accounts a cross join app_private.accounts b where a.id<>b.id on conflict do nothing;
   perform app_api.space_member_add(owner_hash,space,friend,null);
   perform app_api.space_member_add(owner_hash,space,guest,'Invitada');
   perform app_api.space_member_add(owner_hash,space,other_guest,'Invitado dos');

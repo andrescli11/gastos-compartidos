@@ -35,6 +35,8 @@ begin
     raise exception 'anonymous accepted';
   exception when invalid_authorization_specification then null; end;
   begin
+  -- Only contacts, or people of a shared space, can be added.
+  insert into app_private.contacts(owner_id,person_id,name) select a.id,b.id,b.display_name from app_private.accounts a cross join app_private.accounts b where a.id<>b.id on conflict do nothing;
     perform app_api.space_member_add(h->>owner::text,space,friend,null);
     raise exception 'a person with access joined';
   exception when insufficient_privilege then null; end;

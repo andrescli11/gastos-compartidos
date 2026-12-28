@@ -10,8 +10,6 @@ import {
   readJson,
   requireOrigin,
 } from "./http";
-import { encryptPinCopy } from "./pin-vault";
-import { hashPin, pinManagementSalt } from "./pin-crypto";
 import {
   csrfToken,
   hashToken,
@@ -27,12 +25,13 @@ const command = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("create"),
     name: z.string().trim().min(1).max(80),
+    /** Contacts included from the start. */
+    people: z.array(id).max(50).optional(),
   }),
   z.strictObject({
-    operation: z.literal("member"),
+    operation: z.literal("members"),
     space: id,
-    person: id,
-    guest: z.string().trim().min(1).max(100).optional(),
+    people: z.array(id).min(1).max(50),
   }),
   z.strictObject({
     operation: z.literal("image"),
@@ -57,11 +56,6 @@ const command = z.discriminatedUnion("operation", [
     names: z.array(z.string().trim().min(1).max(100)).max(30),
     /** Or how many people without a name are needed. */
     unnamed: z.number().int().min(1).max(49).optional(),
-  }),
-  z.strictObject({
-    operation: z.literal("account"),
-    name: z.string().trim().min(1).max(100),
-    pin: z.string().regex(/^\d{3}$/),
   }),
   z.strictObject({
     operation: z.literal("settle"),
@@ -160,19 +154,19 @@ export async function spacesApi(request: Request) {
     const key = id.parse(request.headers.get("idempotency-key"));
     if (input.operation === "create")
       return jsonResponse(
-        await rpc("select app_api.space_create($1,$2,$3) as result", [
+        await rpc("select app_api.space_create_with($1,$2,$3,$4) as result", [
           hash,
           key,
           input.name,
+          input.people ?? [],
         ]),
       );
-    if (input.operation === "member")
+    if (input.operation === "members")
       return jsonResponse(
-        await rpc("select app_api.space_member_add($1,$2,$3,$4) as result", [
+        await rpc("select app_api.space_members_add($1,$2,$3) as result", [
           hash,
           input.space,
-          input.person,
-          input.guest ?? null,
+          input.people,
         ]),
       );
     if (input.operation === "loose")
@@ -212,32 +206,6 @@ export async function spacesApi(request: Request) {
           input.data === null ? null : Buffer.from(input.data, "base64"),
         ]),
       );
-    if (input.operation === "account") {
-      // Authorize before doing the PIN KDF. The SQL function rechecks access at write time.
-      if ((await access.context(session)).role !== "admin")
-        throw new PersistenceError("FORBIDDEN");
-      const secret = process.env.PIN_SECRET ?? "";
-      const verifier = await hashPin(
-        input.pin,
-        key,
-        secret,
-        pinManagementSalt(secret, hash, key, key),
-      );
-      return jsonResponse(
-        await rpc("select app_api.account_create($1,$2,$3,$4,$5) as result", [
-          hash,
-          key,
-          input.name,
-          verifier,
-          encryptPinCopy(
-            input.pin,
-            key,
-            verifier,
-            process.env.PIN_EXPORT_KEY ?? "",
-          ),
-        ]),
-      );
-    }
     return jsonResponse(
       await rpc(
         "select app_api.cross_space_confirm($1,$2,$3,$4,$5) as result",
