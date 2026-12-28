@@ -25,7 +25,7 @@ const stored = (page: Page) =>
   );
 const home = (page: Page) =>
   expect(
-    page.getByRole("heading", { name: "Mis gastos", exact: true }),
+    page.getByRole("heading", { name: "Gastos", exact: true }),
   ).toBeVisible();
 
 test("se entra con celular o usuario y luego basta el PIN", async ({
@@ -53,6 +53,8 @@ test("se entra con celular o usuario y luego basta el PIN", async ({
   expect(await stored(page)).toContain("hugo_rios");
   expect(await stored(page)).not.toContain("007381");
 
+  // The home asks for its data with the session it still has.
+  await page.waitForLoadState("networkidle");
   inside = false;
   await page.goto("/entrar");
   await expect(page.getByRole("heading", { name: "Hola, Hugo" })).toBeVisible();

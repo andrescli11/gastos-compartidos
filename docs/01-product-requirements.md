@@ -12,7 +12,7 @@ El MVP debe permitir registrar esos gastos con la menor fricción posible, verif
 
 ### Participante
 
-Accede mediante un enlace privado, aleatorio y revocable que lo identifica sin crear una cuenta.
+Accede con su usuario o celular y su PIN ([ADR042](decisions.md#adr042--usuarios-contactos-e-invitaciones)).
 
 Puede:
 
@@ -134,7 +134,7 @@ Revisar gastos → resolver advertencias → elegir modo de liquidación → si 
 ## 8. Fuera de alcance
 
 - Creación o administración de otros viajes.
-- Registro de usuarios, contraseñas o recuperación de cuenta.
+- Registro público de usuarios, contraseñas o recuperación de cuenta por cuenta propia.
 - Aplicaciones nativas.
 - Integración bancaria o ejecución de pagos.
 - Tipos de cambio en vivo.

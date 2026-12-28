@@ -2,6 +2,8 @@
 import { MinusIcon, PlusIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import type { Session } from "./expense-row";
+import { usersApi } from "./users-client";
+import type { Contact } from "./users-types";
 import styles from "./expense-entry.module.css";
 
 export const LOOSE_MAX = 50;
@@ -30,6 +32,31 @@ export default function LoosePeople({
   onName: (id: string, name: string) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [contacts, setContacts] = useState<Contact[] | null>(null);
+  /** Only suggestions: the names can always be typed. */
+  async function suggest() {
+    if (contacts) return;
+    setContacts([]);
+    try {
+      setContacts(
+        (await usersApi<{ contacts: Contact[] }>("/api/contacts")).contacts,
+      );
+    } catch {}
+  }
+  const names = new Set(
+    [
+      ...people
+        .filter((person) => !chosen.includes(person.id))
+        .map((person) => person.displayName),
+      ...(contacts ?? []).map((contact) => contact.name),
+    ].filter(
+      (name) =>
+        !unnamed(name) &&
+        !people.some(
+          (person) => chosen.includes(person.id) && person.displayName === name,
+        ),
+    ),
+  );
   function type(text: string) {
     setDraft(text);
     const value = /^\d{1,2}$/.test(text) ? Number(text) : 0;
@@ -94,6 +121,7 @@ export default function LoosePeople({
                 maxLength={100}
                 disabled={disabled}
                 defaultValue={saved}
+                onFocus={() => void suggest()}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter") return;
                   event.preventDefault();
@@ -113,14 +141,9 @@ export default function LoosePeople({
             );
           })}
           <datalist id="loose-names">
-            {people
-              .filter(
-                (person) =>
-                  !unnamed(person.displayName) && !chosen.includes(person.id),
-              )
-              .map((person) => (
-                <option key={person.id} value={person.displayName} />
-              ))}
+            {[...names].map((name) => (
+              <option key={name} value={name} />
+            ))}
           </datalist>
         </div>
       </details>

@@ -29,6 +29,7 @@ export default function InvitationPage() {
   const [username, setUsername] = useState("");
   const [edited, setEdited] = useState(false);
   const [pin, setPin] = useState("");
+  const [again, setAgain] = useState("");
   const [keep, setKeep] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -82,6 +83,10 @@ export default function InvitationPage() {
     if (!validNewPin(pin)) return setError("El PIN tiene 6 dígitos.");
     if (weakPin(pin, String(fields.get("phone")).replace(/\D/g, "")))
       return setError(weakPinMessage);
+    if (pin !== again) {
+      setAgain("");
+      return setError("Los dos PIN no coinciden. Repítelo.");
+    }
     setBusy(true);
     setError("");
     try {
@@ -236,6 +241,7 @@ export default function InvitationPage() {
           value={pin}
           onChange={setPin}
         />
+        <PinField label="Repite el PIN" value={again} onChange={setAgain} />
         <RememberMe checked={keep} onChange={setKeep} />
         <button disabled={busy}>
           {busy ? "Creando…" : "Crear mi usuario"}

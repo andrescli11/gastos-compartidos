@@ -33,6 +33,25 @@ import styles from "./spaces-home.module.css";
 
 /** What each member may do is decided by PostgreSQL. */
 export type BalanceType = "pair" | "group";
+/** Both sides apart: they are debts with different people. */
+function balanceTotals(balances: Balance[]) {
+  return [
+    { label: "Te deben hoy", sign: 1n },
+    { label: "Debes hoy", sign: -1n },
+  ].flatMap(({ label, sign }) => {
+    const totals = currencies.flatMap((currency): [Currency, bigint][] => {
+      const total = balances
+        .map((balance) => BigInt(balance[currency]) * sign)
+        .filter((amount) => amount > 0n)
+        .reduce((sum, amount) => sum + amount, 0n);
+      return total ? [[currency, total]] : [];
+    });
+    return totals.length ? [{ label, totals }] : [];
+  });
+}
+/** A space opens on its balances; Personal has none. */
+const spacePath = (space: { id: string; kind: "personal" | "shared" }) =>
+  `/espacios/${space.id}${space.kind === "shared" ? "/pagos" : ""}`;
 export type SpaceRole = "creator" | "organizer" | "participant";
 export type Space = {
   id: string;
@@ -317,7 +336,7 @@ function DashboardLists({
       <section className={styles.section} aria-labelledby="spaces-title">
         <div className={styles.heading}>
           <div className={styles.headingActions}>
-            <h2 id="spaces-title">Tus espacios</h2>
+            <h2 id="spaces-title">Espacios</h2>
             {moreSpaces && (
               <button
                 type="button"
@@ -350,7 +369,7 @@ function DashboardLists({
               }
             >
               <Link
-                href={`/espacios/${space.id}`}
+                href={spacePath(space)}
                 onNavigate={(event) => {
                   if (!canLeave()) event.preventDefault();
                 }}
@@ -403,11 +422,21 @@ function DashboardLists({
             </button>
           )}
         </div>
-        <p className={styles.caption}>
-          {balances.length
-            ? "Pendientes al día de hoy"
-            : "No tienes saldos pendientes."}
-        </p>
+        {!balances.length && (
+          <p className={styles.caption}>No tienes saldos pendientes.</p>
+        )}
+        {balances.length > 0 && (
+          <dl className={styles.balanceTotals}>
+            {balanceTotals(balances).map(({ label, totals }) => (
+              <div key={label}>
+                <dt className={styles.amountLabel}>{label}</dt>
+                {totals.map(([currency, total]) => (
+                  <dd key={currency}>{formatMoney(total, currency)}</dd>
+                ))}
+              </div>
+            ))}
+          </dl>
+        )}
         <ul
           ref={balanceList}
           id="dashboard-balances"
@@ -639,7 +668,7 @@ export default function SpacesHome() {
           setPanel({ kind: "created", id: result.id });
           return;
         }
-      router.push(`/espacios/${result.id}`);
+      router.push(`/espacios/${result.id}/pagos`);
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -805,7 +834,7 @@ export default function SpacesHome() {
           <section aria-labelledby="my-expenses">
             <div className={styles.heading}>
               <div className={styles.headingActions}>
-                <h1 id="my-expenses">Mis gastos</h1>
+                <h1 id="my-expenses">Gastos</h1>
                 {data && (
                   <button
                     className={styles.link}
@@ -1018,7 +1047,10 @@ export default function SpacesHome() {
                   No se pudo guardar la imagen. Puedes agregarla desde el
                   espacio.
                 </p>
-                <Link className={styles.link} href={`/espacios/${panel.id}`}>
+                <Link
+                  className={styles.link}
+                  href={`/espacios/${panel.id}/pagos`}
+                >
                   Abrir espacio
                 </Link>
               </>

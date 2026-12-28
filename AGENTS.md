@@ -8,7 +8,7 @@ Mantener el libro del viaje Adiós Yacolino y la aplicación multi-espacio de ga
 
 ## Límites innegociables
 
-- El alta directa de usuarios por un administrador y la creación de espacios están permitidas por ADR033. El registro público, la recuperación de contraseñas y las funciones comerciales quedan fuera del alcance.
+- El alta directa de usuarios por un administrador y la creación de espacios están permitidas por ADR033. Una persona también puede crear su usuario con la invitación personal de un contacto (ADR042). El registro público, la recuperación de contraseñas por cuenta propia y las funciones comerciales quedan fuera del alcance.
 - Se pueden persistir borradores privados y candidatos temporales para recuperación. No convertirlos en gastos financieros definitivos sin revisión y confirmación explícita.
 - No usar números flotantes para dinero.
 - No exponer secretos, tokens privados, imágenes bancarias ni datos personales en logs, telemetría o respuestas de error.

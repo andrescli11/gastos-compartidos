@@ -21,6 +21,7 @@ begin
   if r->>'taken'<>'username' or r->>'suggestion'<>'ana_rios2' then raise exception 'username repeated: %',r; end if;
   if app_api.user_create(admin_hash,beto,'Beto Sol','beto_sol','+51900000101',v1)->>'taken'<>'phone' then raise exception 'phone repeated'; end if;
   perform app_api.user_create(admin_hash,beto,'Beto Sol','beto_sol','+51900000102',v1);
+  if (select count(*) from app_private.trip t join app_private.access_links l on l.trip_id=t.id where t.space_kind='personal' and l.id in (ana,beto))<>2 then raise exception 'a user has no Personal space'; end if;
   select id into ana_account from app_private.accounts where login_link_id=ana; select id into beto_account from app_private.accounts where login_link_id=beto;
 
   -- The initial PIN opens nothing but the change.
@@ -82,6 +83,7 @@ begin
   if app_api.pin_choose(t[11],link,null,v1,t[12])->>'invalid'<>'true' then raise exception 'an invitation changed a PIN'; end if;
   if app_api.invitation_register(t[11],link,'Zoé Luna','ana_rios','+51900000104',v1,t[12])->>'taken'<>'username' then raise exception 'username repeated on registering'; end if;
   if app_api.invitation_register(t[11],link,'Zoé Luna','zoe_luna','+51900000104',v1,t[12])->>'username'<>'zoe_luna' then raise exception 'not registered'; end if;
+  if (select count(*) from app_private.trip t join app_private.access_links l on l.trip_id=t.id where t.space_kind='personal' and l.id =link)<>1 then raise exception 'a user has no Personal space'; end if;
   if app_api.invitation_register(t[11],gen_random_uuid(),'Otra','otra_mas','+51900000105',v1,t[13])->>'invalid'<>'true' or app_api.invitation(t[11]) is not null then raise exception 'invitation used twice'; end if;
   r:=app_api.space_dashboard(t[12],'2026-12-01');
   if not r->'spaces' @> jsonb_build_array(jsonb_build_object('id',space)) or r->'spaces' @> jsonb_build_array(jsonb_build_object('id',loose)) then raise exception 'wrong spaces for the new user: %',r->'spaces'; end if;

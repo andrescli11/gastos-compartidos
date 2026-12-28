@@ -71,7 +71,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
       <main>
         <h1>Espacio</h1>
         <p role={error ? "alert" : "status"}>{error || "Cargando espacio…"}</p>
-        <Link href="/">Volver a Mis gastos</Link>
+        <Link href="/">Volver al inicio</Link>
       </main>
     );
   return (

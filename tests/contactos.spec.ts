@@ -118,7 +118,9 @@ test("quien recibe la invitación crea su usuario con su propio PIN", async ({
   await expect(page.getByLabel("Nombre de usuario")).toHaveValue("zoe_luna");
   const pin = page.getByLabel("Crea tu PIN de 6 dígitos");
   const submit = page.getByRole("button", { name: "Crear mi usuario" });
+  const again = page.getByLabel("Repite el PIN");
   await pin.fill("000104");
+  await again.fill("000104");
   await submit.click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText(
     "Elige otro PIN",
@@ -126,10 +128,16 @@ test("quien recibe la invitación crea su usuario con su propio PIN", async ({
   expect(commands).toHaveLength(0);
   await pin.fill("482913");
   await submit.click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "no coinciden",
+  );
+  expect(commands).toHaveLength(0);
+  await again.fill("482913");
+  await submit.click();
   await expect(page.getByLabel("Nombre de usuario")).toHaveValue("zoe_luna2");
   await submit.click();
   await expect(
-    page.getByRole("heading", { name: "Mis gastos", exact: true }),
+    page.getByRole("heading", { name: "Gastos", exact: true }),
   ).toBeVisible();
   expect(commands[1]).toEqual({
     operation: "register",

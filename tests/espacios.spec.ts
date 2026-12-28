@@ -52,8 +52,8 @@ test("el inicio mide el espacio disponible y expande ambas listas en la misma p�
     page.evaluate(() => document.documentElement.scrollHeight);
   expect(await baseHeight()).toBe(650);
   for (const [title, button] of [
-    ["Mis gastos", summary],
-    ["Tus espacios", expandSpaces],
+    ["Gastos", summary],
+    ["Espacios", expandSpaces],
     ["Saldos", expandBalances],
   ] as const) {
     const heading = page.getByRole("heading", { name: title, exact: true });
@@ -261,7 +261,7 @@ test("crear un espacio incluye contactos y abre el libro nuevo", async ({
   await page
     .getByRole("button", { name: "Crear espacio", exact: true })
     .click();
-  await expect(page).toHaveURL("/espacios/" + spaces[2].id);
+  await expect(page).toHaveURL(`/espacios/${spaces[2].id}/pagos`);
 });
 
 for (const managed of [false, true])
@@ -641,7 +641,7 @@ test("si falla la imagen al crear, el espacio no se vuelve a crear", async ({
     .click();
   await expect(
     page.getByRole("link", { name: "Abrir espacio" }),
-  ).toHaveAttribute("href", "/espacios/" + spaces[2].id);
+  ).toHaveAttribute("href", `/espacios/${spaces[2].id}/pagos`);
   expect(operations).toEqual(["create", "image"]);
 });
 
@@ -888,7 +888,7 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
   const count = page.getByLabel(/¿Entre cuántas personas\?/);
   await expect(count).toHaveValue("2");
   await expect(
-    page.locator(`a[href="/espacios/${looseSpace.id}"]`),
+    page.locator(`a[href^="/espacios/${looseSpace.id}"]`),
   ).toHaveCount(0);
   await page
     .getByLabel("Descripción gasto 1", { exact: true })
@@ -1283,6 +1283,30 @@ test("un saldo consolidado lleva a su espacio, no a liquidar por persona", async
   await expect(page).toHaveURL(
     `/espacios/${spaces[1].id}/pagos?vista=consolidado&moneda=USD`,
   );
+});
+
+test("los saldos se totalizan por moneda, sin restar lo que debes", async ({
+  page,
+}) => {
+  await page.route("**/api/spaces?month=*", (route) =>
+    route.fulfill({
+      json: home({
+        balances: [
+          { ...balances[0], id: "a", PEN: "18385", USD: "-12590" },
+          { ...balances[0], id: "b", PEN: "10015", USD: "0" },
+          { ...balances[0], id: "c", PEN: "-1314", USD: "0" },
+        ],
+      }),
+    }),
+  );
+  await page.goto("/");
+  const totals = page.getByRole("region", { name: "Saldos" });
+  await expect(totals.locator("dt")).toHaveText(["Te deben hoy", "Debes hoy"]);
+  await expect(totals.locator("dd")).toHaveText([
+    /^S\/\s?284\.00$/,
+    /^S\/\s?13\.14$/,
+    /^US\$\s?125\.90$/,
+  ]);
 });
 
 test("al esconderse la barra del navegador la página no salta", async ({

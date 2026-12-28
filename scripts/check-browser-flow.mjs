@@ -126,10 +126,15 @@ try {
   }
 
   async function pinLogin(page, actor, pin, expectedStatus = 200) {
+    const field = page.getByLabel("PIN de 6 dígitos", { exact: true });
+    await field.waitFor();
+    // A remembered device only asks for the PIN.
+    const other = page.getByRole("button", { name: "Entrar con otro usuario" });
+    if (await other.count()) await other.click();
     await page
-      .getByLabel("Usuario", { exact: true })
-      .selectOption(actor.linkId);
-    await page.getByLabel("PIN de acceso", { exact: true }).fill(pin);
+      .getByLabel("Usuario o celular", { exact: true })
+      .fill(actor.username);
+    await field.fill(pin);
     const pending = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/access/pin" &&
@@ -137,12 +142,12 @@ try {
     );
     const [response] = await Promise.all([
       pending,
-      page.getByRole("button", { name: "Ingresar", exact: true }).click(),
+      page.getByRole("button", { name: "Entrar", exact: true }).click(),
     ]);
     assert.equal(response.status(), expectedStatus);
     if (expectedStatus === 200) {
       await page
-        .getByRole("heading", { name: "Mis gastos", exact: true })
+        .getByRole("heading", { name: "Gastos", exact: true })
         .waitFor();
       const cookie = (await page.context().cookies()).find(
         (item) => item.name === "__Host-cusco_session",
@@ -153,9 +158,7 @@ try {
         .getByRole("alert")
         .filter({ hasText: "Usuario o PIN incorrectos." })
         .waitFor();
-      await page.waitForFunction(
-        () => document.getElementById("login-pin")?.value === "",
-      );
+      assert.equal(await field.inputValue(), "");
     }
   }
 
@@ -195,6 +198,7 @@ try {
     const trip = "00000000-0000-4000-8000-000000000001";
     await database.query("begin");
     for (const actor of actors) {
+      actor.username = `fixture_${randomBytes(6).toString("hex")}`;
       if (actor.id)
         await database.query(
           "insert into app_private.participants(id,trip_id,display_name) values($1,$2,$3)",
@@ -211,8 +215,8 @@ try {
       );
       actor.linkId = insertedLink.rows[0].id;
       const account = await database.query(
-        "insert into app_private.accounts(display_name,login_link_id) values($1,$2) returning id",
-        [actor.name, actor.linkId],
+        "insert into app_private.accounts(display_name,login_link_id,username) values($1,$2,$3) returning id",
+        [actor.name, actor.linkId, actor.username],
       );
       await database.query(
         "insert into app_private.space_members values($1,$2,$3)",
@@ -222,22 +226,17 @@ try {
     await database.query("commit");
 
     stage = "PIN fixtures";
-    // Only this iteration's synthetic PINs are eligible for the complete export.
-    // The guard above restricts this fixture update to ephemeral loopback CI.
-    await database.query(
-      "update app_private.pin_credentials set enabled=false where enabled",
-    );
     for (const [actor, pin] of [
-      [a, "007"],
-      [b, "008"],
-      [c, "009"],
-      [admin, "000"],
+      [a, "482913"],
+      [b, "573820"],
+      [c, "618204"],
+      [admin, "904417"],
     ]) {
       actor.pin = pin;
       const verifier = await hashPin(pin, actor.linkId, env.PIN_SECRET);
       await database.query(
-        "insert into app_private.pin_credentials(link_id,verifier,enabled) values($1,$2,$3)",
-        [actor.linkId, verifier, actor === a || actor === admin],
+        "insert into app_private.pin_credentials(link_id,verifier) values($1,$2)",
+        [actor.linkId, verifier],
       );
     }
     stage = "public PIN login";
@@ -245,65 +244,81 @@ try {
     const pinParticipantPage = await pinParticipantContext.newPage();
     pinParticipantPage.setDefaultTimeout(15000);
     await pinParticipantPage.goto(base);
-    await pinLogin(pinParticipantPage, a, "008", 401);
-    await pinLogin(pinParticipantPage, a, "007");
+    await pinLogin(pinParticipantPage, a, "573820", 401);
+    await pinLogin(pinParticipantPage, a, a.pin);
     const pinParticipant = await browserJson(
       pinParticipantPage,
       "/api/session",
     );
     assert.equal(pinParticipant.role, "participant");
     assert.equal(pinParticipant.participantId, a.id);
-    assert.equal(
-      await pinParticipantPage.evaluate(
-        () => localStorage.length + sessionStorage.length,
-      ),
-      0,
+    // The device remembers who entered, never the PIN.
+    const stored = await pinParticipantPage.evaluate(() =>
+      JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
     );
+    assert(stored.includes(a.username) && !stored.includes(a.pin));
 
     stage = "administrator PIN login";
     const pinAdminContext = await browser.newContext({ viewport });
     const pinAdminPage = await pinAdminContext.newPage();
     pinAdminPage.setDefaultTimeout(15000);
     await pinAdminPage.goto(`${base}/entrar`);
-    await pinLogin(pinAdminPage, admin, "000");
+    await pinLogin(pinAdminPage, admin, admin.pin);
     assert.equal(
       (await browserJson(pinAdminPage, "/api/session")).role,
       "admin",
     );
     const adminBrowser = { context: pinAdminContext, page: pinAdminPage };
 
-    stage = "administrator resets PIN and invalidates old session";
-    const managedPins = await browserJson(
-      pinAdminPage,
-      "/api/access/pin/manage",
-    );
-    const pinTarget = managedPins.users.find((user) => user.id === a.linkId);
-    assert(pinTarget);
-    const resetStatus = await pinAdminPage.evaluate(
-      async (data) => {
-        const response = await fetch("/api/access/pin/manage", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-CSRF-Token": data.csrf,
-            "Idempotency-Key": data.key,
-          },
-          body: JSON.stringify(data.command),
-        });
-        return response.status;
-      },
-      {
-        csrf: managedPins.csrfToken,
-        key: randomUUID(),
-        command: {
-          operation: "set",
-          id: a.linkId,
-          expectedVersion: pinTarget.version,
-          pin: "019",
+    stage = "administrator link renews the PIN and ends the old session";
+    async function send(page, path, csrf, body) {
+      return page.evaluate(
+        async (data) => {
+          const response = await fetch(data.path, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-CSRF-Token": data.csrf,
+            },
+            body: JSON.stringify(data.body),
+          });
+          return { status: response.status, body: await response.json() };
         },
-      },
+        { path, csrf, body },
+      );
+    }
+    const participantCsrf = pinParticipant.csrfToken;
+    const denied = await send(
+      pinParticipantPage,
+      "/api/users",
+      participantCsrf,
+      { operation: "link", id: a.linkId },
     );
-    assert.equal(resetStatus, 200);
+    assert.equal(denied.status, 403);
+    const managed = await browserJson(pinAdminPage, "/api/users");
+    const renewal = await send(pinAdminPage, "/api/users", managed.csrfToken, {
+      operation: "link",
+      id: a.linkId,
+    });
+    assert.equal(renewal.status, 200);
+    const choice = {
+      operation: "pin",
+      token: renewal.body.token,
+      phone: `9${String(Date.now()).slice(-8)}`,
+      pin: "730582",
+    };
+    const guestContext = await browser.newContext({ viewport });
+    const guestPage = await guestContext.newPage();
+    await guestPage.goto(`${base}/entrar`);
+    assert.equal(
+      (await send(guestPage, "/api/access/invitation", "", choice)).status,
+      200,
+    );
+    assert.equal(
+      (await send(guestPage, "/api/access/invitation", "", choice)).status,
+      410,
+    );
+    await guestContext.close();
     assert.equal(
       await pinParticipantPage.evaluate(
         async () => (await fetch("/api/session", { cache: "no-store" })).status,
@@ -311,113 +326,14 @@ try {
       401,
     );
     await pinParticipantPage.goto(base);
-    await pinLogin(pinParticipantPage, a, "007", 401);
-    await pinLogin(pinParticipantPage, a, "019");
-    a.pin = "019";
+    await pinLogin(pinParticipantPage, a, a.pin, 401);
+    a.pin = choice.pin;
+    await pinLogin(pinParticipantPage, a, a.pin);
     assert.equal(
       (await browserJson(pinParticipantPage, "/api/session")).participantId,
       a.id,
     );
-    stage = "PIN export authorization";
-    const financialBefore = await database.query(
-      "select (select count(*)::text from app_private.expenses) as expenses, (select count(*)::text from app_private.payments) as payments",
-    );
-    const updatedPins = await browserJson(
-      pinAdminPage,
-      "/api/access/pin/manage",
-    );
-    const enabledPins = updatedPins.users.filter((user) => user.pinEnabled);
-    assert.equal(enabledPins.length, 2);
-    assert(enabledPins.every((user) => user.hasExportCopy === true));
-    for (const [page, csrf, expected] of [
-      [
-        pinParticipantPage,
-        (await browserJson(pinParticipantPage, "/api/session")).csrfToken,
-        403,
-      ],
-      [pinAdminPage, "", 403],
-    ]) {
-      const status = await page.evaluate(
-        async (token) =>
-          (
-            await fetch("/api/access/pin/export", {
-              method: "POST",
-              headers: { "X-CSRF-Token": token },
-            })
-          ).status,
-        csrf,
-      );
-      assert.equal(status, expected);
-    }
-    assert.equal(
-      (
-        await pinAdminPage.request.get(`${base}/api/access/pin/export`)
-      ).status(),
-      405,
-    );
-    stage = "administrator downloads current PIN workbook";
-    await pinAdminPage.goto(`${base}/administrar/pines`);
-    const exportResponse = pinAdminPage.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === "/api/access/pin/export" &&
-        response.request().method() === "POST",
-    );
-    const downloaded = pinAdminPage.waitForEvent("download");
-    await pinAdminPage
-      .getByRole("button", { name: "Descargar PIN vigentes", exact: true })
-      .click();
-    const exportReply = await exportResponse;
-    assert.equal(exportReply.status(), 200);
-    assert.equal(
-      exportReply.request().headers()["x-csrf-token"],
-      updatedPins.csrfToken,
-    );
-    assert.match(exportReply.headers()["cache-control"], /private/);
-    assert.match(exportReply.headers()["cache-control"], /no-store/);
-    const download = await downloaded;
-    assert.equal(download.suggestedFilename(), "pines-vigentes.xlsx");
-    assert.equal(await download.failure(), null);
-    const downloadStream = await download.createReadStream();
-    assert(downloadStream);
-    const chunks = [];
-    for await (const chunk of downloadStream) chunks.push(Buffer.from(chunk));
-    const workbookCheck = spawnSync(
-      "python3",
-      [
-        "-c",
-        `
-import io,sys,zipfile,xml.etree.ElementTree as E
-ns={"s":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
-assert z.testzip() is None
-for name in z.namelist():
- if name.endswith(".xml") or name.endswith(".rels"): E.fromstring(z.read(name))
-book=E.fromstring(z.read("xl/workbook.xml"))
-assert book.find("s:sheets/s:sheet",ns).attrib["name"]=="PIN vigentes"
-sheet=E.fromstring(z.read("xl/worksheets/sheet1.xml"))
-rows=sheet.findall("s:sheetData/s:row",ns)
-assert len(rows)==3
-values=[]
-for row in rows:
- cells=row.findall("s:c",ns)
- assert len(cells)==3 and all(c.attrib.get("t")=="inlineStr" for c in cells)
- values.append(["".join(c.itertext()) for c in cells])
-assert values[0]==["Usuario","Rol","PIN"]
-assert sorted(row[2] for row in values[1:])==["000","019"]
-`,
-      ],
-      { input: Buffer.concat(chunks), maxBuffer: 1024 * 1024, timeout: 15000 },
-    );
-    assert.equal(workbookCheck.status, 0);
-    const financialAfter = await database.query(
-      "select (select count(*)::text from app_private.expenses) as expenses, (select count(*)::text from app_private.payments) as payments",
-    );
-    assert.deepEqual(financialAfter.rows, financialBefore.rows);
     await pinParticipantContext.close();
-    await database.query(
-      "update app_private.pin_credentials set enabled=true where link_id=any($1::uuid[])",
-      [[b.linkId, c.linkId]],
-    );
 
     stage = "administrator browser session";
     await adminBrowser.page.goto(`${base}/administrar/liquidacion`);
@@ -446,8 +362,7 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
       }
     }
 
-    // The existing private token remains usable after a PIN reset.
-    stage = "private link after PIN reset";
+    stage = "participant after PIN renewal";
     const aBrowser = await enter(a, viewport);
     await aBrowser.page
       .getByRole("button", { name: "Ingresar gasto", exact: true })
@@ -647,15 +562,9 @@ assert sorted(row[2] for row in values[1:])==["000","019"]
 
     stage = "administration browser";
     await adminBrowser.page.goto(`${base}/administrar`);
-    await adminBrowser.page
-      .getByRole("link", { name: "Gestionar PIN", exact: true })
-      .waitFor();
-    const links = await browserJson(
-      adminBrowser.page,
-      "/api/access/pin/manage",
-    );
-    assert(links.users.some((link) => link.displayName === a.name));
-    assert(links.users.some((link) => link.displayName === b.name));
+    const links = await browserJson(adminBrowser.page, "/api/users");
+    assert(links.users.some((link) => link.username === a.username));
+    assert(links.users.some((link) => link.username === b.username));
     assert(!JSON.stringify(links).includes(a.token));
     stage = "Excel template download";
     await aBrowser.page.goto(`${base}/gastos/nuevo`);

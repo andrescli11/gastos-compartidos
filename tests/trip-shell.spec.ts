@@ -498,7 +498,7 @@ test("una cuenta ajena al viaje vuelve a su inicio en vez de abrir otro libro", 
     await page.goto(path);
     await expect(page).toHaveURL("/");
     await expect(
-      page.getByRole("heading", { name: "Mis gastos", exact: true }),
+      page.getByRole("heading", { name: "Gastos", exact: true }),
     ).toBeVisible();
   }
 });
