@@ -21,6 +21,7 @@ import {
   type PendingOperation,
 } from "@/domain/pending-operation";
 import AccountControls from "./account-controls";
+import { BalanceTypeChoice } from "./balance-type";
 import ContactPicker, { type Choice } from "./contact-picker";
 import { message as reason, usersApi } from "./users-client";
 import { reduceImage, SpaceImage } from "./space-image";
@@ -31,6 +32,7 @@ import { TripNavigation, useNavigationGuards } from "./trip-navigation";
 import styles from "./spaces-home.module.css";
 
 /** What each member may do is decided by PostgreSQL. */
+export type BalanceType = "pair" | "group";
 export type SpaceRole = "creator" | "organizer" | "participant";
 export type Space = {
   id: string;
@@ -40,6 +42,8 @@ export type Space = {
   loose?: boolean;
   owner: boolean;
   role: SpaceRole;
+  /** «group» nets everything; its balances are the resulting transfers. */
+  balanceType?: BalanceType;
   /** Version of the current image. */
   image?: string | null;
   /** Chosen by this user to go first and stay visible. */
@@ -62,8 +66,9 @@ type Balance = {
   USD: string;
   /** The creditor or debtor has no access and was created by this user. */
   managed?: boolean;
-  /** One-off expenses with somebody who is a user: private, settled there. */
+  /** The space where it is settled, instead of together with the others. */
   apart?: string | null;
+  consolidated?: boolean;
   spaceCount: number;
   spaceName: string;
 };
@@ -289,7 +294,12 @@ function DashboardLists({
       );
     }
     let frame = requestAnimationFrame(measure);
+    let width = window.innerWidth;
     const resize = () => {
+      // While scrolling, phones hide the address bar and only the height
+      // changes: measuring then shortens the page and makes it jump.
+      if (window.innerWidth === width && window.scrollY > 0) return;
+      width = window.innerWidth;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
     };
@@ -414,6 +424,7 @@ function DashboardLists({
                   {balance.spaceCount === 1
                     ? balance.spaceName
                     : `${balance.spaceCount} espacios`}
+                  {balance.consolidated ? " · consolidado" : ""}
                 </small>
               </span>
               <div className={styles.balanceActions}>
@@ -453,6 +464,7 @@ export default function SpacesHome() {
   const requestKey = useRef<string | null>(null);
   const [contacts, setContacts] = useState<Choice[] | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
+  const [type, setType] = useState<BalanceType>("pair");
   const [entry, setEntry] = useState<{
     space: string;
     carry?: EntryCarry;
@@ -537,7 +549,10 @@ export default function SpacesHome() {
   }
   async function selectBalance(person: Balance, currency: Currency) {
     if (person.apart) {
-      if (canLeave()) router.push(`/espacios/${person.apart}/pagos`);
+      if (canLeave())
+        router.push(
+          `/espacios/${person.apart}/pagos${person.consolidated ? `?vista=consolidado&moneda=${currency}` : ""}`,
+        );
       return;
     }
     if (pending) {
@@ -564,6 +579,7 @@ export default function SpacesHome() {
   function openCreate() {
     open({ kind: "create" });
     setChosen([]);
+    setType("pair");
     setContacts(null);
     void usersApi<{ contacts: Choice[] }>("/api/contacts")
       .then((data) => setContacts(data.contacts))
@@ -609,6 +625,7 @@ export default function SpacesHome() {
         operation: "create",
         name: fields.get("name"),
         people: chosen,
+        type,
       });
       if (data)
         try {
@@ -982,6 +999,14 @@ export default function SpacesHome() {
                 ) : error ? null : (
                   <p role="status">Cargando contactos…</p>
                 )}
+                <BalanceTypeChoice
+                  value={type}
+                  disabled={busy}
+                  onChange={(value) => {
+                    requestKey.current = null;
+                    setType(value);
+                  }}
+                />
                 <button className={styles.primary} disabled={busy}>
                   Crear espacio
                 </button>

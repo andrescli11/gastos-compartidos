@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { BalanceTypeControl } from "./balance-type";
 import ExpenseWorkspace from "./expense-workspace";
 import ImportWorkspace from "./import-workspace";
 import PaymentWorkspace from "./payment-workspace";
@@ -112,7 +113,27 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
         />
       ) : mode === "payments" ? (
         space.kind === "shared" ? (
-          <PaymentWorkspace spaceId={id} loose={space.loose} />
+          <PaymentWorkspace
+            spaceId={id}
+            loose={space.loose}
+            balanceType={space.balanceType}
+            typeControl={
+              space.loose
+                ? undefined
+                : (disabled) => (
+                    <BalanceTypeControl
+                      space={id}
+                      value={space.balanceType ?? "pair"}
+                      csrf={csrf}
+                      canChange={space.role === "creator"}
+                      disabled={disabled}
+                      onChanged={(balanceType) =>
+                        setSpace((old) => old && { ...old, balanceType })
+                      }
+                    />
+                  )
+            }
+          />
         ) : (
           <main>
             <h2>Personal</h2>

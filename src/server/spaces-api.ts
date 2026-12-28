@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
-import { accessRepository, sqlExecutor } from "./database";
+import { accessRepository, paymentRepository, sqlExecutor } from "./database";
+import { groupBalances } from "./group-balances";
 import { PersistenceError } from "./expense-repository";
 import {
   errorResponse,
@@ -21,12 +22,19 @@ import {
 const id = z.string().regex(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i);
 const month = z.string().regex(/^20\d\d-(0[1-9]|1[0-2])$/);
 const currency = z.enum(["PEN", "USD"]);
+const balanceType = z.enum(["pair", "group"]);
 const command = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("create"),
     name: z.string().trim().min(1).max(80),
     /** Contacts included from the start. */
     people: z.array(id).max(50).optional(),
+    type: balanceType.optional(),
+  }),
+  z.strictObject({
+    operation: z.literal("balanceType"),
+    space: id,
+    type: balanceType,
   }),
   z.strictObject({
     operation: z.literal("members"),
@@ -144,21 +152,46 @@ export async function spacesApi(request: Request) {
           ),
         });
       const value = month.parse(query.get("month"));
-      const dashboard = await rpc(
+      const dashboard = (await rpc(
         "select app_api.space_dashboard($1,$2) as result",
         [hash, value + "-01"],
+      )) as {
+        spaces: { id: string; name: string; balanceType?: string }[];
+        balances: unknown[];
+      };
+      const netted = await Promise.all(
+        dashboard.spaces
+          .filter((space) => space.balanceType === "group")
+          .map(async (space) => {
+            const [ledger, { participants }] = await Promise.all([
+              paymentRepository(space.id).context(session),
+              accessRepository(space.id).context(session),
+            ]);
+            return groupBalances(
+              space,
+              ledger,
+              new Map(participants.map((one) => [one.id, one.displayName])),
+            );
+          }),
       );
+      dashboard.balances.push(...netted.flat());
       return jsonResponse({ dashboard, csrfToken: csrfToken(session) });
     }
     const input = command.parse(await readJson(request, 1048576));
     const key = id.parse(request.headers.get("idempotency-key"));
     if (input.operation === "create")
       return jsonResponse(
-        await rpc("select app_api.space_create_with($1,$2,$3,$4) as result", [
+        await rpc(
+          "select app_api.space_create_with($1,$2,$3,$4,$5) as result",
+          [hash, key, input.name, input.people ?? [], input.type ?? "pair"],
+        ),
+      );
+    if (input.operation === "balanceType")
+      return jsonResponse(
+        await rpc("select app_api.space_balance_type($1,$2,$3) as result", [
           hash,
-          key,
-          input.name,
-          input.people ?? [],
+          input.space,
+          input.type,
         ]),
       );
     if (input.operation === "members")

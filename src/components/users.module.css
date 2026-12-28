@@ -387,3 +387,17 @@
     order: 1;
   }
 }
+.choice {
+  display: grid;
+  gap: 12px;
+}
+.choice .check input {
+  border-radius: 50%;
+}
+.balanceType {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  margin: 8px 0;
+}

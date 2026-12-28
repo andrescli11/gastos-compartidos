@@ -240,6 +240,7 @@ test("crear un espacio incluye contactos y abre el libro nuevo", async ({
       operation: "create",
       name: "Oficina",
       people: [friend, saved[0].id],
+      type: "group",
     });
     return route.fulfill({ json: { id: spaces[2].id } });
   });
@@ -253,6 +254,7 @@ test("crear un espacio incluye contactos y abre el libro nuevo", async ({
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("Íñigo Sol", { exact: true })).toBeChecked();
   await expect(page.getByText("2 elegidos")).toBeVisible();
+  await page.getByLabel(/^Consolidado/).check();
   expect(saved).toMatchObject([
     { operation: "save", name: "Íñigo Sol", phone: "900000103" },
   ]);
@@ -1248,4 +1250,61 @@ test("en un gasto suelto el asistente cuenta a las personas y confirma paso a pa
   expect(saved[0].items.map((item) => item.participantIds.length)).toEqual([
     4, 6,
   ]);
+});
+
+test("un saldo consolidado lleva a su espacio, no a liquidar por persona", async ({
+  page,
+}) => {
+  await page.route("**/api/spaces**", (route) => {
+    expect(new URL(route.request().url()).searchParams.has("person")).toBe(
+      false,
+    );
+    return route.fulfill({
+      json: home({
+        balances: [
+          {
+            ...balances[0],
+            name: "Zoé",
+            PEN: "0",
+            USD: "-12590",
+            spaceCount: 1,
+            apart: spaces[1].id,
+            consolidated: true,
+          },
+        ],
+      }),
+    });
+  });
+  await page.goto("/");
+  await expect(page.locator("#dashboard-balances li")).toContainText(
+    "Adiós Yacolino · consolidado",
+  );
+  await page.getByRole("button", { name: /^Le debes/ }).click();
+  await expect(page).toHaveURL(
+    `/espacios/${spaces[1].id}/pagos?vista=consolidado&moneda=USD`,
+  );
+});
+
+test("al esconderse la barra del navegador la página no salta", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  await page.route("**/api/spaces?month=*", (route) =>
+    route.fulfill({
+      json: home({
+        balances: Array.from({ length: 14 }, (_, index) => ({
+          ...balances[0],
+          id: String(index),
+        })),
+      }),
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: /^(Mostrar|Ver) .*saldos/ }).click();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(300);
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
 });
