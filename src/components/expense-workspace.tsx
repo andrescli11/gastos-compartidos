@@ -666,7 +666,7 @@ export default function ExpenseWorkspace({
   const canManage = (e: ExpenseRecord) => canActFor(context, e.payerId);
   const shareAmount = (e: ExpenseRecord, participantId: string) => {
     const split = e.splits.find((s) => s.participantId === participantId);
-    return split ? decimal(split.amountMinor) : "—";
+    return split ? decimal(split.amountMinor) : "No participa";
   };
   const repartoToggle = (e: ExpenseRecord, mobile = false) => {
     const open = expandedExpenses.has(e.id);
@@ -1225,7 +1225,9 @@ export default function ExpenseWorkspace({
                         </td>
                         <td>
                           {expenseActions(e) ?? (
-                            <span aria-label="Sin acciones disponibles">—</span>
+                            <span className="sr-only">
+                              Sin acciones disponibles
+                            </span>
                           )}
                         </td>
                       </tr>
@@ -1323,9 +1325,6 @@ export default function ExpenseWorkspace({
             </div>
           </>
         )}
-        {filtered.length > 0 && !summary ? (
-          <p className="expense-reparto-legend">— No participa</p>
-        ) : null}
       </section>
       {summary ? (
         <section className="home-trip-totals" aria-label="Totales del espacio">
@@ -1346,9 +1345,6 @@ export default function ExpenseWorkspace({
               </p>
             ))}
           </div>
-          {filtered.length > 0 ? (
-            <p className="expense-reparto-legend">— No participa</p>
-          ) : null}
         </section>
       ) : null}
     </main>

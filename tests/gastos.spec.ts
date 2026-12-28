@@ -591,7 +591,8 @@ test("repartos individuales y generales conservan importes, moneda y selección 
     exact: true,
   });
   await expect(secondParts).toContainText("125.89");
-  await expect(secondParts).toContainText("—");
+  await expect(secondParts).toContainText("No participa");
+  await expect(page.getByText("— No participa")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Ocultar repartos", exact: true }),
   ).toBeVisible();

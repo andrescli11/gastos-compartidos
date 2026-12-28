@@ -1714,12 +1714,6 @@ span.trip-logo {
 .expense-reparto-mobile[hidden] {
   display: none;
 }
-.expense-reparto-legend {
-  margin: 12px 0;
-  color: #526257;
-  font-size: 12px;
-  text-align: right;
-}
 .expense-reparto-mobile {
   margin: 4px 0 12px;
   padding: 12px;
@@ -1774,14 +1768,6 @@ span.trip-logo {
 .expense-list-page .home-trip-totals strong {
   font-size: 24px;
   font-weight: 500;
-}
-.expense-list-page .home-trip-totals .expense-reparto-legend {
-  flex: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  font-size: 12px;
 }
 @media (min-width: 900px) {
   .expense-list-page .expense-table {
@@ -1893,9 +1879,6 @@ span.trip-logo {
   }
   .expense-list-page .home-trip-totals h2 {
     margin-bottom: 12px;
-  }
-  .expense-list-page .home-trip-totals .expense-reparto-legend {
-    margin-top: 12px;
   }
   .expense-list-page .home-trip-totals p {
     display: block;
