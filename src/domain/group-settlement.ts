@@ -55,6 +55,7 @@ function sourceBalances(
       participantId: part.participantId,
       amountMinor: BigInt(part.amountMinor),
     })),
+    covers: expense.covers,
   }));
   const balances =
     context.configuration.mode === "separate"

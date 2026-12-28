@@ -11,7 +11,8 @@ import { currentMonth } from "./space-client";
 import { reduceImage } from "./space-image";
 import { SpaceImageControl } from "./space-image-control";
 import { SpacePeople } from "./space-people";
-import { spaceApi, spaceCommand, SpaceError, type Space } from "./spaces-home";
+import { spaceApi, spaceCommand, SpaceError } from "./space-client";
+import type { Space } from "./spaces-home";
 
 type Mode = "expenses" | "add" | "payments";
 export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {

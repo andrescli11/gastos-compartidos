@@ -1691,6 +1691,51 @@ span.trip-logo {
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+.expense-reparto-mobile dl > div:has(.expense-part) {
+  align-items: flex-start;
+}
+.expense-part {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  color: #45584e;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.expense-reparto-table .expense-part {
+  flex-direction: column;
+  margin-top: 3px;
+}
+.expense-list-page .expense-part button {
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: #234b35;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.pay-for-status {
+  position: fixed;
+  z-index: 20;
+  bottom: 20px;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  padding: 12px 18px;
+  border-radius: 8px;
+  background: #345c46;
+  color: white;
+  font-size: 15px;
+  line-height: 1.35;
+  transform: translateX(-50%);
+}
 .expense-list-page [data-self="true"] {
   background: #e1e9d7;
 }

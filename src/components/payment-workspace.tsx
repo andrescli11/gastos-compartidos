@@ -540,6 +540,23 @@ export default function PaymentWorkspace({
       expectedLedgerVersion: context.ledgerVersion,
     });
   }
+  /** Why an amount is not just the person's own part of that expense. */
+  function partNote(expenseId: string | null, counterpartyId: string) {
+    const position = context.positions?.find(
+      (one) =>
+        one.expenseId === expenseId &&
+        [one.senderId, one.receiverId].includes(currentParticipant) &&
+        [one.senderId, one.receiverId].includes(counterpartyId),
+    );
+    const text = position?.covers
+      ? `Incluye la parte de ${new Intl.ListFormat("es").format(
+          position.covers.map((cover) => name(cover.participantId)),
+        )}`
+      : position?.paidToId
+        ? `${name(position.receiverId)} paga esta parte a ${name(position.paidToId)}`
+        : "";
+    return text ? <small className="expense-part">{text}</small> : null;
+  }
   function showDetail(value: Detail) {
     if (blocked) return;
     captureFocus();
@@ -806,6 +823,10 @@ export default function PaymentWorkspace({
                                       <s>{row.description}</s>
                                     ) : (
                                       row.description
+                                    )}
+                                    {partNote(
+                                      row.expenseId,
+                                      card.counterpartyId,
                                     )}
                                   </td>
                                   <td data-label="Fecha del gasto">

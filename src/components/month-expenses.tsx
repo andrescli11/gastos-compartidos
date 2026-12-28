@@ -7,13 +7,13 @@ import {
   FunnelIcon,
 } from "@phosphor-icons/react";
 import Link from "next/link";
-import { Fragment, useEffect, useState } from "react";
-import { formatMoney, type Currency } from "@/domain/money";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { formatMoney, shareOf, type Currency } from "@/domain/money";
 import type { ExpenseRecord } from "@/server/expense-repository";
 import { SavedItems } from "./expense-items";
 import MonthSelect from "./month-select";
-import { currentMonth } from "./space-client";
-import { spaceApi, SpaceError } from "./spaces-home";
+import { PartNote, usePayFor } from "./pay-for";
+import { currentMonth, spaceApi, SpaceError } from "./space-client";
 import styles from "./users.module.css";
 
 type MonthExpense = ExpenseRecord & {
@@ -29,10 +29,7 @@ const currencies = ["PEN", "USD"] as const;
 const plain = (text: string) =>
   text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es");
 const day = (value: string) => value.split("-").reverse().join("/");
-const share = (e: MonthExpense) =>
-  BigInt(
-    e.splits.find((part) => part.participantId === e.me)?.amountMinor ?? "0",
-  );
+const share = (e: MonthExpense) => shareOf(e, e.me);
 
 /** Everything the user took part in during a month, whatever its space. */
 export default function MonthExpenses({ initial }: { initial?: string }) {
@@ -44,12 +41,30 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
   const [space, setSpace] = useState("");
   const [payer, setPayer] = useState("");
   const [date, setDate] = useState("");
+  const [csrfToken, setCsrfToken] = useState("");
+  const latest = useRef(month);
+  const read = (value: string, signal?: AbortSignal) =>
+    spaceApi<{ expenses: MonthExpense[]; csrfToken: string }>(
+      "?detail=" + value,
+      { signal },
+    );
+  const payFor = usePayFor({
+    csrfToken,
+    name: (id) =>
+      expenses?.find((e) => e.names[id])?.names[id] ?? "Participante",
+    reload: async () => {
+      const data = await read(month);
+      if (latest.current === month) setExpenses(data.expenses);
+    },
+  });
   useEffect(() => {
+    latest.current = month;
     const controller = new AbortController();
-    void spaceApi<{ expenses: MonthExpense[] }>("?detail=" + month, {
-      signal: controller.signal,
-    })
-      .then((data) => setExpenses(data.expenses))
+    void read(month, controller.signal)
+      .then((data) => {
+        setExpenses(data.expenses);
+        setCsrfToken(data.csrfToken);
+      })
       .catch((cause) => {
         if (controller.signal.aborted) return;
         if (cause instanceof SpaceError && cause.status === 401)
@@ -145,6 +160,13 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                   {part.participantId === e.me ? (
                     <span className="sr-only"> (tú)</span>
                   ) : null}
+                  <PartNote
+                    expense={e}
+                    person={part.participantId}
+                    me={e.me}
+                    name={(id) => e.names[id] ?? "Participante"}
+                    onChoose={payFor.choose}
+                  />
                 </dt>
                 <dd>{formatMoney(BigInt(part.amountMinor), e.currency)}</dd>
               </div>
@@ -187,6 +209,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
         <Link href="/">Inicio</Link> <span aria-hidden="true">›</span>{" "}
         <span aria-current="page">Detalle de gastos</span>
       </nav>
+      {payFor.view}
       <section
         className="settlement home-movements"
         aria-labelledby="month-title"

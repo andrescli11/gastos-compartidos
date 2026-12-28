@@ -20,6 +20,7 @@ import {
   FunnelIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { PartNote, usePayFor } from "./pay-for";
 import PinLogin from "./pin-login";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import {
@@ -39,6 +40,7 @@ import {
   equalSplit,
   formatMoney,
   parseMoney,
+  shareOf,
   validateCustomSplit,
   type Currency,
   type Split,
@@ -671,6 +673,23 @@ export default function ExpenseWorkspace({
       return next;
     });
   }
+  const payFor = usePayFor({
+    csrfToken: context?.csrfToken ?? "",
+    name,
+    reload: async () => {
+      try {
+        const [data, totals] = await Promise.all([
+          api<{ expenses: ExpenseRecord[] }>("/api/expenses"),
+          api<SummaryResponse>("/api/summary"),
+        ]);
+        setExpenses(data.expenses);
+        setSummary(totals.summary);
+        setOriginalTotals(totals.originalExpenseTotals ?? null);
+      } catch (error) {
+        invalidate(error);
+      }
+    },
+  });
   if (loading)
     return (
       <main>
@@ -692,15 +711,7 @@ export default function ExpenseWorkspace({
   const ownTotal = (currency: Currency) =>
     expenses.reduce(
       (sum, e) =>
-        e.currency === currency
-          ? e.splits.reduce(
-              (part, split) =>
-                split.participantId === context.participantId
-                  ? part + BigInt(split.amountMinor)
-                  : part,
-              sum,
-            )
-          : sum,
+        e.currency === currency ? sum + shareOf(e, context.participantId) : sum,
       0n,
     );
   const canManage = (e: ExpenseRecord) => canActFor(context, e.payerId);
@@ -708,6 +719,16 @@ export default function ExpenseWorkspace({
     const split = e.splits.find((s) => s.participantId === participantId);
     return split ? decimal(split.amountMinor) : "No participa";
   };
+  const partNote = (e: ExpenseRecord, participantId: string) => (
+    <PartNote
+      expense={e}
+      person={participantId}
+      me={context.participantId}
+      name={name}
+      disabled={!!review}
+      onChoose={payFor.choose}
+    />
+  );
   const repartoToggle = (e: ExpenseRecord, mobile = false) => {
     const open = expandedExpenses.has(e.id);
     return (
@@ -765,6 +786,7 @@ export default function ExpenseWorkspace({
       >
         {showForm ? "" : message}
       </p>
+      {payFor.view}
       {showForm ? (
         <ExpenseWindow title="expense-window-title">
           <div className={`${styles.panel} ${styles.window}`}>
@@ -1280,6 +1302,7 @@ export default function ExpenseWorkspace({
                                     data-self={p.id === context.participantId}
                                   >
                                     {shareAmount(e, p.id)}
+                                    {partNote(e, p.id)}
                                   </td>
                                 ))}
                               </tr>
@@ -1326,6 +1349,7 @@ export default function ExpenseWorkspace({
                             {p.id === context.participantId ? (
                               <span className="sr-only"> (tú)</span>
                             ) : null}
+                            {partNote(e, p.id)}
                           </dt>
                           <dd>{shareAmount(e, p.id)}</dd>
                         </div>

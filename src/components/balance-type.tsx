@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { spaceCommand, type BalanceType } from "./spaces-home";
+import { spaceCommand } from "./space-client";
+import type { BalanceType } from "./spaces-home";
 import { UsersWindow } from "./users-window";
 import styles from "./users.module.css";
 

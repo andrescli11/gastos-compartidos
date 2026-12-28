@@ -1,12 +1,51 @@
 import { describe, expect, it } from "vitest";
 import fc from "fast-check";
 import {
+  bearer,
   calculateBalances,
   equalSplit,
   formatMoney,
   parseMoney,
+  shareOf,
   validateCustomSplit,
 } from "./money";
+describe("Pagar por otra persona", () => {
+  const splits = [
+    { participantId: "ana", amountMinor: "300" },
+    { participantId: "bruno", amountMinor: "200" },
+    { participantId: "carla", amountMinor: "500" },
+  ];
+  const cover = (gift: boolean) => [
+    { participantId: "carla", byId: "ana", gift },
+  ];
+  const nets = (gift: boolean) =>
+    Object.fromEntries(
+      calculateBalances([
+        {
+          payerId: "bruno",
+          currency: "PEN",
+          amountMinor: 1000n,
+          splits: splits.map((part) => ({
+            ...part,
+            amountMinor: BigInt(part.amountMinor),
+          })),
+          covers: cover(gift),
+        },
+      ]).PEN,
+    );
+  it("prestar no cambia el neto ni el gasto de nadie", () => {
+    expect(nets(false)).toEqual({ ana: -300n, bruno: 800n, carla: -500n });
+    expect(shareOf({ splits, covers: cover(false) }, "ana")).toBe(300n);
+    expect(shareOf({ splits, covers: cover(false) }, "carla")).toBe(500n);
+  });
+  it("invitar pasa la parte a quien invita y conserva el total", () => {
+    expect(nets(true)).toEqual({ ana: -800n, bruno: 800n });
+    expect(shareOf({ splits, covers: cover(true) }, "ana")).toBe(800n);
+    expect(shareOf({ splits, covers: cover(true) }, "carla")).toBe(0n);
+    expect(shareOf({ splits }, null)).toBe(0n);
+    expect(bearer(cover(true), "bruno")).toBe("bruno");
+  });
+});
 describe("Dinero exacto", () => {
   it("interpreta decimales y coma sin flotantes", () => {
     expect(parseMoney("999999999999.99")).toBe(99999999999999n);

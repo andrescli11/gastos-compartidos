@@ -23,6 +23,22 @@ const id = z.string().regex(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i);
 const month = z.string().regex(/^20\d\d-(0[1-9]|1[0-2])$/);
 const currency = z.enum(["PEN", "USD"]);
 const balanceType = z.enum(["pair", "group"]);
+/** Parts of other people, as they were when they were reviewed. */
+const coverage = {
+  parts: z
+    .array(
+      z.strictObject({
+        expense: id,
+        person: id,
+        version: z.number().int().min(1).max(2147483647),
+      }),
+    )
+    .min(1)
+    .max(30),
+  /** Invited instead of lent; undoing needs no choice. */
+  gift: z.boolean().optional(),
+  undo: z.boolean(),
+};
 const command = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("create"),
@@ -65,6 +81,7 @@ const command = z.discriminatedUnion("operation", [
     /** How many people without a name are needed. */
     unnamed: z.number().int().min(1).max(49).optional(),
   }),
+  z.strictObject({ operation: z.literal("cover"), ...coverage }),
   z.strictObject({
     operation: z.literal("settle"),
     person: id,
@@ -85,6 +102,11 @@ async function rpc(query: string, values: unknown[]) {
     if (code === "40001") throw new PersistenceError("STALE_VERSION");
     if (code === "23505" || code === "40P01")
       throw new PersistenceError("CONFLICT");
+    if (code === "55000")
+      throw new HttpError(
+        409,
+        "Esa parte ya se liquidó: no se puede cambiar quién la paga.",
+      );
     if (code === "22023") throw new PersistenceError("INVALID_INPUT");
     throw new PersistenceError("UNAVAILABLE");
   }
@@ -146,7 +168,35 @@ export async function spacesApi(request: Request) {
             "select app_api.month_expenses($1,$2) as result",
             [hash, month.parse(query.get("detail")) + "-01"],
           ),
+          csrfToken: csrfToken(session),
         });
+      // Whose parts can be paid to this person, and what would change.
+      if (query.has("owed"))
+        return jsonResponse({
+          options: await rpc(
+            "select app_api.cover_options($1,$2,$3) as result",
+            [
+              hash,
+              id.parse(query.get("owed")),
+              currency.parse(query.get("currency")),
+            ],
+          ),
+        });
+      if (query.has("cover")) {
+        let asked: unknown;
+        try {
+          asked = JSON.parse(query.get("cover")!);
+        } catch {
+          throw new PersistenceError("INVALID_INPUT");
+        }
+        const input = z.strictObject(coverage).parse(asked);
+        return jsonResponse({
+          preview: await rpc(
+            "select app_api.cover_preview($1,$2,$3,$4) as result",
+            [hash, JSON.stringify(input.parts), input.gift ?? null, input.undo],
+          ),
+        });
+      }
       if (query.has("person"))
         return jsonResponse({
           review: await rpc(
@@ -207,6 +257,16 @@ export async function spacesApi(request: Request) {
           hash,
           input.space,
           input.people,
+        ]),
+      );
+    if (input.operation === "cover")
+      return jsonResponse(
+        await rpc("select app_api.cover_confirm($1,$2,$3,$4,$5) as result", [
+          hash,
+          key,
+          JSON.stringify(input.parts),
+          input.gift ?? null,
+          input.undo,
         ]),
       );
     if (input.operation === "people") {

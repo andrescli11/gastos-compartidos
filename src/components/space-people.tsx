@@ -6,7 +6,8 @@ import { useRef, useState } from "react";
 import ContactPicker from "./contact-picker";
 import ExpenseWindow from "./expense-window";
 import { unnamed } from "./loose-people";
-import { spaceApi, spaceCommand, type SpaceRole } from "./spaces-home";
+import { spaceApi, spaceCommand } from "./space-client";
+import type { SpaceRole } from "./spaces-home";
 
 type Person = {
   id: string;

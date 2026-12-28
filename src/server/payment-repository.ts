@@ -24,6 +24,10 @@ export type PaymentPosition = {
   remainingMinor: string;
   description: string;
   spentOn: string;
+  /** Parts of other people that the sender pays, already in the amount. */
+  covers?: { participantId: string; amountMinor: string }[];
+  /** Whom the receiver pays this part for the sender. */
+  paidToId?: string;
 };
 export type SettlementReconciliation = {
   senderId: string;
@@ -429,6 +433,7 @@ export function paymentLedger(context: PaymentContext): PaymentLedger {
         participantId: s.participantId,
         amountMinor: BigInt(s.amountMinor),
       })),
+      covers: e.covers,
     })),
     payments: context.payments.map((p) => ({
       ...p,
@@ -607,7 +612,16 @@ export function parsePaymentContext(value: unknown): PaymentContext {
           typeof part.description !== "string" ||
           part.description.length > 240 ||
           typeof part.spentOn !== "string" ||
-          !/^\d{4}-\d{2}-\d{2}$/.test(part.spentOn),
+          !/^\d{4}-\d{2}-\d{2}$/.test(part.spentOn) ||
+          (part.paidToId !== undefined && !uuid(part.paidToId)) ||
+          (part.covers !== undefined &&
+            (!Array.isArray(part.covers) ||
+              part.covers.some(
+                (cover) =>
+                  !object(cover) ||
+                  !uuid(cover.participantId) ||
+                  !positive(cover.amountMinor, 36),
+              ))),
       )
     )
       throw new PersistenceError("UNAVAILABLE");

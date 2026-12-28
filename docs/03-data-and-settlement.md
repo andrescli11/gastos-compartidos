@@ -101,6 +101,10 @@ El administrador registra una tasa estrictamente positiva como razón o decimal 
 
 La tasa y el modo se registran con quién y cuándo los definió. No se obtiene un tipo de cambio en vivo.
 
+### Partes que paga otra persona
+
+El reparto no cambia. Si A paga la parte `s` de C a quien pagó, P, las posiciones son C→A por `s` y A→P por `s`; si A invita, solo A→P. Las de un mismo gasto, emisor y receptor se suman después de redondear. En los netos, prestar no altera a nadie; invitar pasa `s` de C a A (ADR046).
+
 ## 7. Optimización de transferencias
 
 Entrada: balances netos distintos de cero en una sola moneda o ya convertidos a PEN.

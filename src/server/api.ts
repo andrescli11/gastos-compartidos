@@ -141,6 +141,7 @@ export function createApi(deps: ApiDependencies) {
               participantId: s.participantId,
               amountMinor: BigInt(s.amountMinor),
             })),
+            covers: e.covers,
           })),
         );
         return jsonResponse({ summary });
