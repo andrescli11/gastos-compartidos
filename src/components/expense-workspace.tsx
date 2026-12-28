@@ -1050,7 +1050,7 @@ export default function ExpenseWorkspace({
                         name={name}
                         format={(minor) => formatMoney(minor, currency)}
                         title="¿Quién paga cada ítem?"
-                        note="Marca uno o varios para cambiar quién los paga."
+                        note="Toca un ítem para elegir sus personas."
                         onChange={setItems}
                       />
                     ) : (

@@ -179,13 +179,37 @@ test("una boleta se confirma por pasos y cada ítem lo paga quien corresponde", 
     page.getByRole("heading", { name: "¿Cómo lo repartimos?" }),
   ).toBeVisible();
   await press(page, /^Por ítem/);
-  // The one pointed out on the receipt comes marked, to check it.
-  await expect(page.getByRole("checkbox", { name: /Ceviche/ })).toBeChecked();
-  await expect(page.getByRole("checkbox", { name: /Lomo/ })).not.toBeChecked();
-  if (isMobile) await press(page, "Elegir quién lo paga");
-  await page.getByRole("checkbox", { name: "Bruno", exact: true }).uncheck();
-  await expect(page.getByText("Entre 1", { exact: true })).toBeVisible();
-  if (isMobile) await press(page, "Listo");
+  // The one pointed out on the receipt is open, to choose its people there.
+  const dish = page.getByRole("button", { name: /^Ceviche/ });
+  await expect(dish).toHaveAttribute("aria-expanded", "true");
+  await expect(dish).toContainText("Señalado en la boleta");
+  const people = page.getByRole("group", { name: "Quiénes pagan Ceviche" });
+  const everybody = people.getByRole("button", { name: "Todos", exact: true });
+  const nobody = people.getByRole("button", { name: "Ninguno", exact: true });
+  await expect(people.getByText("2 de 2 personas")).toBeVisible();
+  await expect(everybody).toHaveAttribute("aria-disabled", "true");
+  await nobody.click();
+  await expect(nobody).toBeFocused();
+  await expect(people.getByText("0 de 2 personas")).toBeVisible();
+  await everybody.click();
+  await expect(people.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await nobody.press("Enter");
+  await expect(page.getByText("Elige al menos una persona")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Continuar", exact: true }),
+  ).toBeDisabled();
+  await people.getByRole("checkbox", { name: "Tú", exact: true }).check();
+  await expect(people.getByText("1 de 2 personas")).toBeVisible();
+  await expect(page.getByText("1 persona: S/ 40.00")).toBeVisible();
+  await press(page, "Siguiente ítem");
+  await expect(dish).toHaveAttribute("aria-expanded", "false");
+  const last = page.getByRole("button", { name: /^Lomo/ });
+  await expect(last).toBeFocused();
+  await expect(
+    page.getByRole("group", { name: "Quiénes pagan Lomo" }),
+  ).toBeVisible();
+  await press(page, "Listo");
+  await expect(last).toBeFocused();
   await press(page, "Continuar");
   await expect(
     page.getByRole("heading", { name: "Todo listo. Revisa y agrega" }),
@@ -264,6 +288,64 @@ test("si los ítems no suman el total, pregunta qué es la diferencia", async ({
           { participantIds: [] },
           { name: "Propina o servicio", participantIds: [] },
         ],
+      },
+    ],
+  });
+});
+
+test("la propina se reparte según lo consumido o entre quienes se elija", async ({
+  page,
+}) => {
+  const { commands } = await open(page, [
+    {
+      reply: "Listo",
+      expenses: [
+        {
+          ...lunch,
+          amount: "110.00",
+          items: [
+            ...lunch.items,
+            {
+              ...lunch.items[1],
+              name: "Propina",
+              amount: "10.00",
+              extra: true,
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  await accept(page);
+  await say(page, "Registra la boleta");
+  await press(page, "Sí, está bien");
+  await press(page, "Continuar");
+  await press(page, /^Por ítem/);
+  await page.getByRole("button", { name: /^Propina/ }).click();
+  const tip = page.getByRole("group", { name: "Quiénes pagan Propina" });
+  await expect(
+    tip.getByRole("radio", { name: "Según lo consumido" }),
+  ).toBeChecked();
+  await expect(tip.getByRole("checkbox")).toHaveCount(0);
+  await tip.getByRole("radio", { name: "En partes iguales" }).check();
+  await expect(tip.getByText("Entre 2: S/ 5.00 cada uno")).toBeVisible();
+  await tip.getByRole("checkbox", { name: "Tú" }).uncheck();
+  await expect(tip.getByText("1 persona: S/ 10.00")).toBeVisible();
+  await tip.getByRole("radio", { name: "Según lo consumido" }).check();
+  await expect(page.getByText("Según lo que consumió cada uno")).toBeVisible();
+  await tip.getByRole("radio", { name: "En partes iguales" }).check();
+  await tip.getByRole("checkbox", { name: "Tú" }).uncheck();
+  await press(page, "Continuar");
+  await expect(
+    page.getByRole("heading", { name: "Todo listo. Revisa y agrega" }),
+  ).toBeVisible();
+  await press(page, "Agregar gasto");
+  await expect.poll(() => commands.length).toBe(2);
+  expect(commands[0]).toMatchObject({
+    rows: [
+      {
+        items: [{}, {}, { name: "Propina", participantIds: [bruno] }],
+        splits: [{ amountMinor: "5000" }, { amountMinor: "6000" }],
       },
     ],
   });
@@ -519,4 +601,50 @@ test("la plantilla adjunta no pasa por la IA; otro archivo se le puede pasar", a
   await page.getByRole("button", { name: "Enviar", exact: true }).click();
   await expect.poll(() => turns.length).toBe(1);
   expect(turns[0].drafts).toHaveLength(1);
+});
+
+test("escribir de quién es un ítem lo cambia en la lista y conserva lo elegido a mano", async ({
+  page,
+}) => {
+  const { turns } = await open(page, [
+    { reply: "Leí la boleta.", expenses: [lunch] },
+    {
+      reply: "Listo: el lomo es de Bruno.",
+      expenses: [
+        {
+          ...lunch,
+          byItem: true,
+          parts: [],
+          items: [
+            { ...lunch.items[0], who: "ONLY", people: [ana] },
+            { ...lunch.items[1], who: "ONLY", people: [bruno] },
+          ],
+          told: { payer: false, split: true },
+        },
+      ],
+    },
+  ]);
+  await accept(page);
+  await say(page, "Registra la boleta");
+  await press(page, "Sí, está bien");
+  await press(page, "Continuar");
+  await press(page, /^Por ítem/);
+  await page.getByRole("checkbox", { name: "Bruno", exact: true }).uncheck();
+  await say(page, "El lomo es de Bruno");
+  await expect(
+    page.getByRole("heading", { name: "¿Cada ítem está bien asignado?" }),
+  ).toBeVisible();
+  expect(turns[1].drafts[0].items[0].people).toEqual(
+    turns[1].drafts[0].items[0].who === "ONLY" ? [ana] : [bruno],
+  );
+  const changed = page.getByRole("button", { name: /^Lomo/ });
+  await expect(changed).toContainText("Bruno");
+  await expect(changed).toContainText("Actualizado");
+  await expect(
+    page.getByRole("button", { name: /^Ceviche/ }),
+  ).not.toContainText("Actualizado");
+  await press(page, "Sí, está bien");
+  await expect(
+    page.getByRole("heading", { name: "Todo listo. Revisa y agrega" }),
+  ).toBeVisible();
 });

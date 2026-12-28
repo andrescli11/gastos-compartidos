@@ -9,6 +9,7 @@ import {
   type ChatRequest,
 } from "../domain/expense-chat.ts";
 import {
+  isCharge,
   draftTotal,
   ITEM_LIMITS,
   signed,
@@ -105,7 +106,7 @@ const list = (items: unknown) => ({ type: "array", items });
 const flag = { type: "boolean" };
 const whole = { type: "integer" };
 /** Without `keys` the people are written freely: some may not exist yet. */
-const tool = (keys: string[] | null) => {
+const tool = (keys: string[] | null, assigning: boolean) => {
   const person = keys ? { type: "string", enum: keys } : text;
   return {
     type: "function",
@@ -115,6 +116,22 @@ const tool = (keys: string[] | null) => {
       description: "Responde a la persona y entrega el borrador completo.",
       // Order matters: it reads the document before splitting and answers last.
       parameters: object({
+        ...(assigning
+          ? {
+              changes: list(
+                object({
+                  expense: whole,
+                  n: whole,
+                  item: text,
+                  who: {
+                    type: "string",
+                    enum: ["EVERYONE", "EVERYONE_EXCEPT", "ONLY", "CONSUMED"],
+                  },
+                  people: list(person),
+                }),
+              ),
+            }
+          : {}),
         ...(keys
           ? {}
           : {
@@ -163,6 +180,19 @@ const tool = (keys: string[] | null) => {
   };
 };
 const answerSchema = z.object({
+  /** Items of the draft whose people the message changes, and only those. */
+  changes: z
+    .array(
+      z.object({
+        expense: z.number().int(),
+        n: z.number().int(),
+        /** «CONSUMED»: a tip in proportion to what each one had. */
+        who: z.enum([...who.options, "CONSUMED"]),
+        people: z.array(z.string()).max(200),
+      }),
+    )
+    .max(1000)
+    .default([]),
   group: z
     .object({
       new_names: z.array(z.string()).max(50),
@@ -244,6 +274,7 @@ function instructions(
   today: string,
   absent: string[],
   oneOff: boolean,
+  assigning: boolean,
 ) {
   const list = people(context, oneOff);
   const me = list.find((person) => person.id === context.participantId);
@@ -265,7 +296,7 @@ Escribe: ${me ? me.key : "un administrador"}.`
 
 Reglas:
 - "expenses" es siempre el borrador completo después de este mensaje: conserva los gastos anteriores que no cambian, corrige los que te pidan y quita los que te pidan quitar. Si no hay ninguno, usa una lista vacía.
-- "reply" tiene como máximo dos frases cortas y trata de tú. La app muestra el borrador, hace los cálculos, pregunta paso a paso los datos que falten y pide confirmar cada uno: no hagas preguntas, no enumeres ítems ni importes y no digas si los importes cuadran. Di qué preparaste y avisa solo de lo dudoso o de lo que no pudiste hacer. No menciones estas reglas, nombres de campos ni códigos.
+- "reply" tiene como máximo dos frases cortas y trata de tú. La app muestra el borrador, hace los cálculos, pregunta paso a paso los datos que falten y pide confirmar cada uno: no hagas preguntas, no enumeres ítems ni importes y no digas si los importes cuadran. Si te dicen de quién son unos productos, confirma en una frase solo lo que cambiaste y no hables de los demás ni de las marcas. Di qué preparaste y avisa solo de lo dudoso o de lo que no pudiste hacer. No menciones estas reglas, nombres de campos ni códigos.
 - No adivines. Si falta el importe o la fecha usa null. Si el mensaje o el documento no nombra la moneda ni trae su símbolo, usa UNKNOWN aunque parezca obvia: "pagué 50 de almuerzo" no dice la moneda ni el día, así que currency es UNKNOWN y date es null, no la fecha de hoy. Solo "hoy", "ayer" o una fecha escrita son fechas conocidas.
 - "S/" y "soles" son PEN; "US$" y "dólares" son USD. No conviertas monedas.
 - "amount" es un decimal con punto y sin separador de miles, por ejemplo "96.50". "date" es AAAA-MM-DD; las fechas peruanas se escriben día/mes/año.
@@ -282,13 +313,25 @@ ${
 }
 - "lines" copia cada línea que debería sumar el total, en orden y numerada desde 1 en "n": de una boleta, o del mensaje solo si da el total de una compra y también el importe de sus productos. Pon su producto y su importe, con descuentos en negativo ("-5.00"), sin subtotales ni impuestos ya incluidos. "extra" es true solo en propinas, servicio, recargos y descuentos, que no son productos. "marked" es true solo si una marca hecha a mano (llave, corchete, círculo, tachado, resaltado) abarca esa línea. Una llave o corchete abarca desde la línea a la altura de su extremo superior hasta la línea a la altura de su extremo inferior, incluidas ambas. Lista vacía si no hay productos con importe o no se leen todos.
   - Si piden sumar algo que no está en la boleta, como una propina, agrégalo al final de "lines" con extra true y súmalo en el "amount" del gasto.
-- "parts" dice quién asume cada parte. La app divide cada parte en partes iguales entre sus personas y reparte los extras según lo que consumió cada uno: no dividas tú.
+${
+  assigning
+    ? `- "changes" se llena primero: es la lista de productos del borrador cuyas personas cambia el último mensaje. Una entrada por cada línea, con el número del gasto en el borrador (desde 1) en "expense", su "n" y su "item" copiados del borrador, y en "who" y "people" quiénes la pagan ahora. Incluye solo las líneas que el mensaje nombra, directamente o por su tipo ("los postres", "las bebidas"), y todas las que coincidan: "ceviche" son las líneas que dicen ceviche, no los platos parecidos. Revisa el mensaje completo: no dejes fuera ningún producto nombrado. Si nombra varias cosas, cada una lleva solo sus propias personas. Las líneas que no nombra no van. Lista vacía si el mensaje no dice quién consumió algo.
+  - "El flan es mío y Hugo no tomó café": el flan con ONLY y quien escribe; cada café con EVERYONE_EXCEPT y Hugo; nada más.
+  - "Agrega a Hugo al flan": el flan con quienes ya lo pagaban y también Hugo.
+  - "Hugo solo comió el flan": el flan con ONLY y Hugo, y además una entrada con "n" 0 e "item" "las demás líneas" con EVERYONE_EXCEPT y Hugo. "n" 0 abarca todas las líneas que no listaste: úsala siempre que digan que alguien solo consumió algo, o que hablen del resto o de lo demás; si no, no la pongas.
+  - Una propina, servicio o recargo también es una línea y puede cambiar: "la propina la pago yo" es ONLY y quien escribe; "la propina en partes iguales" o "entre todos" es EVERYONE; "la propina según lo que consumió cada uno" es CONSUMED con "people" vacío. CONSUMED es solo para esas líneas.
+  - La app aplica "changes" sobre el borrador: en ese caso copia "lines" y "parts" del borrador sin tocarlos.
+`
+    : ""
+}- "parts" dice quién asume cada parte. La app divide cada parte en partes iguales entre sus personas y reparte los extras según lo que consumió cada uno: no dividas tú.
   - "who" y "people" dicen quiénes la asumen: EVERYONE son todas las personas${oneOff ? " que participan" : " de la lista"}, con "people" vacío; EVERYONE_EXCEPT son todas menos las que pongas en "people"; ONLY son solo las que pongas en "people". Si alguien no consumió algo, usa EVERYONE_EXCEPT con esas personas: no enumeres a las demás.
   - Todo a partes iguales: una sola parte. Ejemplo: [{"what":"todo","lines":[],"amount":null,"who":"EVERYONE","people":[]}].
   - Productos de "lines": pon sus números en "lines" y deja amount null. Junta en una parte los que pagan las mismas personas. Ejemplo si la línea 1 es de Hugo y el resto de todos: [{"what":"pizza","lines":[1],"amount":null,"who":"ONLY","people":["${hugo}"]},{"what":"el resto","lines":[],"amount":null,"who":"EVERYONE","people":[]}].
   - Si las unidades de una línea son de personas distintas ("un ceviche de Hugo y otro de Inés"), pon esa línea en una sola parte ONLY con esas personas, sin importes.
   - Productos marcados a mano: una sola parte con amount "MARKED" y "lines" vacío; la app sabe cuáles son. Ejemplo, si Hugo e Inés no comieron lo marcado y el resto es de todos: [{"what":"lo marcado, sin Hugo ni Inés","lines":[],"amount":"MARKED","who":"EVERYONE_EXCEPT","people":["${hugo}","${ines}"]},{"what":"el resto","lines":[],"amount":null,"who":"EVERYONE","people":[]}].
   - Montos que no son de un producto: una parte por monto. Ejemplo: [{"what":"lo de Hugo","lines":[],"amount":"30","who":"ONLY","people":["${hugo}"]},{"what":"el resto","lines":[],"amount":null,"who":"EVERYONE_EXCEPT","people":["${hugo}"]}].
+  - Cuando digan de quién es un producto, cambia solo ese: los demás conservan las personas que tenían en el borrador, aunque estén marcados. "Agrega a Hugo al lomo" suma a Hugo a quienes ya lo pagaban. Que un producto sea de alguien no lo saca de los demás.
+  - Si alguien "solo" comió o tomó algo, queda fuera de todos los demás productos. Ejemplo, si Hugo solo comió la línea 1 y nadie más la comió: [{"what":"pizza","lines":[1],"amount":null,"who":"ONLY","people":["${hugo}"]},{"what":"el resto, sin Hugo","lines":[],"amount":null,"who":"EVERYONE_EXCEPT","people":["${hugo}"]}].
   - "Con Hugo" significa solo quien escribe y Hugo. Si no se dice entre quiénes, usa EVERYONE.
   - Si solo hay marcas en la boleta y no dicen quién las consumió, todo es de EVERYONE: la app lo preguntará.
 - "split_told" es true solo si en la conversación se dijo entre quiénes o cómo se reparte.
@@ -372,6 +415,32 @@ export async function answerChat(
         )
         .map((person) => person.displayName)
     : [];
+  const oneOff = !!taking;
+  const list = people(context, oneOff);
+  /**
+   * «Persona 4» is what the screen says of somebody without a name; the model
+   * only knows their code, and would take the number for another person.
+   */
+  const written = /(?<!\bpor )\bpersona (\d{1,3})\b/gi;
+  const shown = (number: string) =>
+    list.find((person) => person.displayName === `Persona ${Number(number)}`);
+  const coded = (text: string) =>
+    oneOff
+      ? text.replace(
+          written,
+          (match, number: string) => shown(number)?.key ?? match,
+        )
+      : text;
+  const strangers = oneOff
+    ? [
+        ...new Set(
+          [...input.messages.at(-1)!.text.matchAll(written)].flatMap(
+            ([, number]) =>
+              shown(number) ? [] : [`Persona ${Number(number)}`],
+          ),
+        ),
+      ]
+    : [];
   const send = options.fetch ?? fetch;
   // A key pasted with spaces, quotes or "Bearer" would fail on every request.
   const key = options.key
@@ -427,8 +496,6 @@ export async function answerChat(
     timeZone: "America/Lima",
     dateStyle: "short",
   }).format(options.now ?? new Date());
-  const oneOff = !!taking;
-  const list = people(context, oneOff);
   const keyOf = (id: string) => list.find((person) => person.id === id)?.key;
   const uploads: string[] = [];
   try {
@@ -490,6 +557,14 @@ export async function answerChat(
         content.push({ type: "text", text: `${label}\n${value}` });
       }
     }
+    // «El ceviche» would take in every other dish marked next to it. The app
+    // keeps the marks (keepLines).
+    const aboutMarks =
+      /\b(marc|senal|llave|corchete|circul|resalt|tach|subray)/.test(
+        same(input.messages.at(-1)!.text),
+      );
+    // With items already read, it only says which ones change.
+    const assigning = input.drafts.some((draft) => draft.items.length);
     const drafts = input.drafts.map((draft) => ({
       description: draft.description,
       date: draft.spentOn || null,
@@ -498,7 +573,10 @@ export async function answerChat(
       payer: keyOf(draft.payerId) ?? null,
       payer_told: draft.told.payer,
       split_told: draft.told.split,
-      lines: draftLines(draft),
+      lines: draftLines(draft).map((line) => ({
+        ...line,
+        marked: line.marked && aboutMarks,
+      })),
       parts: draftParts(draft).map((part) => ({
         ...part,
         people: part.people.flatMap((id) => keyOf(id) ?? []),
@@ -506,7 +584,10 @@ export async function answerChat(
       is_expense: !draft.warnings.includes("NON_EXPENSE_MOVEMENT"),
     }));
     const messages = [
-      { role: "system", content: instructions(context, today, absent, oneOff) },
+      {
+        role: "system",
+        content: instructions(context, today, absent, oneOff, assigning),
+      },
       ...(content.length
         ? [
             {
@@ -522,8 +603,8 @@ export async function answerChat(
         role: message.role,
         content:
           index === input.messages.length - 1
-            ? `Borrador actual, con los cambios hechos en el formulario:\n${JSON.stringify(drafts)}${absent.length ? `\n\nNota de la app: ${absent.join(", ")} ya no participa y no está en la lista. Si el mensaje pide quitar a esa persona, ya está hecho: no cambies la parte de nadie más, aunque su nombre se parezca.` : ""}\n\nMensaje:\n${message.text}`
-            : message.text,
+            ? `Borrador actual, con los cambios hechos en el formulario:\n${JSON.stringify(drafts)}${absent.length ? `\n\nNota de la app: ${absent.join(", ")} ya no participa y no está en la lista. Si el mensaje pide quitar a esa persona, ya está hecho: no cambies la parte de nadie más, aunque su nombre se parezca.` : ""}${strangers.length ? `\n\nNota de la app: nadie de este gasto se llama ${strangers.join(" ni ")}. No cambies nada por lo que se diga de ese nombre ni lo cambies por otra persona: di en "reply" que no está.` : ""}\n\nMensaje:\n${coded(message.text)}`
+            : coded(message.text),
       })),
     ];
     const request = (extra: unknown[]) =>
@@ -533,7 +614,9 @@ export async function answerChat(
         thinking: { type: "disabled" },
         max_tokens: 12_000,
         messages: [...messages, ...extra],
-        tools: [tool(oneOff ? null : list.map((person) => person.key))],
+        tools: [
+          tool(oneOff ? null : list.map((person) => person.key), assigning),
+        ],
         tool_choice: { type: "function", function: { name: "responder" } },
       });
     const ask = async (extra: unknown[]) =>
@@ -552,10 +635,32 @@ export async function answerChat(
         ),
       );
     const told = markedCount(input.messages.at(-1)!.text);
+    const finish = (value: Answer) => {
+      const total = value.group?.total;
+      if (
+        value.group &&
+        total &&
+        input.drafts.length &&
+        !saysCount(input.messages.at(-1)!.text, total, list.length, [
+          ...value.group.new_names,
+          ...list
+            .filter((person) => person.key === person.displayName)
+            .map((person) => person.displayName),
+        ])
+      )
+        value.group.total = null;
+      return toReply(
+        value,
+        list,
+        oneOff,
+        input.drafts,
+        input.messages.at(-1)!.text,
+      );
+    };
     const answer = (await ask([])) ?? (await ask([]));
     if (answer) {
       const doubt = unread(answer, told);
-      if (!doubt) return toReply(answer, list, oneOff);
+      if (!doubt) return finish(answer);
       // The app adds the lines up, so it can say exactly what was misread.
       const again = await ask([
         {
@@ -574,11 +679,7 @@ export async function answerChat(
         },
         { role: "tool", tool_call_id: "lectura", content: doubt },
       ]).catch(() => null);
-      return toReply(
-        again && !unread(again, null) ? again : answer,
-        list,
-        oneOff,
-      );
+      return finish(again && !unread(again, null) ? again : answer);
     }
     throw new HttpError(
       502,
@@ -681,7 +782,12 @@ function draftParts(draft: ChatExpense): AnswerExpense["parts"] {
         people,
       });
   });
-  return [...parts.values()];
+  // Written as in the instructions: long lists of everybody come back wrong.
+  return [...parts.values()]
+    .map((part) =>
+      part.who === "EVERYONE" ? { ...part, what: "el resto", lines: [] } : part,
+    )
+    .sort((a, b) => b.lines.length - a.lines.length);
 }
 /** A later message may leave out the lines, or their marks, already read. */
 function keepLines(drafts: ChatExpense[], answer: Answer | null) {
@@ -696,6 +802,27 @@ function keepLines(drafts: ChatExpense[], answer: Answer | null) {
         (!marks || items.some((line) => line.marked)),
     );
     if (known.length === 1) item.lines = draftLines(known[0]);
+  }
+  // Copying the same lines again changes neither how they are written nor,
+  // when nobody talks about the marks, which ones have them.
+  for (const item of answer?.expenses ?? []) {
+    const before = drafts.find(
+      ({ items }) =>
+        items.length > 0 &&
+        items.length === item.lines.length &&
+        items.every(
+          (line, index) =>
+            signed(line.amount) === signed(item.lines[index].amount) &&
+            same(line.name) === same(item.lines[index].item),
+        ),
+    );
+    if (!before) continue;
+    const marks = item.parts.some((part) => part.amount === "MARKED");
+    item.lines = item.lines.map((line, index) => ({
+      ...line,
+      item: before.items[index].name,
+      marked: marks ? line.marked : before.items[index].marked,
+    }));
   }
   return answer;
 }
@@ -715,6 +842,14 @@ function unread(answer: Answer, said: number | null) {
       return [`"${item.description}": falta el importe total en "amount".`];
     const missing = gap(money(item.amount), printed(item));
     const marked = item.lines.filter((line) => line.marked).length;
+    // Only one part can be what is left.
+    const loose = item.parts.filter(
+      (part) => !part.lines.length && part.amount === null,
+    );
+    if (missing === 0n && item.lines.length && loose.length > 1)
+      return [
+        `"${item.description}": hay ${loose.length} partes sin números en "lines" (${loose.map((part) => part.what).join("; ")}). Pon en cada una los números de sus líneas; solo "el resto" puede ir sin números.`,
+      ];
     if (missing === 0n)
       return said && marked && marked !== said
         ? [
@@ -731,6 +866,34 @@ function unread(answer: Answer, said: number | null) {
   return wrong.length
     ? `La app revisó las líneas. ${wrong.join(" ")} Vuelve a leer el documento de arriba abajo: busca una línea omitida, repetida, unida con la de al lado o con el importe de otra. Corrige "lines", "marked" y "parts" y responde de nuevo a la persona, sin mencionar esta revisión. Si el servicio o la propina está impreso aparte, es una línea con extra true. No inventes líneas para que cuadre.`
     : null;
+}
+const counts =
+  "dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciseis diecisiete dieciocho diecinueve veinte".split(
+    " ",
+  );
+/**
+ * Whether the message says how many they were. The receipt prints a number of
+ * its own, which must not replace the one the person has already confirmed.
+ */
+function saysCount(
+  message: string,
+  total: number,
+  current: number,
+  names: string[],
+) {
+  const words = same(message).replace(/\b(sin nombre|persona) \d+\b/g, "");
+  const says = (value: number) =>
+    new RegExp(`\\b(${value}|${counts[value - 2] ?? value})\\b`).test(words);
+  const named = names.filter((name) =>
+    ` ${words} `.includes(` ${same(name)} `),
+  ).length;
+  return (
+    says(total) ||
+    (total > 2 && says(total - 1)) ||
+    (named > 0 && total === named + 1) ||
+    (Math.abs(total - current) <= 2 &&
+      /\b(mas|menos|tambien|falto|faltaba|sobra)\b/.test(words))
+  );
 }
 type Who = Pick<DraftItem, "who" | "people">;
 /** Who pays each line, or the split by amounts when that cannot be told. */
@@ -775,9 +938,12 @@ function assign(
     parts.some((part) => part.who !== "EVERYONE");
   const others = rest[0] ? resolve(rest[0]) : null;
   const items = lines.map((line): DraftItem => {
-    const mine = byItem
-      ? own.filter((part) => part.lines.includes(line.n)).map(resolve)
+    const covering = byItem
+      ? own.filter((part) => part.lines.includes(line.n))
       : [];
+    // Named on its own and also among everybody's: the first one is meant.
+    const specific = covering.filter((part) => part.who !== "EVERYONE");
+    const mine = (specific.length ? specific : covering).map(resolve);
     const negative = line.amount.trim().startsWith("-");
     // Two units of one line can be of two people.
     const chosen: Who | null = mine.length
@@ -866,11 +1032,131 @@ const same = (text: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
+/**
+ * An item with its own people only goes back to everybody when the message
+ * talks about it or about everybody: the model sometimes forgets it.
+ */
+function keepChosen(
+  split: Pick<ChatExpense, "items" | "byItem" | "parts">,
+  drafts: ChatExpense[],
+  message: string,
+  present: (id: string) => boolean,
+): typeof split {
+  const words = same(message).split(" ");
+  if (
+    split.parts.some((part) => part.amount !== null) ||
+    words.some((word) =>
+      /^(tod[oa]s?|resto|demas|iguales|igual|nadie|ningun[oa]?)$/.test(word),
+    )
+  )
+    return split;
+  const before = drafts.find(
+    ({ byItem, items }) =>
+      byItem &&
+      items.length === split.items.length &&
+      items.every(
+        (item, at) =>
+          signed(item.amount) === signed(split.items[at].amount) &&
+          same(item.name) === same(split.items[at].name),
+      ),
+  );
+  if (!before) return split;
+  const items = split.items.map((item, at) => {
+    const { who, people, name, extra } = before.items[at];
+    return extra ||
+      item.who !== "EVERYONE" ||
+      (who === "EVERYONE" && !item.extra) ||
+      !people.every(present) ||
+      same(name)
+        .split(" ")
+        .some(
+          (word) =>
+            word.length > 2 &&
+            !/^(con|del|las?|los|sin|por)$/.test(word) &&
+            words.includes(word),
+        )
+      ? item
+      : { ...item, extra, who, people };
+  });
+  return items.some((item, at) => item !== split.items[at])
+    ? { items, byItem: true, parts: [] }
+    : split;
+}
+/** Changes only what the message named, over what each item already had. */
+function applyChanges(
+  split: Pick<ChatExpense, "items" | "byItem" | "parts">,
+  draft: ChatExpense,
+  changes: ({ n: number; consumed: boolean } & Who)[],
+): typeof split {
+  const equal = (one: DraftItem, other?: DraftItem) =>
+    !!other &&
+    signed(one.amount) === signed(other.amount) &&
+    same(one.name) === same(other.name);
+  const left = [...split.items];
+  // The same receipt, in any order: it stays as the person saw it.
+  const whole =
+    draft.items.length === split.items.length &&
+    draft.items.every((item) => {
+      const at = left.findIndex((other) => equal(item, other));
+      if (at >= 0) left.splice(at, 1);
+      return at >= 0;
+    });
+  const plainly = draft.parts.every(
+    (part) => part.who === "EVERYONE" && part.amount === null,
+  );
+  const items =
+    whole && (draft.byItem || plainly) ? [...draft.items] : [...split.items];
+  const named = new Set<number>();
+  for (const { n, who, people, consumed } of changes) {
+    const wanted = draft.items[n - 1];
+    if (!wanted || (wanted.extra || consumed ? !isCharge(wanted) : false))
+      continue;
+    const at = equal(wanted, items[n - 1])
+      ? n - 1
+      : items.findIndex((item) => equal(wanted, item));
+    if (at < 0) continue;
+    named.add(at);
+    items[at] = { ...items[at], extra: consumed, who, people };
+  }
+  const others = changes.find((change) => change.n === 0);
+  if (others)
+    items.forEach((item, at) => {
+      // A tip only changes when it is named.
+      if (item.extra || isCharge(item) || named.has(at)) return;
+      const out = others.people;
+      // Whoever leaves the rest leaves each item with the people it had.
+      items[at] = {
+        ...item,
+        ...(others.who !== "EVERYONE_EXCEPT" || item.who === "EVERYONE"
+          ? { who: others.who, people: out }
+          : item.who === "ONLY"
+            ? {
+                who: "ONLY" as const,
+                people: item.people.filter((id) => !out.includes(id)),
+              }
+            : {
+                who: item.who,
+                people: [...new Set([...item.people, ...out])],
+              }),
+      };
+    });
+  if (items.every((item) => item.extra)) return split;
+  const byItem = items.some((item) => item.who !== "EVERYONE");
+  return {
+    items,
+    byItem,
+    parts: byItem
+      ? []
+      : [{ what: "todo", amount: null, who: "EVERYONE", people: [] }],
+  };
+}
 /** Deterministic validation: whatever the model says, unknown data ends up empty. */
 function toReply(
   answer: Answer,
   list: ReturnType<typeof people>,
   oneOff: boolean,
+  drafts: ChatExpense[],
+  message: string,
 ): ChatReply {
   const find = (key: string) =>
     list.find((person) =>
@@ -934,7 +1220,12 @@ function toReply(
         (text, person) => text.replaceAll(person.key, person.displayName),
         answer.reply,
       )
-      .replace(/SIN NOMBRE \d+/g, "una persona sin nombre")
+      .replace(
+        /SIN NOMBRE \d+/gi,
+        (key) =>
+          list.find((person) => same(person.key) === same(key))?.displayName ??
+          "una persona sin nombre",
+      )
       .replace(/\bYO\b/g, "tú")
       .slice(0, CHAT_LIMITS.message),
     ...(oneOff
@@ -949,7 +1240,26 @@ function toReply(
           },
         }
       : {}),
-    expenses: answer.expenses.map((item): ChatExpense => {
+    expenses: answer.expenses.map((item, index): ChatExpense => {
+      const draft = drafts[index];
+      const changes =
+        draft?.items.length && drafts.length === answer.expenses.length
+          ? answer.changes
+              .filter(
+                (change) =>
+                  change.expense === index + 1 &&
+                  // The rest changes only when the message speaks of it.
+                  (change.n !== 0 ||
+                    /\b(sol[oa]s?|solamente|unic[oa]|unicamente|nada|nadie|tod[oa]s?|resto|demas|otr[oa]s?)\b/.test(
+                      same(message),
+                    )),
+              )
+              .map(({ n, who, people }) =>
+                who === "CONSUMED"
+                  ? { n, who: "EVERYONE" as const, people: [], consumed: true }
+                  : { n, consumed: false, ...resolve({ who, people }) },
+              )
+          : [];
       const payerId = item.payer === null ? undefined : byKey(item.payer);
       const known = list.find((person) => person.id === payerId);
       const amount = money(item.amount);
@@ -960,8 +1270,20 @@ function toReply(
         currency: item.currency === "UNKNOWN" ? "" : item.currency,
         // PostgreSQL enforces this too; here it avoids a proposal that must fail.
         payerId: known && !known.canPay ? "" : (payerId ?? ""),
-        ...assign(item, resolve),
-        told: { payer: item.payer_told, split: item.split_told },
+        ...(changes.length
+          ? applyChanges(assign(item, resolve), draft, changes)
+          : keepChosen(
+              assign(item, resolve),
+              drafts,
+              message,
+              (id) =>
+                !removed.includes(id) &&
+                list.some((person) => person.id === id),
+            )),
+        told: {
+          payer: item.payer_told,
+          split: item.split_told || changes.length > 0,
+        },
         warnings: [
           ...(item.is_expense ? [] : (["NON_EXPENSE_MOVEMENT"] as const)),
           ...(gap(amount, printed(item)) !== 0n

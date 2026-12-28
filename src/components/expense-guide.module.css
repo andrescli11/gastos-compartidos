@@ -424,34 +424,100 @@ label.question {
   flex-direction: column;
   gap: 14px;
 }
-.payerList,
-.picker,
-.payerFoot,
 .amounts {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
 }
-.payerFoot:empty {
-  display: none;
+.payers.payers.payers > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.payerRow {
+.payers.payers.payers > ul > li {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid #edf0e8;
+}
+.payers.payers.payers > ul > li[data-open="true"] {
+  border: 1px solid #839580;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.payerRow.payerRow.payerRow.payerRow {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 9px 8px;
-  border-bottom: 1px solid #edf0e8;
+  gap: 10px;
+  width: 100%;
+  min-height: 60px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: #243d35;
   font-weight: 400;
+  text-align: left;
+  scroll-margin: 90px 0;
 }
-label.payerRow {
-  cursor: pointer;
+li.payerRow.payerRow.payerRow {
+  box-sizing: border-box;
+  padding-right: 38px;
 }
-div.payerRow {
-  padding-left: 40px;
+.payerRow > svg {
+  flex: none;
 }
-.payerRow[data-on="true"] {
+.payerRow[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+button.payerRow.payerRow.payerRow.payerRow:is(:hover, [aria-expanded="true"]) {
   background: #e5ead9;
+}
+button.payerRow.payerRow.payerRow.payerRow:focus-visible {
+  outline: 3px solid #b8892f;
+  outline-offset: -3px;
+}
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 10px;
+}
+.allOrNone {
+  display: flex;
+  align-items: center;
+  margin: -6px 0;
+  font-size: 15px;
+}
+.allOrNone > span {
+  flex: 1;
+}
+.allOrNone.allOrNone.allOrNone.allOrNone button {
+  position: relative;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: #234b35;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.allOrNone.allOrNone.allOrNone.allOrNone button[aria-disabled="true"] {
+  color: #66736b;
+  font-weight: 400;
+  text-decoration: none;
+  cursor: default;
+}
+.allOrNone button:last-child::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 13px;
+  bottom: 13px;
+  border-left: 1px solid #cdd6c6;
 }
 .payer {
   flex: 1;
@@ -467,57 +533,35 @@ div.payerRow {
   gap: 12px;
   overflow-wrap: anywhere;
 }
-.payer > span > :last-child:not(:first-child) {
+.payer > span:not(.flags) > :last-child:not(:first-child) {
   flex: none;
 }
-.payer > span:last-child {
+.payer > span:not(:first-child) {
   font-size: 14px;
   color: #45584e;
+}
+.payer > .flags.flags {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+}
+.flags > span {
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid #b7c2ae;
+  background: #fff;
+  color: #243d35;
+  font-size: 13px;
 }
 .amounts.amounts.amounts.amounts input {
   flex: none;
   width: 120px;
   text-align: right;
 }
-.wide {
-  display: none;
-}
-/* Long lists: what comes next stays over the message box. */
-.atHand {
-  position: sticky;
-  bottom: 76px;
-  z-index: 1;
-}
-/* On a phone, one thing at a time. */
-@media (max-width: 899px) {
-  .payers[data-picking="false"] .picker,
-  .payers[data-picking="true"] :is(.payerList, .payerFoot) {
-    display: none;
-  }
-}
 @media (min-width: 900px) {
   .phone.phone.phone.phone {
     display: none;
-  }
-  .wide {
-    display: revert;
-  }
-  .payerFoot.wide {
-    display: flex;
-  }
-  .picker {
-    padding: 14px;
-    border-radius: 9px;
-    background: #f6f5ef;
-    border: 1px solid #cdd6c6;
-    position: sticky;
-    bottom: 76px;
-    max-height: 48dvh;
-    overflow-y: auto;
-  }
-  .guide.guide .picker h3,
-  .payers.payers.payers .picker h3 {
-    font-size: 18px;
   }
 }
 /* The items of a saved expense. */

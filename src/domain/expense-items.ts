@@ -156,6 +156,11 @@ export function validItems(
   );
 }
 
+/** A tip or a charge: it can go in proportion or have its own people. */
+export const isCharge = (item: Pick<DraftItem, "name" | "extra" | "amount">) =>
+  !item.amount.trim().startsWith("-") &&
+  (item.extra || /^\s*(propina|servicio|recargo)/i.test(item.name));
+
 export const everyoneItem = (
   name: string,
   amount: string,

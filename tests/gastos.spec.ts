@@ -959,7 +959,6 @@ test("siete importes personalizados caben y se editan en una pantalla de 320 px"
 
 test("un gasto con ítems muestra quién paga cada uno y se corrige al editar", async ({
   page,
-  isMobile,
 }) => {
   await mockSession(page);
   const [one, other] = expense.splits.map((part) => part.participantId);
@@ -1007,13 +1006,11 @@ test("un gasto con ítems muestra quién paga cada uno y se corrige al editar", 
   await page.getByRole("button", { name: "Corregir ítems" }).click();
   await page.getByLabel("Importe de Ceviche").fill("5");
   await page.getByRole("button", { name: "Terminar de corregir" }).click();
-  await page.getByRole("checkbox", { name: /Ceviche/ }).check();
-  if (isMobile)
-    await page.getByRole("button", { name: "Elegir quién lo paga" }).click();
-  const picker = page.getByLabel("Ítems del gasto");
-  await picker.getByRole("checkbox", { name: "Todos", exact: true }).check();
-  if (isMobile)
-    await page.getByRole("button", { name: "Listo", exact: true }).click();
+  await page.getByRole("button", { name: /^Ceviche/ }).click();
+  await page
+    .getByRole("group", { name: "Quiénes pagan Ceviche" })
+    .getByRole("button", { name: "Todos", exact: true })
+    .click();
   await save.click();
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
   await expect(page.getByText("Gasto guardado.")).toBeVisible();
