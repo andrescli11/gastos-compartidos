@@ -26,7 +26,7 @@ export default function TripShell({
   spaceName,
   spaceImage,
   personal = false,
-  loose = false,
+  home,
   imageControl,
   peopleControl,
 }: {
@@ -35,7 +35,8 @@ export default function TripShell({
   spaceName?: string;
   spaceImage?: string | null;
   personal?: boolean;
-  loose?: boolean;
+  /** The Personal space that lists this shared expense: the page is only its balances. */
+  home?: string;
   /** Shown over the space image to whoever may change it. */
   imageControl?: ReactNode;
   /** Shown beside the name: who is in the space. */
@@ -188,6 +189,18 @@ export default function TripShell({
                     <HouseIcon size={18} aria-hidden="true" /> Inicio
                   </Link>
                 </li>
+                {home ? (
+                  <li>
+                    <Link
+                      href={`/espacios/${home}`}
+                      onNavigate={(event) => {
+                        if (!canLeave()) event.preventDefault();
+                      }}
+                    >
+                      Personal
+                    </Link>
+                  </li>
+                ) : null}
                 <li className="trip-trail-space">{title}</li>
                 <li aria-current="page">
                   {pathname === paymentsPath ? "Saldos" : "Gastos"}
@@ -221,52 +234,54 @@ export default function TripShell({
               canLeave={canLeave}
               onLogout={() => void logout()}
             />
-            <div className="trip-actions">
-              <nav
-                className="trip-view-selector"
-                aria-label="Vistas del espacio"
-              >
-                {!personal && (
+            {home ? null : (
+              <div className="trip-actions">
+                <nav
+                  className="trip-view-selector"
+                  aria-label="Vistas del espacio"
+                >
+                  {!personal && (
+                    <Link
+                      href={paymentsPath}
+                      aria-current={
+                        pathname === paymentsPath ? "page" : undefined
+                      }
+                      onNavigate={(event) => {
+                        if (!canLeave()) event.preventDefault();
+                      }}
+                    >
+                      Saldos
+                    </Link>
+                  )}
                   <Link
-                    href={paymentsPath}
+                    href={expensesPath}
                     aria-current={
-                      pathname === paymentsPath ? "page" : undefined
+                      pathname === expensesPath || pathname === entryPath
+                        ? "page"
+                        : undefined
                     }
                     onNavigate={(event) => {
                       if (!canLeave()) event.preventDefault();
                     }}
                   >
-                    Saldos
+                    Gastos
                   </Link>
-                )}
-                <Link
-                  href={expensesPath}
-                  aria-current={
-                    pathname === expensesPath || pathname === entryPath
-                      ? "page"
-                      : undefined
-                  }
-                  onNavigate={(event) => {
-                    if (!canLeave()) event.preventDefault();
+                </nav>
+                <button
+                  ref={entryTrigger}
+                  className="trip-add-expense"
+                  disabled={entryRoute || loggingOut}
+                  onClick={() => {
+                    if (!canLeave()) return;
+                    setMessage("");
+                    setEntryOpen(true);
                   }}
                 >
-                  Gastos
-                </Link>
-              </nav>
-              <button
-                ref={entryTrigger}
-                className="trip-add-expense"
-                disabled={entryRoute || loggingOut}
-                onClick={() => {
-                  if (!canLeave()) return;
-                  setMessage("");
-                  setEntryOpen(true);
-                }}
-              >
-                <PlusIcon size={19} weight="bold" aria-hidden="true" /> Ingresar
-                gasto
-              </button>
-            </div>
+                  <PlusIcon size={19} weight="bold" aria-hidden="true" />{" "}
+                  Ingresar gasto
+                </button>
+              </div>
+            )}
           </div>
         </header>
         {error ? (
@@ -285,7 +300,6 @@ export default function TripShell({
               spaceId={spaceId}
               spaceName={title}
               personal={personal}
-              loose={loose}
               onClose={closeEntry}
               onSaved={() => {
                 closeEntry();

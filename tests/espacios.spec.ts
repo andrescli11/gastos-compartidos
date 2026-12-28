@@ -41,7 +41,7 @@ test("el inicio mide el espacio disponible y expande ambas listas en la misma p�
   await expect(
     page.getByRole("link", { name: "Adiós Yacolino Compartido" }),
   ).toBeVisible();
-  const summary = page.getByRole("button", { name: "Ver detalle de gastos" });
+  const summary = page.getByRole("link", { name: "Ver detalle de gastos" });
   const expandSpaces = page.getByRole("button", {
     name: "Mostrar más espacios",
   });
@@ -61,11 +61,6 @@ test("el inicio mide el espacio disponible y expande ambas listas en la misma p�
       action = await button.boundingBox();
     expect(action!.x - bounds!.x - bounds!.width).toBeLessThan(24);
   }
-  await summary.click();
-  await expect(page.getByRole("dialog")).toContainText(
-    "Sin gastos en este mes.",
-  );
-  await page.getByRole("button", { name: "Cerrar", exact: true }).click();
   await expandSpaces.click();
   await expandBalances.click();
   await expect(
@@ -274,7 +269,21 @@ for (const managed of [false, true])
       netMinor: "-5000",
       blocked: false,
       revision: "r",
-      spaces: [{ id: spaces[2].id, name: "Casa", amountMinor: "-5000" }],
+      spaces: [
+        {
+          id: spaces[2].id,
+          name: "Casa",
+          amountMinor: "-5000",
+          expenses: [
+            {
+              description: "Cena",
+              spentOn: "2026-12-20",
+              amountMinor: "-6000",
+            },
+            { description: null, spentOn: null, amountMinor: "1000" },
+          ],
+        },
+      ],
     };
     const writes: unknown[] = [];
     await page.route("**/api/spaces**", (route) => {
@@ -302,6 +311,9 @@ for (const managed of [false, true])
       await expect(confirm).toHaveCount(0);
       return;
     }
+    await expect(page.getByRole("dialog")).toContainText(
+      /Casa.*Cena20\/12\/2026− S\/ 60.00Ajuste por pagos anterioresS\/ 10.00/,
+    );
     await expect(page.getByRole("dialog")).toContainText(
       "Confirma en su nombre",
     );
@@ -778,23 +790,15 @@ test("cambiar de espacio conserva lo escrito y usa las personas del nuevo", asyn
   });
 });
 
-test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admite guardar solo mi parte", async ({
+test("un gasto de Personal es solo mío o repartido: basta con cuántos son, los nombres son opcionales y admite guardar solo mi parte", async ({
   page,
   isMobile,
   context,
 }) => {
   if (!isMobile)
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const looseSpace = {
-    ...spaces[2],
-    id: "10000000-0000-4000-8000-0000000000aa",
-    name: "Gastos sueltos",
-    owner: true,
-    role: "creator",
-    loose: true,
-  };
-  let created = false;
   const guests: { id: string; displayName: string; managed: true }[] = [];
+  const marta = "10000000-0000-4000-8000-0000000003aa";
   const asked: unknown[] = [];
   const guest = (number: number) => ({
     id: `10000000-0000-4000-8000-0000000001${String(number).padStart(2, "0")}`,
@@ -804,9 +808,8 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
   await page.route("**/api/spaces**", (route) => {
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON();
-      expect(body.operation).toBe("loose");
+      expect(body.operation).toBe("people");
       asked.push(body.unnamed ?? body.names);
-      created = true;
       const found = body.unnamed
         ? Array.from({ length: body.unnamed }, (_, index) => guest(index + 2))
         : body.names.map((displayName: string) => ({
@@ -817,22 +820,10 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
       for (const person of found)
         if (!guests.some(({ id }) => id === person.id)) guests.push(person);
       return route.fulfill({
-        json: {
-          space: looseSpace.id,
-          people: found.map(({ id }: { id: string }) => id),
-        },
+        json: { people: found.map(({ id }: { id: string }) => id) },
       });
     }
-    const value = home();
-    return route.fulfill({
-      json: {
-        ...value,
-        dashboard: {
-          ...value.dashboard,
-          spaces: created ? [...spaces, looseSpace] : spaces,
-        },
-      },
-    });
+    return route.fulfill({ json: home() });
   });
   await page.route("**/api/session", (route) =>
     route.fulfill({
@@ -842,9 +833,8 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
         csrfToken: csrf,
         participants: [
           { id: own, displayName: "Dueña" },
-          ...(route.request().headers()["x-space-id"] === looseSpace.id
-            ? guests
-            : []),
+          { id: marta, displayName: "Marta" },
+          ...guests,
         ],
       },
     }),
@@ -880,16 +870,16 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
   await page
     .getByRole("button", { name: "Ingresar gasto", exact: true })
     .click();
-  await page
-    .getByLabel("Espacio", { exact: true })
-    .selectOption({ label: "Gasto suelto con otras personas" });
-  // Nothing else is needed to go on.
+  await expect(
+    page.getByLabel("Espacio", { exact: true }).locator("option"),
+  ).toHaveCount(3);
   await page.getByRole("button", { name: /^Manual/ }).click();
+  // Only mine until told otherwise: nobody else is offered.
+  await expect(page.getByLabel("Solo mío")).toBeChecked();
+  await expect(page.getByLabel("Pagado por gasto 1")).toBeHidden();
+  await page.getByLabel("Repartir con otras personas").check();
   const count = page.getByLabel(/¿Entre cuántas personas\?/);
   await expect(count).toHaveValue("2");
-  await expect(
-    page.locator(`a[href^="/espacios/${looseSpace.id}"]`),
-  ).toHaveCount(0);
   await page
     .getByLabel("Descripción gasto 1", { exact: true })
     .fill("Almuerzo");
@@ -900,7 +890,7 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
   await expect(page.getByText("Reparto: entre los 7")).toBeVisible();
   await count.fill("3");
   await expect(page.getByText("Reparto: entre los 3")).toBeVisible();
-  expect(asked).toEqual([[], 1, 7]);
+  expect(asked).toEqual([1, 7]);
   // A name given later keeps the part that person already had.
   await page.getByLabel("Cambiar reparto gasto 1").click();
   await page.getByLabel("Tipo de reparto gasto 1").selectOption("custom");
@@ -928,8 +918,8 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
   }
   await page.getByRole("button", { name: "Revisar y agregar" }).click();
   const modal = page.getByRole("dialog", { name: "Confirmar gasto" });
-  await expect(modal).toContainText("Gastos sueltos");
-  expect(saved.at(-1)!.space).toBe(looseSpace.id);
+  await expect(modal).toContainText("Personal");
+  expect(saved.at(-1)!.space).toBe(spaces[0].id);
   await modal.getByRole("button", { name: "Volver" }).click();
   await page.getByRole("button", { name: /guardar solo mi parte/ }).click();
   await expect(modal).toContainText("S/ 30.00");
@@ -946,11 +936,11 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
   });
 });
 
-test("un gasto suelto solo muestra a sus personas al editarlo y en saldos", async ({
+test("Personal solo muestra en cada gasto a sus personas y suma mi parte", async ({
   page,
   isMobile,
 }) => {
-  await openSpace(page, { name: "Gastos sueltos", loose: true });
+  await openSpace(page, { name: "Personal", kind: "personal" });
   const person = (number: number, displayName: string) => ({
     id: `10000000-0000-4000-8000-0000000002${String(number).padStart(2, "0")}`,
     displayName,
@@ -994,10 +984,15 @@ test("un gasto suelto solo muestra a sus personas al editarlo y en saldos", asyn
       participantId,
       amountMinor: "1000",
     })),
+    ...(people.length > 1
+      ? { ledgerId: `40000000-0000-4000-8000-00000000000${id}` }
+      : {}),
   });
   const expenses = [
     expense(1, "Almuerzo", [own, luis.id, active.id]),
     expense(2, "Taxi", [own, marta.id]),
+    expense(3, "Libro", [own]),
+    { ...expense(4, "Cena", [own, marta.id]), payerId: marta.id },
   ];
   await page.route("**/api/expenses", (route) =>
     route.fulfill({ json: { expenses } }),
@@ -1010,42 +1005,6 @@ test("un gasto suelto solo muestra a sus personas al editarlo y en saldos", asyn
   };
   await page.route("**/api/summary", (route) =>
     route.fulfill({ json: { summary: { PEN: totals, USD: totals } } }),
-  );
-  const balances: Record<string, string> = {
-    [own]: "3000",
-    [luis.id]: "-1000",
-    [marta.id]: "-1000",
-    [active.id]: "-1000",
-  };
-  await page.route("**/api/payments**", (route) =>
-    route.fulfill({
-      json: {
-        context: {
-          actor: { id: own, role: "participant", participantId: own },
-          ledgerVersion: 1,
-          configuration: { mode: "separate" },
-          configurationChosenBy: own,
-          participants: participants.map(({ id }) => id),
-          expenses,
-          payments: [],
-        },
-        summary: {
-          closed: false,
-          books: Object.fromEntries(
-            ["PEN", "USD"].map((currency) => [
-              currency,
-              {
-                ...totals,
-                balances: participants.map(({ id }) => ({
-                  participantId: id,
-                  amountMinor: currency === "USD" ? "0" : (balances[id] ?? "0"),
-                })),
-              },
-            ]),
-          ),
-        },
-      },
-    }),
   );
   await page.goto("/espacios/" + spaces[2].id);
   await page
@@ -1085,27 +1044,199 @@ test("un gasto suelto solo muestra a sus personas al editarlo y en saldos", asyn
     ).toBe(true);
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Cancelar edición" }).click();
-  await page.goto(`/espacios/${spaces[2].id}/pagos`);
-  // Only people with expenses can be chosen or listed.
+  // Only my part counts, whoever paid.
+  await expect(page.getByLabel("Totales del espacio")).toContainText(
+    /Tu gasto total.*S\/ 40.00/,
+  );
+  // What somebody else paid is only seen; its balances have their own page.
+  const visible = (label: string) =>
+    page.getByLabel(label, { exact: true }).filter({ visible: true });
+  await expect(visible("Saldos de Cena")).toHaveAttribute(
+    "href",
+    "/espacios/40000000-0000-4000-8000-000000000004/pagos",
+  );
+  await expect(visible("Saldos de Libro")).toHaveCount(0);
   await expect(
-    page.getByLabel("Participante para liquidar").locator("option"),
-  ).toHaveText(["Dueña", "Luis", "Marta", "Persona 3"]);
-  await page.getByRole("button", { name: "Consolidado", exact: true }).click();
-  const book = page.getByRole("region", { name: "Saldos consolidados" });
-  await expect(book.getByRole("rowheader", { name: "Marta" })).toBeVisible();
-  await expect(book).not.toContainText("Persona 2");
-  await expect(book).not.toContainText("Inés");
+    page.getByRole("button", { name: /^Editar/ }).filter({ visible: true }),
+  ).toHaveCount(4);
+  // Mine alone has nobody to share with.
+  await page
+    .getByRole("button", { name: /^Editar/ })
+    .filter({ visible: true })
+    .nth(2)
+    .click();
+  await expect(page.getByLabel("Descripción")).toHaveValue("Libro");
+  await expect(page.getByLabel("Agregar a otra persona")).toHaveCount(0);
 });
 
-test("en un gasto suelto el asistente cuenta a las personas y confirma paso a paso", async ({
+test("el detalle del mes muestra cada gasto con su espacio, mi parte y su reparto", async ({
   page,
 }) => {
-  const looseSpace = {
-    ...spaces[2],
-    id: "10000000-0000-4000-8000-0000000000aa",
-    name: "Gastos sueltos",
-    loose: true,
+  const luis = "10000000-0000-4000-8000-000000000201";
+  const expense = (
+    id: number,
+    description: string,
+    space: number,
+    over: object = {},
+  ) => ({
+    id: `30000000-0000-4000-8000-00000000000${id}`,
+    version: 1,
+    state: "active",
+    source: "manual",
+    payerId: own,
+    description,
+    spentOn: "2026-12-26",
+    currency: "PEN",
+    amountMinor: "1000",
+    splits: [{ participantId: own, amountMinor: "1000" }],
+    spaceId: spaces[space].id,
+    spaceName: spaces[space].name,
+    me: own,
+    names: { [own]: "Dueña", [luis]: "Luis" },
+    canEdit: true,
+    ...over,
+  });
+  const shared = {
+    amountMinor: "5000",
+    splits: [
+      { participantId: luis, amountMinor: "3500" },
+      { participantId: own, amountMinor: "1500" },
+    ],
   };
+  await openSpace(page);
+  await page.route("**/api/spaces?**", (route) => {
+    const month = new URL(route.request().url()).searchParams.get("detail");
+    return route.fulfill({
+      json: !month
+        ? home()
+        : {
+            expenses:
+              month === "2026-12"
+                ? [
+                    expense(1, "Taxi", 2, shared),
+                    expense(2, "Cena", 2, {
+                      ...shared,
+                      payerId: luis,
+                      canEdit: false,
+                    }),
+                    expense(3, "Libro", 0),
+                  ]
+                : [],
+          },
+    });
+  });
+  await page.goto("/");
+  await page.getByLabel("Mes de gastos").selectOption("2026-12");
+  await page.getByRole("link", { name: "Ver detalle de gastos" }).click();
+  await page.waitForURL("**/detalle?mes=2026-12");
+  await expect(page.getByText("3 gastos")).toBeVisible();
+  const total = page.getByLabel("Total de tus gastos");
+  await expect(total).toContainText(/Tu gasto del mes.*S\/ 40.00/);
+  const seen = (label: string) =>
+    page.getByLabel(label, { exact: true }).filter({ visible: true });
+  await page.getByRole("button", { name: "Mostrar repartos" }).click();
+  await expect(seen("Reparto de Taxi")).toContainText(
+    /Dueña.*S\/ 15.00.*Luis.*S\/ 35.00/,
+  );
+  await page.getByRole("button", { name: "Ocultar repartos" }).click();
+  await expect(seen("Reparto de Taxi")).toHaveCount(0);
+  // Only what I may change offers it.
+  await expect(seen("Editar Cena")).toHaveCount(0);
+  await expect(seen("Editar Taxi")).toHaveAttribute(
+    "href",
+    `/espacios/${spaces[2].id}?editar=30000000-0000-4000-8000-000000000001`,
+  );
+  await page.getByTitle("Buscar y filtrar").click();
+  await page.getByLabel("Espacio", { exact: true }).selectOption("Personal");
+  await expect(page.getByText("1 gasto", { exact: true })).toBeVisible();
+  await expect(total).toContainText(/con estos filtros.*S\/ 10.00/);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.getByLabel("Mes de gastos").selectOption("2026-11");
+  await expect(page.getByText("Sin gastos en este mes.")).toBeVisible();
+  expect(page.url()).toContain("mes=2026-11");
+  // Without a month in the address it is the current one.
+  await page.goto("/detalle");
+  await expect(page.getByLabel("Mes de gastos")).not.toHaveValue("2026-11");
+});
+
+for (const [action, title] of [
+  ["editar", "Editar gasto"],
+  ["anular", "Confirmar anulación"],
+])
+  test(`${action} desde el detalle del mes abre su ventana en el espacio`, async ({
+    page,
+  }) => {
+    await openSpace(page);
+    const id = "30000000-0000-4000-8000-000000000001";
+    await page.route("**/api/expenses", (route) =>
+      route.fulfill({
+        json: {
+          expenses: [
+            {
+              id,
+              version: 1,
+              state: "active",
+              payerId: own,
+              description: "Taxi",
+              spentOn: "2026-12-26",
+              currency: "PEN",
+              amountMinor: "1000",
+              splits: [{ participantId: own, amountMinor: "1000" }],
+            },
+          ],
+        },
+      }),
+    );
+    const totals = {
+      totalMinor: "1000",
+      balances: [],
+      transfers: [],
+      minimumProven: true,
+    };
+    await page.route("**/api/summary", (route) =>
+      route.fulfill({ json: { summary: { PEN: totals, USD: totals } } }),
+    );
+    await page.goto(`/espacios/${spaces[2].id}?${action}=${id}`);
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    expect(page.url()).not.toContain(action);
+  });
+
+test("los saldos de un gasto de Personal vuelven a Personal", async ({
+  page,
+}) => {
+  const id = "40000000-0000-4000-8000-000000000001";
+  await openSpace(page);
+  await page.route("**/api/spaces?**", (route) =>
+    route.fulfill({
+      json: home({
+        spaces: [
+          spaces[0],
+          { ...spaces[2], id, name: "Taxi al centro", loose: true },
+        ],
+      }),
+    }),
+  );
+  await page.goto(`/espacios/${id}/pagos`);
+  await expect(
+    page.getByRole("heading", { name: "Taxi al centro" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Personal", exact: true }),
+  ).toHaveAttribute("href", `/espacios/${spaces[0].id}`);
+  await expect(
+    page.getByRole("button", { name: "Ingresar gasto", exact: true }),
+  ).toHaveCount(0);
+  await page.goto(`/espacios/${id}`);
+  await page.waitForURL(`**/espacios/${spaces[0].id}`);
+});
+
+test("en un gasto repartido de Personal el asistente cuenta a las personas y confirma paso a paso", async ({
+  page,
+}) => {
   const key = (number: number) => `10000000-0000-4000-8000-0000000001${number}`;
   const guests: { id: string; displayName: string; managed: true }[] = [];
   const add = (id: string, displayName: string) => {
@@ -1113,18 +1244,12 @@ test("en un gasto suelto el asistente cuenta a las personas y confirma paso a pa
       guests.push({ id, displayName, managed: true });
     return id;
   };
-  let created = false;
   await page.route("**/api/spaces**", (route) => {
-    if (route.request().method() === "GET") {
-      const value = home();
-      value.dashboard.spaces = created ? [...spaces, looseSpace] : spaces;
-      return route.fulfill({ json: value });
-    }
-    created = true;
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: home() });
     const body = route.request().postDataJSON();
     return route.fulfill({
       json: {
-        space: looseSpace.id,
         people: body.unnamed
           ? Array.from({ length: body.unnamed }, (_, index) =>
               add(key(10 + index), `Persona ${index + 2}`),
@@ -1141,12 +1266,7 @@ test("en un gasto suelto el asistente cuenta a las personas y confirma paso a pa
         role: "participant",
         participantId: own,
         csrfToken: csrf,
-        participants: [
-          { id: own, displayName: "Dueña" },
-          ...(route.request().headers()["x-space-id"] === looseSpace.id
-            ? guests
-            : []),
-        ],
+        participants: [{ id: own, displayName: "Dueña" }, ...guests],
       },
     }),
   );
@@ -1216,9 +1336,7 @@ test("en un gasto suelto el asistente cuenta a las personas y confirma paso a pa
   await page
     .getByRole("button", { name: "Ingresar gasto", exact: true })
     .click();
-  await page
-    .getByLabel("Espacio", { exact: true })
-    .selectOption({ label: "Gasto suelto con otras personas" });
+  await page.getByLabel("Repartir con otras personas").check();
   await expect.poll(() => guests.length).toBe(1);
   await page.getByRole("button", { name: /^Asistente IA/ }).click();
   await page

@@ -1211,6 +1211,8 @@ fieldset {
   list-style: none;
 }
 .trip-trail li {
+  display: flex;
+  align-items: center;
   flex-shrink: 0;
   gap: 0;
   margin: 0;
@@ -1223,6 +1225,7 @@ fieldset {
   color: #63786d;
 }
 .trip-trail .trip-trail-space {
+  display: block;
   flex-shrink: 1;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1754,7 +1757,7 @@ span.trip-logo {
     flex-wrap: nowrap;
     gap: 12px;
   }
-  .expense-table .actions button {
+  .expense-table .actions :is(button, a) {
     margin: 0;
     padding: 8px 0;
     min-height: 44px;
@@ -1845,7 +1848,10 @@ span.trip-logo {
   font-size: 16px;
   font-weight: 500;
 }
-.expense-list-page .expense-card .actions button {
+.expense-list-page .expense-card .actions :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
   padding: 8px 0;
   min-height: 44px;
   background: transparent;
@@ -2441,4 +2447,17 @@ span.trip-logo {
     border: 0;
     border-radius: 0;
   }
+}
+.month-choice {
+  margin: 12px 0;
+}
+.month-title.month-title {
+  margin: 0;
+  font-family: inherit;
+  font-size: 24px;
+  line-height: 1.2;
+}
+.month-choice select {
+  width: auto;
+  font-size: 16px;
 }

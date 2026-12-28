@@ -17,6 +17,8 @@ export type ExpenseRecord = {
   splits: ExpenseSplitRecord[];
   /** What was bought and who pays each thing; editing without them drops them. */
   items?: ExpenseItem[];
+  /** In Personal, where the balances of a shared expense are kept. */
+  ledgerId?: string;
 };
 type ExpenseFields = Pick<
   ExpenseRecord,
@@ -223,6 +225,7 @@ function record(value: unknown): ExpenseRecord {
       amountMinor: s.amountMinor,
     })),
     ...(clean.items ? { items: clean.items } : {}),
+    ...(isUuid(clean.ledgerId) ? { ledgerId: clean.ledgerId } : {}),
   };
 }
 function safeFailure(error: unknown): never {

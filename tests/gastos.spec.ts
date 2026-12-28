@@ -995,6 +995,9 @@ test("un gasto con ítems muestra quién paga cada uno y se corrige al editar", 
     .click();
   await page.getByText("Ver los 2 ítems").filter({ visible: true }).click();
   await expect(
+    page.getByText("Ocultar los 2 ítems").filter({ visible: true }),
+  ).toBeVisible();
+  await expect(
     page.getByText("Ceviche").filter({ visible: true }),
   ).toBeVisible();
   await page

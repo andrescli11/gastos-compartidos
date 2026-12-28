@@ -58,8 +58,6 @@ type Method = "manual" | "ai";
 /** What survives when the space changes: people and splits belong to each space. */
 export type EntryCarry = {
   method: Method | null;
-  /** Everything was reviewed before moving: go straight to the confirmation. */
-  review?: boolean;
   rows: Pick<
     EditableRow,
     | "description"
@@ -102,7 +100,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     );
   return data as T;
 }
-/** Only the chosen people take part in a one-off expense. */
+/** Only the chosen people take part in an expense of Personal. */
 const taking = (account: Session, chosen: string[]): Session => ({
   ...account,
   participants: [...new Set([account.participantId, ...chosen])].flatMap(
@@ -123,15 +121,14 @@ async function loosePeople(
         "X-CSRF-Token": csrfToken,
         "Idempotency-Key": crypto.randomUUID(),
       },
-      body: JSON.stringify({ operation: "loose", ...command }),
+      body: JSON.stringify({ operation: "people", ...command }),
     })
   ).people;
 }
 export default function ImportWorkspace({
   spaceId,
   spaceName,
-  personal = false,
-  loose = false,
+  personal: home = false,
   spaces,
   carry,
   onSpaceChange,
@@ -140,11 +137,10 @@ export default function ImportWorkspace({
 }: {
   spaceId?: string;
   spaceName: string;
+  /** Each expense is only mine, or shared with the people chosen for it. */
   personal?: boolean;
-  /** One-off expenses with people without access, chosen for each one. */
-  loose?: boolean;
   /** On the home page the space is chosen here. */
-  spaces?: { id: string; name: string; personal?: boolean }[];
+  spaces?: { id: string; name: string }[];
   carry?: EntryCarry;
   onSpaceChange?: (id: string, carry: EntryCarry) => void;
   /** Without it this is a page of its own. */
@@ -163,10 +159,13 @@ export default function ImportWorkspace({
   const router = useRouter();
   const [account, setAccount] = useState<Session | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
+  const [shared, setShared] = useState(false);
+  const personal = home && !shared;
+  const loose = home && shared;
   const chosenPeople = picked.filter((id) => id !== account?.participantId);
   const session = useMemo(
-    () => (account && loose ? taking(account, picked) : account),
-    [account, loose, picked],
+    () => (account && home ? taking(account, shared ? picked : []) : account),
+    [account, home, shared, picked],
   );
   /** The latest group, for changes that wait for the previous one. */
   const group = useRef<string[]>([]);
@@ -248,9 +247,17 @@ export default function ImportWorkspace({
         ]),
       ]);
       all.delete(ledger.current.participantId ?? "");
+      if (
+        value.rows.some((row) =>
+          row.splits.some(
+            (part) => part.participantId !== ledger.current?.participantId,
+          ),
+        )
+      )
+        setShared(true);
       group.current = [...all];
       setPicked(group.current);
-      setCount(group.current.length + 1);
+      setCount(Math.max(2, group.current.length + 1));
     }
     setSourceType(value.sourceType);
     setDirty(false);
@@ -265,21 +272,7 @@ export default function ImportWorkspace({
           pendingScope,
         );
         if (!active) return;
-        // Two people until told otherwise: nobody has to be named.
-        let first: string[] = [];
-        if (loose && !saved) {
-          first = await loosePeople(api, s.csrfToken, {
-            names: [],
-            unnamed: 1,
-          });
-          s = await api<Session>("/api/session");
-          if (!active) return;
-        }
-        if (loose) {
-          ledger.current = s;
-          group.current = first;
-          setPicked(first);
-        }
+        if (home) ledger.current = s;
         setAccount(s);
         if (saved) {
           setPending(saved);
@@ -289,7 +282,7 @@ export default function ImportWorkspace({
           );
           if (active) acceptJob(response.job);
         } else {
-          const start = loose ? taking(s, first) : s;
+          const start = home ? taking(s, []) : s;
           setRows(
             initial.current?.rows.length
               ? initial.current.rows.map((values, index) => {
@@ -311,7 +304,7 @@ export default function ImportWorkspace({
     return () => {
       active = false;
     };
-  }, [acceptJob, api, fail, loose, pendingScope]);
+  }, [acceptJob, api, fail, home, pendingScope]);
   useEffect(() => {
     let active = true;
     // The form works the same when the assistant is off or cannot be reached.
@@ -485,6 +478,56 @@ export default function ImportWorkspace({
     setReview(false);
     setError("");
     setMessage("");
+  }
+  /** Only mine, or shared: two people until told otherwise. */
+  function share(next: boolean) {
+    if (next === shared || locked || !ledger.current) return;
+    setShared(next);
+    const known = ledger.current;
+    if (next && group.current.length) {
+      const ids = group.current;
+      // Until now it was only shared with oneself.
+      group.current = [];
+      return regroup(ids, known);
+    }
+    if (!next) {
+      const me = known.participantId ?? "";
+      setRows((current) =>
+        current.map((row) =>
+          completed.has(row.id)
+            ? row
+            : {
+                ...row,
+                payerId: me,
+                beneficiaries: [me],
+                custom: false,
+                customAmounts: {},
+                byItem: false,
+                parts: undefined,
+                among: undefined,
+                draftItems: row.draftItems.map((item) => ({
+                  ...item,
+                  who: "EVERYONE" as const,
+                  people: [],
+                })),
+                splits: equalParts([me], row.amountText),
+                reviewed: false,
+                keepBoth: false,
+              },
+        ),
+      );
+      setReview(false);
+      setError("");
+      setMessage("");
+      return;
+    }
+    void settle(async () => {
+      const { ids, known: fresh } = await spare(1, known);
+      regroup(ids, fresh);
+      return true;
+    }).then((done) => {
+      if (!done) setShared(false);
+    });
   }
   /** One change at a time, without blocking the form while it is saved. */
   function settle(work: () => Promise<boolean>) {
@@ -868,10 +911,9 @@ export default function ImportWorkspace({
         ),
     });
   }
-  const own = spaces?.find((space) => space.personal);
-  /** Nobody owes anything: only my part is recorded, in Personal. */
+  /** Nobody owes anything: only my part is recorded. */
   async function keepOwnPart() {
-    if (locked || invalid || !own || !onSpaceChange) return;
+    if (locked || invalid || !session) return;
     const mine = drafts.map((row) => ({
       row,
       part: row.splits.find(
@@ -886,18 +928,27 @@ export default function ImportWorkspace({
       return;
     }
     if (job && !(await discardJob())) return;
-    onSpaceChange(own.id, {
-      method: "manual",
-      review: true,
-      rows: mine.map(({ row, part }) => ({
-        description: `${row.description.trim().slice(0, 229)} (mi parte)`,
-        spentOn: row.spentOn,
-        amountText: decimal(part!),
-        amountMinor: part!,
-        currency: row.currency,
-        draftItems: [],
-      })),
-    });
+    const only = taking(session, []);
+    setJob(null);
+    setShared(false);
+    setChosen("manual");
+    setSourceType("manual");
+    setRows(
+      mine.map(({ row, part }, index) => {
+        const next = manualExpense(only, index + 1);
+        return {
+          ...next,
+          description: `${row.description.trim().slice(0, 229)} (mi parte)`,
+          spentOn: row.spentOn,
+          amountText: decimal(part!),
+          amountMinor: part!,
+          currency: row.currency,
+          splits: equalParts(next.beneficiaries, decimal(part!)),
+        };
+      }),
+    );
+    setDirty(true);
+    setWanted(true);
   }
   async function copySummary() {
     if (!session) return;
@@ -1110,7 +1161,7 @@ export default function ImportWorkspace({
   const method: Method | null =
     chat === false || (job && !chosen) ? "manual" : chosen;
   const ready = !!session && !loading && chat !== null;
-  // A one-off expense starts with the people: everything else depends on them.
+  // A shared one starts with the people: everything else depends on them.
   const peopled = !loose || chosenPeople.length > 0;
   const extras =
     loose && drafts.length && !invalid ? (
@@ -1123,25 +1174,17 @@ export default function ImportWorkspace({
         >
           Copiar resumen para enviar
         </button>
-        {own ? (
-          <button
-            type="button"
-            className={styles.link}
-            disabled={locked || adjusting}
-            onClick={() => void keepOwnPart()}
-          >
-            No llevar la cuenta: guardar solo mi parte
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className={styles.link}
+          disabled={locked || adjusting}
+          onClick={() => void keepOwnPart()}
+        >
+          No llevar la cuenta: guardar solo mi parte
+        </button>
       </div>
     ) : null;
-  // Moved here with everything reviewed: only the confirmation is missing.
-  useEffect(() => {
-    if (!initial.current?.review || !ready || !rows.length) return;
-    initial.current = { ...initial.current, review: false };
-    void prepare();
-  });
-  // Pressed while the people were still being saved.
+  // Pressed while the people were still being saved, or after keeping my part.
   useEffect(() => {
     if (!wanted || adjusting) return;
     const timer = setTimeout(() => {
@@ -1350,6 +1393,27 @@ export default function ImportWorkspace({
           ) : null}
           {!ready && (loading || session) ? (
             <p role="status">Cargando…</p>
+          ) : null}
+          {home && ready && open ? (
+            <fieldset className={styles.whose} disabled={locked}>
+              <legend>¿De quién es el gasto?</legend>
+              {(
+                [
+                  [false, "Solo mío"],
+                  [true, "Repartir con otras personas"],
+                ] as const
+              ).map(([value, text]) => (
+                <label key={text}>
+                  <input
+                    type="radio"
+                    name="entry-whose"
+                    checked={shared === value}
+                    onChange={() => share(value)}
+                  />
+                  {text}
+                </label>
+              ))}
+            </fieldset>
           ) : null}
           {loose && !loading && open && method === "manual" ? counter() : null}
           {ready && peopled && chat && open ? (

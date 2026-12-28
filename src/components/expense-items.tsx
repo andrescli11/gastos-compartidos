@@ -12,6 +12,8 @@ import {
   itemPeople,
   signed,
   type DraftItem,
+  draftItems,
+  type ExpenseItem,
 } from "@/domain/expense-items";
 import styles from "./expense-guide.module.css";
 
@@ -47,6 +49,51 @@ const show = (text: string) => {
 export const many = (count: number, one: string, more: string) =>
   count === 1 ? `1 ${one}` : `${count} ${more}`;
 
+/** The items of a saved expense and who pays each one, folded. */
+export function SavedItems({
+  expense,
+  name,
+}: {
+  expense: {
+    items?: ExpenseItem[];
+    splits: { participantId: string }[];
+  };
+  name: (id: string) => string;
+}) {
+  const [open, setOpen] = useState(false);
+  const people = expense.splits.map((part) => part.participantId);
+  const items = draftItems(expense.items ?? [], people);
+  if (!items.length) return null;
+  const shared = people.length > 1 && items.some((item) => !item.extra);
+  return (
+    <details
+      className={styles.saved}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        {open ? "Ocultar" : "Ver"}{" "}
+        {items.length === 1 ? "1 ítem" : `los ${items.length} ítems`}
+      </summary>
+      <ul className={styles.payerItems}>
+        {items.map((item, index) => (
+          <li key={index}>
+            <span>
+              <strong>{item.name}</strong>
+              <span>{item.amount}</span>
+            </span>
+            {shared ? (
+              <span>
+                {item.extra
+                  ? "Según lo que consumió cada uno"
+                  : whoPays(item, people, name)}
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 /** The items as they were read, only to check them. */
 export function ItemList({ items }: { items: DraftItem[] }) {
   return (

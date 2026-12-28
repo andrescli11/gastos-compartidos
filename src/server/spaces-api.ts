@@ -59,10 +59,10 @@ const command = z.discriminatedUnion("operation", [
     pinned: z.boolean(),
   }),
   z.strictObject({
-    operation: z.literal("loose"),
-    /** Without access; PostgreSQL reuses the ones it already has. */
+    operation: z.literal("people"),
+    /** For an expense of Personal: contacts, or people who become one. */
     names: z.array(z.string().trim().min(1).max(100)).max(30),
-    /** Or how many people without a name are needed. */
+    /** How many people without a name are needed. */
     unnamed: z.number().int().min(1).max(49).optional(),
   }),
   z.strictObject({
@@ -140,6 +140,13 @@ export async function spacesApi(request: Request) {
           },
         });
       }
+      if (query.has("detail"))
+        return jsonResponse({
+          expenses: await rpc(
+            "select app_api.month_expenses($1,$2) as result",
+            [hash, month.parse(query.get("detail")) + "-01"],
+          ),
+        });
       if (query.has("person"))
         return jsonResponse({
           review: await rpc(
@@ -202,18 +209,18 @@ export async function spacesApi(request: Request) {
           input.people,
         ]),
       );
-    if (input.operation === "loose")
-      return jsonResponse(
-        input.unnamed
-          ? await rpc("select app_api.loose_unnamed($1,$2) as result", [
-              hash,
-              input.unnamed,
-            ])
-          : await rpc("select app_api.loose_people($1,$2) as result", [
-              hash,
-              input.names,
-            ]),
-      );
+    if (input.operation === "people") {
+      const found = (await rpc(
+        "select app_api.personal_people($1,$2,$3) as result",
+        [hash, input.names, input.unnamed ?? 0],
+      )) as { people: string[] } | { ambiguous: string };
+      if ("ambiguous" in found)
+        throw new HttpError(
+          409,
+          `Tienes más de un contacto llamado «${found.ambiguous}». Ponles nombres distintos en Contactos.`,
+        );
+      return jsonResponse(found);
+    }
     if (input.operation === "organizer")
       return jsonResponse(
         await rpc("select app_api.space_organizer($1,$2,$3,$4) as result", [

@@ -257,8 +257,31 @@ dl.amounts {
   list-style: none;
 }
 .detailList li {
+  display: block;
   border-bottom: 1px solid var(--space-line);
   padding: 10px 0;
+}
+.detailList .origins {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.detailList .origins li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+  border: 0;
+}
+.origins li span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.origins li span:last-child {
+  flex-shrink: 0;
+}
+.origins small {
+  display: block;
 }
 .form {
   display: grid;

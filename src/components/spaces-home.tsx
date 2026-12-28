@@ -25,6 +25,7 @@ import { BalanceTypeChoice } from "./balance-type";
 import ContactPicker, { type Choice } from "./contact-picker";
 import { message as reason, usersApi } from "./users-client";
 import { reduceImage, SpaceImage } from "./space-image";
+import MonthSelect from "./month-select";
 import { currentMonth } from "./space-client";
 import ExpenseWindow from "./expense-window";
 import ImportWorkspace, { type EntryCarry } from "./import-workspace";
@@ -55,7 +56,7 @@ export type Space = {
   id: string;
   name: string;
   kind: "personal" | "shared";
-  /** The private ledger of one-off expenses: not listed as a space. */
+  /** One shared expense of Personal: not listed as a space. */
   loose?: boolean;
   owner: boolean;
   role: SpaceRole;
@@ -102,7 +103,17 @@ type Review = {
   otherId: string;
   netMinor: string;
   blocked: boolean;
-  spaces: { id: string; name: string; amountMinor: string }[];
+  spaces: {
+    id: string;
+    name: string;
+    amountMinor: string;
+    /** Without a description: an earlier payment that a correction left over. */
+    expenses?: {
+      description: string | null;
+      spentOn: string | null;
+      amountMinor: string;
+    }[];
+  }[];
 };
 type Settlement = {
   operation: "settle";
@@ -111,37 +122,25 @@ type Settlement = {
   review: Review;
 };
 type Panel =
-  | { kind: "detail" }
   | { kind: "create" }
   | { kind: "created"; id: string }
   | { kind: "balance"; person: Balance; currency: Currency };
 
 const currencies = ["PEN", "USD"] as const;
-const monthFormat = new Intl.DateTimeFormat("es-PE", {
-  month: "long",
-  year: "numeric",
-  timeZone: "UTC",
-});
-const currentYear = Number(currentMonth().slice(0, 4));
-const monthOptions = Array.from({ length: currentYear - 1998 }, (_, offset) => {
-  const year = currentYear + 1 - offset;
-  return {
-    year,
-    months: Array.from({ length: 12 }, (_, index) => {
-      const label = monthFormat.format(new Date(Date.UTC(year, index, 1)));
-      return {
-        value: `${year}-${String(index + 1).padStart(2, "0")}`,
-        label: label.charAt(0).toUpperCase() + label.slice(1),
-      };
-    }),
-  };
-});
 const scope = "cross-space" as const;
-const looseOption = "loose";
 const detail = (value: string, currency: Currency) => {
   const amount = BigInt(value);
   return (
     (amount < 0n ? "Le debes " : "Te debe ") +
+    formatMoney(amount < 0n ? -amount : amount, currency)
+  );
+};
+
+/** Beside the total of its space, a minus sign is enough. */
+const signed = (value: string, currency: Currency) => {
+  const amount = BigInt(value);
+  return (
+    (amount < 0n ? "− " : "") +
     formatMoney(amount < 0n ? -amount : amount, currency)
   );
 };
@@ -744,23 +743,6 @@ export default function SpacesHome() {
     () => (state?.dashboard.spaces ?? []).filter((space) => !space.loose),
     [state],
   );
-  const looseId = data?.spaces.find((space) => space.loose)?.id ?? looseOption;
-  /** The first time, its private ledger is created here. */
-  async function changeEntrySpace(space: string, carry: EntryCarry) {
-    if (space !== looseOption) return setEntry({ space, carry });
-    setError("");
-    try {
-      const created = await spaceCommand<{ space: string }>(
-        state!.csrfToken,
-        crypto.randomUUID(),
-        { operation: "loose", names: [] },
-      );
-      await load();
-      setEntry({ space: created.space, carry });
-    } catch (cause) {
-      setError((cause as Error).message);
-    }
-  }
   const currentReview = pending?.command.review ?? review;
   return (
     <TripNavigation.Provider value={navigation}>
@@ -803,25 +785,14 @@ export default function SpacesHome() {
         <main className={styles.wrap}>
           {entry && entrySpace && data && (
             <ExpenseWindow title="expense-entry-title" wide>
-              {error ? <p role="alert">{error}</p> : null}
               <ImportWorkspace
                 key={entry.space}
                 spaceId={entry.space}
                 spaceName={entrySpace.name}
                 personal={entrySpace.kind === "personal"}
-                loose={entrySpace.loose}
-                spaces={[
-                  ...spaces.map((space) => ({
-                    id: space.id,
-                    name: space.name,
-                    personal: space.kind === "personal",
-                  })),
-                  { id: looseId, name: "Gasto suelto con otras personas" },
-                ]}
+                spaces={spaces}
                 carry={entry.carry}
-                onSpaceChange={(space, carry) =>
-                  void changeEntrySpace(space, carry)
-                }
+                onSpaceChange={(space, carry) => setEntry({ space, carry })}
                 onClose={closeEntry}
                 onSaved={() => {
                   closeEntry();
@@ -837,29 +808,18 @@ export default function SpacesHome() {
               <div className={styles.headingActions}>
                 <h1 id="my-expenses">Gastos</h1>
                 {data && (
-                  <button
+                  <Link
                     className={styles.link}
-                    onClick={() => open({ kind: "detail" })}
+                    href={`/detalle?mes=${month}`}
+                    onNavigate={(event) => {
+                      if (!canLeave()) event.preventDefault();
+                    }}
                   >
                     Ver detalle de gastos
-                  </button>
+                  </Link>
                 )}
               </div>
-              <select
-                aria-label="Mes de gastos"
-                value={month}
-                onChange={(event) => setMonth(event.target.value)}
-              >
-                {monthOptions.map(({ year, months }) => (
-                  <optgroup key={year} label={String(year)}>
-                    {months.map(({ value, label }) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+              <MonthSelect value={month} onChange={setMonth} />
             </div>
             {totals && (
               <>
@@ -926,13 +886,11 @@ export default function SpacesHome() {
         {panel && (
           <Modal
             title={
-              panel.kind === "detail"
-                ? "Detalle de gastos"
-                : panel.kind === "create"
-                  ? "Crear espacio"
-                  : panel.kind === "created"
-                    ? "Espacio creado"
-                    : panel.person.name
+              panel.kind === "create"
+                ? "Crear espacio"
+                : panel.kind === "created"
+                  ? "Espacio creado"
+                  : panel.person.name
             }
             onClose={() => {
               setPanel(null);
@@ -941,54 +899,6 @@ export default function SpacesHome() {
             locked={busy}
           >
             {error && <p role="alert">{error}</p>}
-            {panel.kind === "detail" &&
-              (data?.expenses.length ? (
-                <ul className={styles.detailList}>
-                  {data.expenses.map((expense) => (
-                    <li key={expense.id}>
-                      <details>
-                        <summary>
-                          {expense.description} ·{" "}
-                          {formatMoney(
-                            BigInt(expense.shareMinor),
-                            expense.currency,
-                          )}
-                        </summary>
-                        <p>
-                          {expense.date} · {expense.spaceName}
-                        </p>
-                        <p>
-                          Importe total{" "}
-                          {formatMoney(
-                            BigInt(expense.amountMinor),
-                            expense.currency,
-                          )}{" "}
-                          · Tu parte{" "}
-                          {formatMoney(
-                            BigInt(expense.shareMinor),
-                            expense.currency,
-                          )}
-                        </p>
-                        <Link
-                          className={styles.link}
-                          href={`/espacios/${expense.spaceId}`}
-                          onNavigate={(event) => {
-                            if (!canLeave()) event.preventDefault();
-                          }}
-                        >
-                          {data.spaces.find(
-                            (space) => space.id === expense.spaceId,
-                          )?.loose
-                            ? "Ver gastos sueltos"
-                            : "Abrir espacio"}
-                        </Link>
-                      </details>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p>Sin gastos en este mes.</p>
-              ))}
             {panel.kind === "create" && (
               <form
                 className={styles.form}
@@ -1070,6 +980,32 @@ export default function SpacesHome() {
                           {part.amountMinor === "0"
                             ? "Saldo neto cero"
                             : detail(part.amountMinor, currentReview.currency)}
+                          {part.expenses?.length ? (
+                            <ul className={styles.origins}>
+                              {part.expenses.map((origin, index) => (
+                                <li key={index}>
+                                  <span>
+                                    {origin.description ??
+                                      "Ajuste por pagos anteriores"}
+                                    {origin.spentOn ? (
+                                      <small>
+                                        {origin.spentOn
+                                          .split("-")
+                                          .reverse()
+                                          .join("/")}
+                                      </small>
+                                    ) : null}
+                                  </span>
+                                  <span>
+                                    {signed(
+                                      origin.amountMinor,
+                                      currentReview.currency,
+                                    )}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
                         </li>
                       ))}
                     </ul>
