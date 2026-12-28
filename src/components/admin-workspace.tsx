@@ -118,7 +118,9 @@ export default function AdminWorkspace() {
           </section>
           <section className="notice" aria-labelledby="admin-settlement">
             <h2 id="admin-settlement">Adiós Yacolino</h2>
-            <p>Define el modo de liquidación y el tipo de cambio del viaje.</p>
+            <p>
+              Define el modo de liquidación y el tipo de cambio del espacio.
+            </p>
             <Link href="/administrar/liquidacion">Configurar liquidación</Link>
           </section>
         </>

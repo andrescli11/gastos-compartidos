@@ -12,7 +12,7 @@ Mantener el libro del viaje Adiós Yacolino y la aplicación multi-espacio de ga
 - Se pueden persistir borradores privados y candidatos temporales para recuperación. No convertirlos en gastos financieros definitivos sin revisión y confirmación explícita.
 - No usar números flotantes para dinero.
 - No exponer secretos, tokens privados, imágenes bancarias ni datos personales en logs, telemetría o respuestas de error.
-- Un participante puede leer los gastos de sus espacios compartidos y solo gestionar gastos donde él es el pagador. Quien creó un espacio puede además actuar por los participantes sin acceso que agregó (ADR034). El administrador del viaje puede gestionar Adiós Yacolino. El espacio Personal es accesible únicamente por su propietario.
+- Un participante puede leer los gastos de sus espacios compartidos y solo gestionar gastos donde él es el pagador. Quien creó un espacio puede además actuar por sus participantes sin acceso, y un organizador por los que agregó (ADR034, ADR041). El administrador del viaje puede gestionar Adiós Yacolino. El espacio Personal es accesible únicamente por su propietario.
 - Toda autorización se valida en el servidor; ocultar botones en la interfaz no es un control de seguridad.
 - No cambiar el modo de liquidación ni el tipo de cambio después del primer pago confirmado, salvo que el administrador anule antes todos los pagos confirmados.
 - No realizar cambios destructivos en producción ni ampliar el alcance sin una decisión registrada.

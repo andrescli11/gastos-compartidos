@@ -101,7 +101,7 @@ test("el encabezado reúne identidad y acciones accesibles según el rol", async
       page.getByRole("region", { name: "Resumen por moneda", exact: true }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("region", { name: "Totales del viaje", exact: true }),
+      page.getByRole("region", { name: "Totales del espacio", exact: true }),
     ).toBeVisible();
     expect(
       await page.evaluate(
@@ -591,7 +591,8 @@ test("repartos individuales y generales conservan importes, moneda y selección 
     exact: true,
   });
   await expect(secondParts).toContainText("125.89");
-  await expect(secondParts).toContainText("—");
+  await expect(secondParts).toContainText("No participa");
+  await expect(page.getByText("— No participa")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Ocultar repartos", exact: true }),
   ).toBeVisible();
@@ -735,7 +736,7 @@ test("Gastos reserva los totales para el viaje y no muestra saldos personales", 
   await expect(page.getByText("Te deben", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Debes", { exact: true })).toHaveCount(0);
   await expect(
-    page.getByRole("region", { name: "Totales del viaje", exact: true }),
+    page.getByRole("region", { name: "Totales del espacio", exact: true }),
   ).toContainText("S/ 10.00");
 });
 
@@ -777,9 +778,12 @@ test("los totales del viaje quedan debajo de movimientos y no cambian al filtrar
     exact: true,
   });
   const totals = page.getByRole("region", {
-    name: "Totales del viaje",
+    name: "Totales del espacio",
     exact: true,
   });
+  await expect(
+    page.getByRole("heading", { name: "Total de gastos del espacio" }),
+  ).toBeVisible();
   await expect(totals).toContainText("S/ 270.00");
   await expect(totals).toContainText("US$ 661.00");
   const movementBox = await movements.boundingBox();

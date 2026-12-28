@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { PlusIcon } from "@phosphor-icons/react";
+import { PlusIcon, PushPinIcon } from "@phosphor-icons/react";
 import { useRouter } from "next/navigation";
 import {
   useCallback,
@@ -28,6 +28,8 @@ import ImportWorkspace, { type EntryCarry } from "./import-workspace";
 import { TripNavigation, useNavigationGuards } from "./trip-navigation";
 import styles from "./spaces-home.module.css";
 
+/** What each member may do is decided by PostgreSQL. */
+export type SpaceRole = "creator" | "organizer" | "participant";
 export type Space = {
   id: string;
   name: string;
@@ -35,8 +37,11 @@ export type Space = {
   /** The private ledger of one-off expenses: not listed as a space. */
   loose?: boolean;
   owner: boolean;
+  role: SpaceRole;
   /** Version of the current image. */
   image?: string | null;
+  /** Chosen by this user to go first and stay visible. */
+  pinned?: boolean;
 };
 type Expense = {
   id: string;
@@ -202,12 +207,14 @@ function DashboardLists({
   balances,
   onChoose,
   onCreate,
+  onPin,
   canLeave,
 }: {
   spaces: Space[];
   balances: Balance[];
   onChoose: (balance: Balance, currency: Currency) => void;
   onCreate: () => void;
+  onPin: (space: Space) => void;
   canLeave: () => boolean;
 }) {
   const page = useRef<HTMLDivElement>(null);
@@ -215,6 +222,8 @@ function DashboardLists({
   const balanceList = useRef<HTMLUListElement>(null);
   const [limits, setLimits] = useState({ spaces: 0, balances: 0 });
   const [expanded, setExpanded] = useState({ spaces: false, balances: false });
+  // They come first in the list.
+  const pinned = spaces.filter((space) => space.pinned).length;
 
   useLayoutEffect(() => {
     const root = page.current?.parentElement;
@@ -243,6 +252,12 @@ function DashboardLists({
       show(rows, 0);
       show(cards, firstRow);
       let visibleSpaces = fits() ? firstRow : 0;
+      if (pinned) {
+        // What is pinned is shown even when it does not fit.
+        const row = Math.max(pinned, firstRow);
+        show(cards, row);
+        visibleSpaces = fits() ? row : pinned;
+      }
       show(cards, visibleSpaces);
       let visibleBalances = 0;
       for (let count = 1; count <= Math.min(3, rows.length); count++) {
@@ -252,7 +267,7 @@ function DashboardLists({
       }
       show(rows, visibleBalances);
       for (
-        let count = visibleSpaces + columns;
+        let count = (Math.floor(visibleSpaces / columns) + 1) * columns;
         visibleSpaces > 0 && visibleSpaces < cards.length;
         count += columns
       ) {
@@ -279,7 +294,7 @@ function DashboardLists({
       window.removeEventListener("resize", resize);
       cancelAnimationFrame(frame);
     };
-  }, [spaces, balances]);
+  }, [spaces, balances, pinned]);
 
   const moreSpaces = limits.spaces < spaces.length,
     moreBalances = limits.balances < balances.length;
@@ -313,23 +328,43 @@ function DashboardLists({
         </div>
         <div ref={grid} id="dashboard-spaces" className={styles.grid}>
           {spaces.map((space, index) => (
-            <Link
+            <div
               key={space.id}
               className={styles.card}
-              href={`/espacios/${space.id}`}
-              onNavigate={(event) => {
-                if (!canLeave()) event.preventDefault();
-              }}
-              hidden={index >= limits.spaces && !expanded.spaces}
+              hidden={
+                index >= Math.max(limits.spaces, pinned) && !expanded.spaces
+              }
             >
-              <SpaceImage space={space} />
-              <span>
-                <strong title={space.name}>{space.name}</strong>
-                <small>
-                  {space.kind === "personal" ? "Privado" : "Compartido"}
-                </small>
-              </span>
-            </Link>
+              <Link
+                href={`/espacios/${space.id}`}
+                onNavigate={(event) => {
+                  if (!canLeave()) event.preventDefault();
+                }}
+              >
+                <SpaceImage space={space} />
+                <span>
+                  <strong title={space.name}>{space.name}</strong>
+                  <small>
+                    {space.kind === "personal" ? "Privado" : "Compartido"}
+                  </small>
+                </span>
+              </Link>
+              <button
+                type="button"
+                className={styles.pin}
+                data-pin={space.id}
+                aria-label={`Fijar ${space.name}`}
+                aria-pressed={!!space.pinned}
+                title={space.pinned ? "Dejar de fijar" : "Fijar al inicio"}
+                onClick={() => onPin(space)}
+              >
+                <PushPinIcon
+                  size={20}
+                  weight={space.pinned ? "fill" : "regular"}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
           ))}
         </div>
       </section>
@@ -516,6 +551,31 @@ export default function SpacesHome() {
       setBusy(false);
     }
   }
+  /** Sent once at a time; the list comes back in its new order. */
+  async function pin(space: Space) {
+    if (!state || busy) return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await spaceCommand(state.csrfToken, crypto.randomUUID(), {
+        operation: "pin",
+        space: space.id,
+        pinned: !space.pinned,
+      });
+      await load();
+      requestAnimationFrame(() => {
+        const button = document.querySelector<HTMLElement>(
+          `[data-pin="${space.id}"]`,
+        );
+        button?.focus();
+      });
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function createSpace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!state || busy) return;
@@ -657,7 +717,14 @@ export default function SpacesHome() {
                   onClick={() => {
                     setMessage("");
                     setError("");
-                    setEntry({ space: data.spaces[0].id });
+                    // Pinning a shared space does not change where it starts.
+                    setEntry({
+                      space: (
+                        data.spaces.find(
+                          (space) => space.kind === "personal",
+                        ) ?? data.spaces[0]
+                      ).id,
+                    });
                   }}
                 >
                   <PlusIcon size={19} weight="bold" aria-hidden="true" />{" "}
@@ -747,6 +814,7 @@ export default function SpacesHome() {
               spaces={spaces}
               balances={data.balances}
               canLeave={canLeave}
+              onPin={(space) => void pin(space)}
               onCreate={() => {
                 if (!canLeave()) return;
                 setEntry(null);

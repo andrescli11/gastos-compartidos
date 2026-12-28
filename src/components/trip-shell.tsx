@@ -28,6 +28,7 @@ export default function TripShell({
   personal = false,
   loose = false,
   imageControl,
+  peopleControl,
 }: {
   children: ReactNode;
   spaceId?: string;
@@ -37,6 +38,12 @@ export default function TripShell({
   loose?: boolean;
   /** Shown over the space image to whoever may change it. */
   imageControl?: ReactNode;
+  /** Shown beside the name: who is in the space. */
+  peopleControl?: (page: {
+    canLeave: () => boolean;
+    /** Reads the open view again. */
+    refresh: () => void;
+  }) => ReactNode;
 }) {
   const pathname = usePathname();
   const title = spaceName ?? "Adiós Yacolino";
@@ -199,7 +206,13 @@ export default function TripShell({
                 />
                 {imageControl}
               </div>
-              <h1>{title}</h1>
+              <div className="trip-name">
+                <h1>{title}</h1>
+                {peopleControl?.({
+                  canLeave,
+                  refresh: () => setRevision((value) => value + 1),
+                })}
+              </div>
             </div>
             <AccountControls
               name={name}
@@ -209,7 +222,10 @@ export default function TripShell({
               onLogout={() => void logout()}
             />
             <div className="trip-actions">
-              <nav className="trip-view-selector" aria-label="Vistas del viaje">
+              <nav
+                className="trip-view-selector"
+                aria-label="Vistas del espacio"
+              >
                 {!personal && (
                   <Link
                     href={paymentsPath}

@@ -318,7 +318,7 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 **Nombres y reparto en el asistente:** DeepSeek daña las letras con tilde en los valores restringidos por el esquema («Tía» llegaba ilegible), y la app descartaba en silencio a esa persona: se le cobraba lo que no consumió. Los códigos de persona ahora solo usan letras sin tilde y, si uno no se reconoce, los importes quedan vacíos en vez de calcularse. El borrador conserva la lectura de la boleta y sus partes: los mensajes siguientes no la pierden y, al cambiar quiénes participan, la app recalcula sin consultar al modelo. Al modelo se le avisa de quién salió del gasto si su nombre ya se escribió en la conversación. La app, no el modelo, dice quién no paga lo marcado.
 
-**Personas de cada gasto:** el libro de gastos sueltos reúne a todas las personas usadas alguna vez, incluidas las «Persona N» sin uso que quedan al ponerles nombre. Por eso, al editar un gasto suelto y en su reparto solo aparecen las personas de ese gasto; las demás con nombre se agregan desde una lista. En Saldos solo aparece quien tiene algún movimiento. Es un cambio de presentación: no se borra ni se une a nadie.
+**Personas de cada gasto:** el libro de gastos sueltos reúne a todas las personas usadas alguna vez, incluidas las «Persona N» sin uso que quedan al ponerles nombre. Por eso, al editar un gasto suelto y en su reparto solo aparecen las personas de ese gasto; las demás con nombre se agregan desde una lista. En Saldos solo aparece quien tiene algún movimiento. Al agregar participantes a un espacio tampoco se ofrecen las personas sin nombre. Es un cambio de presentación: no se borra ni se une a nadie.
 
 **Migración y rollback:** `20261227000000_loose_expenses.sql` y `20261227000001_unnamed_people.sql` son aditivas y deben aplicarse antes de publicar. La app anterior mostraría el libro como un espacio más.
 
@@ -345,3 +345,33 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 **Límite conocido:** la lectura de una boleta larga varía. En las pruebas con una de 28 ítems, a veces faltó uno o se leyeron 5 marcados en vez de 6. Por eso la suma se comprueba y los marcados se revisan antes de seguir.
 
 **Migración y rollback:** `20261228000000_expense_items.sql` es aditiva y debe aplicarse antes de publicar. La app anterior funciona con ella, pero al editar un gasto con ítems los quitaría; el importe y el reparto se conservan.
+
+## ADR040 — Espacios fijados
+
+**Decisión del propietario:** cada persona puede fijar espacios. Los fijados van primero, en el orden en que se fijaron, y se ven siempre, aunque la pantalla sea pequeña y los demás se oculten tras «Mostrar más espacios».
+
+**Alcance:** se pueden fijar varios. Es una preferencia de cada cuenta: no cambia la lista de los demás ni ningún permiso. «Ingresar gasto» desde el inicio sigue empezando en Personal, para no registrar sin querer un gasto privado en un espacio compartido. «Gastos sueltos» no se puede fijar porque no aparece en esa lista.
+
+**Datos:** `space_members.pinned_at`. PostgreSQL comprueba que la persona sea miembro activo del espacio.
+
+**Migración y rollback:** `20261228000001_pinned_spaces.sql` es aditiva y debe aplicarse antes de publicar. La app anterior funciona con ella: mostraría los fijados primero, sin el botón.
+
+## ADR041 — Creador, organizadores y participantes
+
+**Decisión del propietario:** cada espacio compartido distingue tres roles. Todos ven los gastos, los saldos y quiénes participan, y gestionan los gastos que pagaron.
+
+- **Creador:** agrega personas, cambia la imagen y nombra o retira organizadores.
+- **Organizador:** agrega personas y cambia la imagen. Debe tener acceso a la app. No nombra a otros.
+- **Participante:** no gestiona el espacio.
+
+Se llama «Organizador» para no confundirlo con la cuenta «Administrador», que crea usuarios, gestiona los PIN y configura Adiós Yacolino. Esa cuenta no figura como participante. Nadie edita por su rol los gastos que pagó otra persona con acceso.
+
+**Personas sin acceso (amplía ADR034):** el creador actúa por todas las de su espacio y cada organizador solo por las que agregó. Así, si alguien deja de ser organizador, esas personas no quedan sin quien registre sus gastos. Una liquidación entre varios espacios en su nombre exige poder actuar por ellas en todos los que comparten.
+
+**Interfaz:** un ícono de persona junto al nombre del espacio, en Gastos y en Saldos, abre la ventana de participantes con el rol de cada uno. Quien no gestiona solo consulta la lista.
+
+**Adiós Yacolino:** no tenía creador. Por decisión del propietario, lo es la cuenta que creó los demás espacios compartidos. Se asigna una sola vez en producción al publicar; no cambia gastos, repartos ni saldos. Alguien que ya tiene PIN no se repite en «Gestionar PIN» al agregarlo al viaje.
+
+**Datos:** `space_members.organizer`; el creador sigue siendo `trip.owner_account_id`. PostgreSQL comprueba el rol en cada operación.
+
+**Migración y rollback:** `20261228000002_space_roles.sql` es aditiva y debe aplicarse antes de publicar. Si una definición desplegada no coincide con la revisada, aborta sin cambios. La app anterior funciona con ella, pero sus organizadores no verían los controles.

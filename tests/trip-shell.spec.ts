@@ -122,7 +122,7 @@ test("Las URLs del viaje conservan la vista y el encabezado persiste", async ({
   await mock(page);
   await page.goto("/pagos");
   await expect(page).toHaveURL(/\/pagos$/);
-  const nav = page.getByRole("navigation", { name: "Vistas del viaje" });
+  const nav = page.getByRole("navigation", { name: "Vistas del espacio" });
   await expect(nav.getByRole("link")).toHaveText(["Saldos", "Gastos"]);
   await expect(
     nav.getByRole("link", { name: "Saldos", exact: true }),

@@ -223,15 +223,15 @@ export function rowErrors(row: EditableRow, session: Session): string[] {
 const warningText: Record<string, string> = {
   FORMULA_LIKE_CONTENT:
     "Hay contenido parecido a una fórmula; no se ha ejecutado.",
-  OUTSIDE_TRIP_DATES: "La fecha está fuera de las fechas del viaje.",
+  OUTSIDE_TRIP_DATES: "La fecha está fuera de las fechas del espacio.",
   NON_EXPENSE_MOVEMENT:
     "El origen no identifica inequívocamente un gasto. Confirma su naturaleza.",
   INCONSISTENT_TOTALS: "El origen presenta totales inconsistentes.",
   REQUIRES_REVIEW: "Requiere revisión humana.",
   TRIP_DATES_NOT_CONFIGURED:
-    "Las fechas del viaje no están configuradas: revisa la fecha manualmente.",
+    "Las fechas del espacio no están configuradas: revisa la fecha manualmente.",
   TRIP_DATES_UNKNOWN:
-    "Las fechas del viaje no están configuradas: revisa la fecha manualmente.",
+    "Las fechas del espacio no están configuradas: revisa la fecha manualmente.",
   DUPLICATE_IN_BATCH:
     "Otra fila seleccionada de este lote tiene la misma fecha, importe y moneda.",
 };

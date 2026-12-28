@@ -5,6 +5,7 @@ const spaces = Array.from({ length: 11 }, (_, index) => ({
   name: ["Personal", "Adiós Yacolino", "Casa"][index] ?? "Espacio " + index,
   kind: index === 0 ? "personal" : "shared",
   owner: true,
+  role: "creator",
 }));
 const balances = Array.from({ length: 6 }, (_, index) => ({
   id: "30000000-0000-4000-8000-" + String(index).padStart(12, "0"),
@@ -103,6 +104,70 @@ test("las listas cortas no necesitan controles de expansión", async ({
   await expect(
     page.getByRole("button", { name: /Mostrar.*(espacios|saldos)/ }),
   ).toHaveCount(0);
+});
+
+test("un espacio fijado va primero y siempre se ve", async ({ page }) => {
+  // So low that no space fits by itself.
+  await page.setViewportSize({ width: 390, height: 420 });
+  let pinned: string[] = [];
+  const commands: unknown[] = [];
+  await page.route("**/api/spaces**", (route) => {
+    if (route.request().method() === "POST") {
+      const command = route.request().postDataJSON();
+      commands.push(command);
+      pinned = command.pinned
+        ? [...pinned, command.space]
+        : pinned.filter((id) => id !== command.space);
+      return route.fulfill({ json: { pinned: command.pinned } });
+    }
+    const listed = spaces.map((space) => ({
+      ...space,
+      pinned: pinned.includes(space.id),
+    }));
+    return route.fulfill({
+      json: {
+        dashboard: {
+          spaces: [
+            ...listed.filter((space) => space.pinned),
+            ...listed.filter((space) => !space.pinned),
+          ],
+          balances,
+          admin: false,
+          displayName: "Fixture",
+          expenses: [],
+        },
+        csrfToken: "a".repeat(43),
+      },
+    });
+  });
+  await page.goto("/");
+  const cards = page.getByRole("link", { name: /(Compartido|Privado)$/ });
+  await expect(cards).toHaveCount(0);
+  await page.getByRole("button", { name: "Mostrar espacios" }).click();
+  for (const name of ["Casa", "Espacio 7"]) {
+    const button = page.getByRole("button", { name: `Fijar ${name}` });
+    await expect(button).toHaveAttribute("aria-pressed", "false");
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(button).toBeFocused();
+  }
+  await page.getByRole("button", { name: "Mostrar menos espacios" }).click();
+  await expect(cards).toHaveText(["CCasaCompartido", "EEspacio 7Compartido"]);
+  await page.getByRole("button", { name: "Fijar Casa" }).press("Enter");
+  await expect(cards).toHaveText(["EEspacio 7Compartido"]);
+  expect(commands).toEqual([
+    { operation: "pin", space: spaces[2].id, pinned: true },
+    { operation: "pin", space: spaces[7].id, pinned: true },
+    { operation: "pin", space: spaces[2].id, pinned: false },
+  ]);
+  // The expense still starts in Personal.
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ status: 503, json: { error: "Sin servicio" } }),
+  );
+  await page.getByRole("button", { name: "Ingresar gasto" }).click();
+  await expect(page.getByLabel("Espacio", { exact: true })).toHaveValue(
+    spaces[0].id,
+  );
 });
 
 const own = "40000000-0000-4000-8000-000000000001";
@@ -219,6 +284,96 @@ for (const managed of [false, true])
     ]);
   });
 
+for (const role of ["creator", "organizer", "participant"])
+  test(`cada rol ve y gestiona lo suyo entre los participantes (${role})`, async ({
+    page,
+  }) => {
+    const commands: unknown[] = [];
+    let friendRole = "participant";
+    await page.route("**/api/spaces**", (route) => {
+      if (route.request().method() === "POST") {
+        const command = route.request().postDataJSON();
+        commands.push(command);
+        friendRole = command.organizer ? "organizer" : "participant";
+        return route.fulfill({ json: { organizer: command.organizer } });
+      }
+      const person = { member: true, guest: false };
+      return route.fulfill({
+        json: new URL(route.request().url()).searchParams.has("space")
+          ? {
+              people: [
+                { ...person, id: own, name: "Hugo", role: "creator" },
+                { ...person, id: friend, name: "Zoé", role: friendRole },
+                {
+                  ...person,
+                  id: guest,
+                  name: "Inés",
+                  guest: true,
+                  role: "participant",
+                },
+              ],
+            }
+          : home({
+              spaces: [{ ...spaces[2], owner: role === "creator", role }],
+            }),
+      });
+    });
+    await page.route("**/api/session", (route) =>
+      route.fulfill({
+        json: {
+          role: "participant",
+          participantId: own,
+          csrfToken: csrf,
+          participants: [{ id: own, displayName: "Hugo" }],
+        },
+      }),
+    );
+    await page.route("**/api/expenses", (route) =>
+      route.fulfill({ json: { expenses: [] } }),
+    );
+    await page.goto("/espacios/" + spaces[2].id);
+    await page
+      .getByRole("button", { name: "Participantes", exact: true })
+      .click();
+    const people = page.getByRole("dialog", { name: "Participantes" });
+    await expect(people.getByRole("listitem")).toHaveCount(3);
+    await expect(people.getByRole("listitem").first()).toHaveText(
+      "HugoCreador",
+    );
+    await expect(
+      people.getByRole("button", { name: "Agregar participante" }),
+    ).toHaveCount(role === "participant" ? 0 : 1);
+    await expect(page.locator("button.space-image-edit")).toHaveCount(
+      role === "participant" ? 0 : 1,
+    );
+    const name = people.getByRole("button", { name: /organizador: / });
+    if (role !== "creator") return void (await expect(name).toHaveCount(0));
+    // Only somebody with access can be one.
+    await expect(name).toHaveCount(1);
+    await name.click();
+    await expect(people.getByText("Zoé ahora es organizador.")).toBeVisible();
+    await expect(people.getByRole("listitem").nth(1)).toContainText(
+      "ZoéOrganizador",
+    );
+    await expect(name).toBeFocused();
+    await name.click();
+    await expect(people.getByText("Zoé ya no es organizador.")).toBeVisible();
+    expect(commands).toEqual([
+      {
+        operation: "organizer",
+        space: spaces[2].id,
+        person: friend,
+        organizer: true,
+      },
+      {
+        operation: "organizer",
+        space: spaces[2].id,
+        person: friend,
+        organizer: false,
+      },
+    ]);
+  });
+
 test("quien creó el espacio agrega personas y registra sus gastos, no los de otros", async ({
   page,
 }) => {
@@ -230,7 +385,31 @@ test("quien creó el espacio agrega personas y registra sus gastos, no los de ot
     }
     return route.fulfill({
       json: new URL(route.request().url()).searchParams.has("space")
-        ? { people: [] }
+        ? {
+            people: [
+              {
+                id: own,
+                name: "Dueña",
+                member: true,
+                guest: false,
+                role: "creator",
+              },
+              {
+                id: guest,
+                name: "Inés",
+                member: false,
+                guest: true,
+                role: null,
+              },
+              {
+                id: friend,
+                name: "Persona 2",
+                member: false,
+                guest: true,
+                role: null,
+              },
+            ],
+          }
         : home(),
     });
   });
@@ -259,11 +438,23 @@ test("quien creó el espacio agrega personas y registra sus gastos, no los de ot
   await page
     .getByRole("button", { name: "Participantes", exact: true })
     .click();
+  // Whoever has no name belongs to a one-off expense, not to a space.
+  await expect(
+    page.getByLabel("Persona existente").locator("option"),
+  ).toHaveText(["Seleccionar", "Inés"]);
   await page.getByLabel("Participante sin acceso").fill("Invitada dos");
   await page
     .getByRole("button", { name: "Agregar participante", exact: true })
     .click();
   await expect(page.getByText("Participante agregado.")).toBeVisible();
+  const participants = page.getByRole("dialog", { name: "Participantes" });
+  await expect(participants.getByRole("listitem")).toHaveText(["DueñaCreador"]);
+  // It closes with the keyboard and returns to the icon beside the name.
+  await page.keyboard.press("Escape");
+  await expect(participants).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Participantes", exact: true }),
+  ).toBeFocused();
   expect(commands[0]).toMatchObject({
     operation: "member",
     space: spaces[2].id,
@@ -392,7 +583,7 @@ test("quien creó el espacio cambia su imagen, reducida en el dispositivo", asyn
 test("un miembro que no creó el espacio no ve controles de imagen", async ({
   page,
 }) => {
-  await openSpace(page, { owner: false });
+  await openSpace(page, { owner: false, role: "participant" });
   await expect(page.locator(".trip-logo")).toBeVisible();
   await expect(page.getByRole("button", { name: /imagen/i })).toHaveCount(0);
 });
@@ -570,6 +761,7 @@ test("un gasto suelto solo pide cuántos son, los nombres son opcionales y admit
     id: "10000000-0000-4000-8000-0000000000aa",
     name: "Gastos sueltos",
     owner: true,
+    role: "creator",
     loose: true,
   };
   let created = false;

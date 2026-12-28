@@ -274,7 +274,7 @@ export default function SettlementSettings() {
       {!loading && session && snapshot ? (
         <>
           <p>
-            Elige cómo se saldarán los gastos del viaje. Esta configuración se
+            Elige cómo se saldarán los gastos del espacio. Esta configuración se
             aplica a todos los participantes.
           </p>
           {snapshot.summary.configurationLocked ? (
