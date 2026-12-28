@@ -302,6 +302,8 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 ## ADR038 — Gastos sueltos con personas que no usan la app
 
+> Reemplazada en parte por ADR044: ya no existen gastos sueltos; se registran en Personal.
+
 **Decisión del propietario:** un gasto ocasional se puede repartir con personas que no están en la app sin crear un espacio. En «Espacio» se elige «Gasto suelto con otras personas» y se indica cuántas son, contando a quien escribe. Los nombres son opcionales y pueden ponerse antes de guardar sin perder el reparto.
 
 **Datos:** cada cuenta tiene como máximo un libro privado de gastos sueltos (`trip.loose`), que se crea la primera vez. Reutiliza el libro de un espacio compartido, así que el reparto, los saldos, los cobros y la edición no cambian. Las personas son participantes sin acceso y su titular actúa por ellas según ADR034. Dentro del libro el nombre identifica a la persona: escribirlo otra vez no la duplica, y dos personas con el mismo nombre deben distinguirse. No se unen con participantes del mismo nombre de otros espacios.
@@ -390,7 +392,7 @@ Se llama «Organizador» para no confundirlo con la cuenta «Administrador», qu
 
 **Exportación:** se retira el Excel de PIN vigentes (ADR028): nadie, tampoco el administrador, conoce el PIN de otra persona. Las copias cifradas dejan de usarse; borrarlas requiere una decisión aparte.
 
-**Gastos sueltos:** siguen siendo privados. Si una de esas personas llega a ser usuario, no los ve y quien los registró sigue liquidándolos ahí.
+**Gastos sueltos** (reemplazado por ADR044)**:** siguen siendo privados. Si una de esas personas llega a ser usuario, no los ve y quien los registró sigue liquidándolos ahí.
 
 **Migración y rollback:** `20261229000000_users_contacts.sql` es aditiva, asigna nombres de usuario y no cambia gastos, pagos ni saldos. Conserva las funciones de la versión anterior. Al volver a la app anterior, quien ya eligió un PIN de 6 dígitos no puede entrar en ella hasta que el administrador le asigne uno de 3; por eso conviene corregir hacia adelante.
 
@@ -407,3 +409,17 @@ Se llama «Organizador» para no confundirlo con la cuenta «Administrador», qu
 **Al abrir un espacio** se muestra Saldos. Personal, que no tiene saldos, abre en Gastos.
 
 **Migración y rollback:** `20261229000001_balance_types.sql` agrega una columna con valor predeterminado. La app anterior funciona con ella, pero no mostraría en el inicio los saldos de espacios consolidados.
+
+## ADR044 — Gastos de Personal compartidos
+
+**Decisión del propietario:** no existen gastos sueltos. Un gasto de Personal es «Solo mío» o se reparte «con otras personas»: contactos o solo una cantidad. Aparece en el Personal de cada participante que tenga usuario, con su parte y su saldo. Los gastos sueltos ya registrados pasan a Personal.
+
+**Privacidad:** cada participante ve solo los gastos en los que figura, con sus personas e importes; nada más del Personal de otro. «El espacio Personal es accesible únicamente por su propietario» sigue cumpliéndose: cada gasto compartido tiene su propio libro (`trip.loose`), cuyos miembros son solo sus participantes, y Personal los presenta juntos. Quien deja de figurar deja de verlo, salvo que tenga un pago ahí. Solo lo cambia quien pagó, o quien lo registró por alguien sin acceso; solo quien lo registró agrega personas, y han de ser contactos suyos. Quien crea su usuario después ve los gastos en los que ya figuraba.
+
+**Datos:** en Personal, las demás personas se identifican por su cuenta y PostgreSQL traduce esas referencias al libro de cada gasto. Un libro así nunca recibe un segundo gasto. Un nombre repetido entre los contactos no se adivina: se pide distinguirlo.
+
+**Saldos:** en el inicio todos los gastos compartidos de Personal cuentan como un solo espacio. Al liquidar con alguien se muestra, dentro de cada espacio, qué gastos forman el importe; lo que no viene de un gasto figura como «Ajuste por pagos anteriores». Los saldos de un solo gasto se abren desde su fila.
+
+**Detalle del mes:** deja de ser una ventana y es una página como la lista de un espacio: fecha, pagador, espacio, mi parte y el total, reparto, ítems, filtros y totales. Editar y Anular abren el gasto en su espacio, donde se aplican sus reglas.
+
+**Migración y rollback:** `20261230000000_personal_sharing.sql` da a cada gasto suelto su propio libro, con las mismas personas, importes e historial; si cambia algún saldo o hay pagos en ese libro, aborta sin cambios. El libro anterior queda vacío y sin uso. Debe aplicarse junto con la publicación: la app anterior funciona con ella, salvo «Gasto suelto con otras personas», que deja de guardar. Conviene corregir hacia adelante.

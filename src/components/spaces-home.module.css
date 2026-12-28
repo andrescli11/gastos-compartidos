@@ -77,28 +77,27 @@
     bold clamp(28px, 3.6vw, 44px)/1.1 Georgia,
     serif;
 }
-.balanceTotals {
+dl.amounts {
+  margin: 0 0 4px;
+}
+.headingActions + .amountLabel {
+  margin: 2px 0;
+}
+.amounts > div {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 28px;
-  margin: 2px 0 4px;
+  align-items: baseline;
+  gap: 3px 8px;
 }
-.balanceTotals dt {
-  margin: 0 0 2px;
-  font-size: 14px;
-}
-.balanceTotals dd {
-  display: inline-block;
-  margin: 0;
+.amounts dt {
   font:
-    bold clamp(20px, 2.2vw, 28px)/1.2 Georgia,
-    serif;
+    15px/1.2 Arial,
+    sans-serif;
 }
-.balanceTotals dd + dd {
-  margin-left: 12px;
-  padding-left: 12px;
-  border-left: 1px solid var(--space-line);
+.amounts dd {
+  margin: 0;
 }
+.amounts > div + div,
 .amounts span + span {
   padding-left: 20px;
   border-left: 1px solid var(--space-line);
@@ -258,8 +257,31 @@
   list-style: none;
 }
 .detailList li {
+  display: block;
   border-bottom: 1px solid var(--space-line);
   padding: 10px 0;
+}
+.detailList .origins {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.detailList .origins li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+  border: 0;
+}
+.origins li span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.origins li span:last-child {
+  flex-shrink: 0;
+}
+.origins small {
+  display: block;
 }
 .form {
   display: grid;
@@ -274,10 +296,11 @@
     margin-top: 14px;
     padding-top: 10px;
   }
-  .balanceTotals > div {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
+  .amounts > div {
+    display: block;
+  }
+  .amounts dt {
+    margin-bottom: 3px;
   }
   .wrap {
     width: calc(100% - 32px);

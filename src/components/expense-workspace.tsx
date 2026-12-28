@@ -8,7 +8,7 @@ import {
   ItemList,
   ItemPayers,
   itemsProblem,
-  whoPays,
+  SavedItems,
 } from "./expense-items";
 import { canActFor, useSpaceApi } from "./space-client";
 import Link from "next/link";
@@ -114,12 +114,12 @@ const itemsOf = (expense: Pick<ExpenseRecord, "items" | "splits">) =>
 export default function ExpenseWorkspace({
   spaceId,
   spaceName,
-  loose = false,
+  personal: loose = false,
 }: {
   spaceId?: string;
   spaceName?: string;
   /** Holds unrelated expenses: each one only lists its own people. */
-  loose?: boolean;
+  personal?: boolean;
 }) {
   const scopedRequest = useSpaceApi(spaceId);
   const api = useCallback(
@@ -169,8 +169,10 @@ export default function ExpenseWorkspace({
     () => new Set(),
   );
   const operationKey = useRef<string | null>(null);
-  /** In a personal space there is nobody to share with. */
-  const alone = context?.participants.length === 1;
+  /** There is nobody to share it with. */
+  const alone =
+    context?.participants.length === 1 ||
+    (loose && !!editing && !editing.ledgerId);
   const custom = mode === "custom";
   const showForm = !!editing || !!review;
   const hasDraft =
@@ -260,7 +262,7 @@ export default function ExpenseWorkspace({
             setAmount(decimal(command.amountMinor));
             setSelected(command.splits.map((s) => s.participantId));
             setItems(itemsOf(command));
-            setMode(modeOf(command, ctx.participants.length === 1));
+            setMode(modeOf(command, command.splits.length === 1));
             setParts(
               Object.fromEntries(
                 command.splits.map((s) => [
@@ -511,7 +513,12 @@ export default function ExpenseWorkspace({
     setPayer(expense.payerId);
     setAmount(decimal(expense.amountMinor));
     setSelected(expense.splits.map((s) => s.participantId));
-    setMode(modeOf(expense, !!alone));
+    setMode(
+      modeOf(
+        expense,
+        context?.participants.length === 1 || (loose && !expense.ledgerId),
+      ),
+    );
     setItems(itemsOf(expense));
     setFixing(false);
     setParts(
@@ -519,6 +526,24 @@ export default function ExpenseWorkspace({
         expense.splits.map((s) => [s.participantId, decimal(s.amountMinor)]),
       ),
     );
+    setMessage("");
+  }
+  // Asked for from the detail of the month.
+  useEffect(() => {
+    if (loading || !context) return;
+    const asked = new URLSearchParams(window.location.search);
+    const target = asked.get("editar") ?? asked.get("anular");
+    if (!target) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    const expense = expenses.find((e) => e.id === target);
+    if (!expense || review || !canActFor(context, expense.payerId)) return;
+    void Promise.resolve().then(() =>
+      asked.has("editar") ? edit(expense) : askVoid(expense),
+    );
+  });
+  function askVoid(e: ExpenseRecord) {
+    setReview({ operation: "void", id: e.id, expectedVersion: e.version });
+    operationKey.current = crypto.randomUUID();
     setMessage("");
   }
   async function save() {
@@ -663,6 +688,21 @@ export default function ExpenseWorkspace({
         <Link href="/simulador">Probar el simulador de reparto</Link>
       </main>
     );
+  /** Only my part of what is shared. */
+  const ownTotal = (currency: Currency) =>
+    expenses.reduce(
+      (sum, e) =>
+        e.currency === currency
+          ? e.splits.reduce(
+              (part, split) =>
+                split.participantId === context.participantId
+                  ? part + BigInt(split.amountMinor)
+                  : part,
+              sum,
+            )
+          : sum,
+      0n,
+    );
   const canManage = (e: ExpenseRecord) => canActFor(context, e.payerId);
   const shareAmount = (e: ExpenseRecord, participantId: string) => {
     const split = e.splits.find((s) => s.participantId === participantId);
@@ -691,58 +731,32 @@ export default function ExpenseWorkspace({
     );
   };
   const expenseActions = (e: ExpenseRecord) =>
-    canManage(e) ? (
+    canManage(e) || e.ledgerId ? (
       <div className="actions">
-        <button disabled={!!review} onClick={() => edit(e)}>
-          Editar
-        </button>
-        <button
-          disabled={!!review}
-          onClick={() => {
-            setReview({
-              operation: "void",
-              id: e.id,
-              expectedVersion: e.version,
-            });
-            operationKey.current = crypto.randomUUID();
-            setMessage("");
-          }}
-        >
-          Anular
-        </button>
+        {canManage(e) ? (
+          <>
+            <button disabled={!!review} onClick={() => edit(e)}>
+              Editar
+            </button>
+            <button disabled={!!review} onClick={() => askVoid(e)}>
+              Anular
+            </button>
+          </>
+        ) : null}
+        {e.ledgerId ? (
+          <Link
+            href={`/espacios/${e.ledgerId}/pagos`}
+            aria-label={`Saldos de ${e.description}`}
+          >
+            Saldos
+          </Link>
+        ) : null}
       </div>
     ) : null;
 
-  const itemLines = (e: Pick<ExpenseRecord, "items" | "splits">) => {
-    const lines = itemsOf(e);
-    if (!lines.length) return null;
-    const people = e.splits.map((part) => part.participantId);
-    const shared = lines.some((item) => !item.extra);
-    return (
-      <details className={guide.saved}>
-        <summary>
-          {lines.length === 1 ? "Ver 1 ítem" : `Ver los ${lines.length} ítems`}
-        </summary>
-        <ul className={guide.payerItems}>
-          {lines.map((item, index) => (
-            <li key={index}>
-              <span>
-                <strong>{item.name}</strong>
-                <span>{item.amount}</span>
-              </span>
-              {alone || !shared ? null : (
-                <span>
-                  {item.extra
-                    ? "Según lo que consumió cada uno"
-                    : whoPays(item, people, name)}
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      </details>
-    );
-  };
+  const itemLines = (e: Pick<ExpenseRecord, "items" | "splits">) => (
+    <SavedItems expense={e} name={name} />
+  );
   return (
     <main className="expense-list-page">
       <p
@@ -1328,17 +1342,19 @@ export default function ExpenseWorkspace({
       </section>
       {summary ? (
         <section className="home-trip-totals" aria-label="Totales del espacio">
-          <h2>{loose ? "Total de gastos" : "Total de gastos del espacio"}</h2>
+          <h2>{loose ? "Tu gasto total" : "Total de gastos del espacio"}</h2>
           <div>
             {(["PEN", "USD"] as const).map((currency) => (
               <p key={currency}>
                 <span>{currency}</span>
                 <strong>
                   {formatMoney(
-                    BigInt(
-                      originalTotals?.[currency] ??
-                        summary[currency].totalMinor,
-                    ),
+                    loose
+                      ? ownTotal(currency)
+                      : BigInt(
+                          originalTotals?.[currency] ??
+                            summary[currency].totalMinor,
+                        ),
                     currency,
                   )}
                 </strong>

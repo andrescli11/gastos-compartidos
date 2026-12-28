@@ -5,7 +5,7 @@ declare
   legacy constant uuid:='00000000-0000-4000-8000-000000000001'; v1 text:='scrypt1$'||repeat('a',22)||'$'||repeat('b',86); v2 text:='scrypt1$'||repeat('c',22)||'$'||repeat('d',86);
   admin_link uuid; admin_account uuid; admin_hash text:=md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text);
   ana uuid:=gen_random_uuid(); beto uuid:=gen_random_uuid(); zoe uuid:=gen_random_uuid(); inigo uuid:=gen_random_uuid(); link uuid:=gen_random_uuid();
-  t text[]:=array(select md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text) from generate_series(1,20)); r jsonb; ana_account uuid; beto_account uuid; space uuid; loose uuid; attempt text; n integer; key uuid:=gen_random_uuid();
+  t text[]:=array(select md5(gen_random_uuid()::text)||md5(gen_random_uuid()::text) from generate_series(1,20)); r jsonb; ana_account uuid; beto_account uuid; space uuid; attempt text; n integer; key uuid:=gen_random_uuid();
 begin
   if app_private.username_from('Íñigo  Peña Ríos')<>'inigo_pena' or app_private.username_from('Ana María Ríos Paz')<>'ana_rios' or app_private.username_from('李')<>'usuario'
     then raise exception 'wrong username'; end if;
@@ -66,10 +66,9 @@ begin
   space:=(app_api.space_create_with(t[5],key,'Casa de la playa',array[zoe,inigo])->>'id')::uuid;
   if (app_api.space_create_with(t[5],key,'Casa de la playa',array[zoe,inigo])->>'id')::uuid<>space or (select count(*) from app_private.space_members where trip_id=space)<>3 then raise exception 'wrong members'; end if;
   -- A name of the address book is the same person in a one-off expense.
-  loose:=(app_api.loose_people(t[5],array['zoé luna','Gala Paz'])->>'space')::uuid;
-  if not exists(select 1 from app_private.space_members where trip_id=loose and account_id=zoe) or (select count(*) from app_private.accounts where display_name='Zoé Luna')<>1 then raise exception 'the contact was repeated'; end if;
+  r:=app_api.personal_people(t[5],array['zoé luna','Gala Paz'],2);
+  if r->'people'->>0<>zoe::text or (select count(*) from app_private.accounts where display_name='Zoé Luna')<>1 then raise exception 'the contact was repeated'; end if;
   if not app_api.contact_list(t[5]) @> '[{"name":"Gala Paz","state":"none"}]' then raise exception 'a new name is not a contact'; end if;
-  perform app_api.loose_unnamed(t[5],2);
   if app_api.contact_list(t[5])::text like '%Persona %' then raise exception 'unnamed people are contacts'; end if;
   perform app_api.contact_save(t[5],inigo,'Íñigo Paz',null);
   if not exists(select 1 from app_private.participants where trip_id=space and display_name='Íñigo Paz') then raise exception 'renamed only in the list'; end if;
@@ -86,8 +85,8 @@ begin
   if (select count(*) from app_private.trip t join app_private.access_links l on l.trip_id=t.id where t.space_kind='personal' and l.id =link)<>1 then raise exception 'a user has no Personal space'; end if;
   if app_api.invitation_register(t[11],gen_random_uuid(),'Otra','otra_mas','+51900000105',v1,t[13])->>'invalid'<>'true' or app_api.invitation(t[11]) is not null then raise exception 'invitation used twice'; end if;
   r:=app_api.space_dashboard(t[12],'2026-12-01');
-  if not r->'spaces' @> jsonb_build_array(jsonb_build_object('id',space)) or r->'spaces' @> jsonb_build_array(jsonb_build_object('id',loose)) then raise exception 'wrong spaces for the new user: %',r->'spaces'; end if;
-  if app_private.manages_guest(space,ana_account,zoe) or not app_private.manages_guest(space,ana_account,inigo) or not app_private.manages_guest(loose,ana_account,zoe) then raise exception 'wrong delegation'; end if;
+  if not r->'spaces' @> jsonb_build_array(jsonb_build_object('id',space)) then raise exception 'wrong spaces for the new user: %',r->'spaces'; end if;
+  if app_private.manages_guest(space,ana_account,zoe) or not app_private.manages_guest(space,ana_account,inigo) then raise exception 'wrong delegation'; end if;
   if not app_api.contact_list(t[12]) @> '[{"name":"Ana Ríos","state":"linked","phone":null}]' then raise exception 'the phone of who invites was shown'; end if;
   begin perform app_api.contact_invite(t[5],zoe,t[14]); raise exception 'a user was invited'; exception when insufficient_privilege then null; end;
 

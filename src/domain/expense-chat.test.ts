@@ -21,7 +21,7 @@ const people = [
   { id: "p3", unnamed: true },
 ];
 
-describe("personas de un gasto suelto", () => {
+describe("personas de un gasto repartido", () => {
   it("un nombre nuevo ocupa el lugar de alguien sin nombre", () => {
     expect(
       planGroup(people, { total: 4, names: ["Inés"], removed: [] }, []),

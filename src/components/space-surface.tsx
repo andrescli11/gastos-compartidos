@@ -17,6 +17,8 @@ type Mode = "expenses" | "add" | "payments";
 export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
   const [space, setSpace] = useState<Space | null>(null);
   const [csrf, setCsrf] = useState("");
+  /** Where a shared expense of Personal is listed. */
+  const [home, setHome] = useState<string>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -32,6 +34,14 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
           setError("No tienes acceso a este espacio.");
           return;
         }
+        const personal = dashboard.spaces.find(
+          (item) => item.kind === "personal",
+        );
+        if (selected.loose && mode !== "payments") {
+          window.location.replace(personal ? `/espacios/${personal.id}` : "/");
+          return;
+        }
+        setHome(selected.loose ? personal?.id : undefined);
         setSpace(selected);
         setCsrf(csrfToken);
       })
@@ -42,7 +52,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
         else setError(cause.message);
       });
     return () => controller.abort();
-  }, [id]);
+  }, [id, mode]);
 
   async function changeImage(file: File | null) {
     if (busy) return;
@@ -81,7 +91,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
       spaceName={space.name}
       spaceImage={space.image}
       personal={space.kind === "personal"}
-      loose={space.loose}
+      home={home}
       imageControl={
         space.role !== "participant" && !space.loose ? (
           <SpaceImageControl
@@ -109,7 +119,6 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
           spaceId={id}
           spaceName={space.name}
           personal={space.kind === "personal"}
-          loose={space.loose}
         />
       ) : mode === "payments" ? (
         space.kind === "shared" ? (
@@ -146,7 +155,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
             key={id}
             spaceId={id}
             spaceName={space.name}
-            loose={space.loose}
+            personal={space.kind === "personal"}
           />
         </>
       )}

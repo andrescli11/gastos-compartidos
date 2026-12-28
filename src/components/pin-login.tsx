@@ -1,5 +1,5 @@
 "use client";
-import Image from "next/image";
+import { ReceiptIcon } from "@phosphor-icons/react";
 import {
   useRef,
   useState,
@@ -23,14 +23,10 @@ import styles from "./users.module.css";
 export function AccessPage({ children }: { children: ReactNode }) {
   return (
     <main className={styles.access}>
-      <Image
-        className="trip-logo"
-        src="/images/yacolino.png"
-        alt=""
-        width={64}
-        height={64}
-        priority
-      />
+      {/* Stands in for the logo of the app until there is one. */}
+      <span className={styles.logo} aria-hidden="true">
+        <ReceiptIcon size={34} />
+      </span>
       <h1>Gastos compartidos</h1>
       {children}
     </main>

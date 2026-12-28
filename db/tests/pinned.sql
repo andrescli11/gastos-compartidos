@@ -19,7 +19,8 @@ begin
   -- Only contacts, or people of a shared space, can be added.
   insert into app_private.contacts(owner_id,person_id,name) select a.id,b.id,b.display_name from app_private.accounts a cross join app_private.accounts b where a.id<>b.id on conflict do nothing;
   perform app_api.space_member_add(h->>owner::text,playa,friend,null);
-  loose:=(app_api.loose_people(h->>owner::text,array[]::text[])->>'space')::uuid;
+  insert into app_private.trip(name,space_kind,owner_account_id,loose) values('Personal','shared',owner,true) returning id into loose;
+  perform app_private.add_space_member(loose,owner);
   select id into personal from app_private.trip where owner_account_id=owner and space_kind='personal';
 
   perform app_api.space_pin(h->>owner::text,playa,true);

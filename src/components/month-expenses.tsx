@@ -1,0 +1,400 @@
+"use client";
+import {
+  CaretDoubleDownIcon,
+  CaretDoubleUpIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  FunnelIcon,
+} from "@phosphor-icons/react";
+import Link from "next/link";
+import { Fragment, useEffect, useState } from "react";
+import { formatMoney, type Currency } from "@/domain/money";
+import type { ExpenseRecord } from "@/server/expense-repository";
+import { SavedItems } from "./expense-items";
+import MonthSelect from "./month-select";
+import { currentMonth } from "./space-client";
+import { spaceApi, SpaceError } from "./spaces-home";
+import styles from "./users.module.css";
+
+type MonthExpense = ExpenseRecord & {
+  spaceId: string;
+  spaceName: string;
+  /** The user, as this space knows them. */
+  me: string;
+  /** Whoever pays or shares it, by id. */
+  names: Record<string, string>;
+  canEdit: boolean;
+};
+const currencies = ["PEN", "USD"] as const;
+const plain = (text: string) =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es");
+const day = (value: string) => value.split("-").reverse().join("/");
+const share = (e: MonthExpense) =>
+  BigInt(
+    e.splits.find((part) => part.participantId === e.me)?.amountMinor ?? "0",
+  );
+
+/** Everything the user took part in during a month, whatever its space. */
+export default function MonthExpenses({ initial }: { initial?: string }) {
+  const [month, setMonth] = useState(initial ?? currentMonth);
+  const [expenses, setExpenses] = useState<MonthExpense[] | null>(null);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [search, setSearch] = useState("");
+  const [space, setSpace] = useState("");
+  const [payer, setPayer] = useState("");
+  const [date, setDate] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void spaceApi<{ expenses: MonthExpense[] }>("?detail=" + month, {
+      signal: controller.signal,
+    })
+      .then((data) => setExpenses(data.expenses))
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        if (cause instanceof SpaceError && cause.status === 401)
+          window.location.replace("/entrar");
+        else
+          setError(
+            cause instanceof SpaceError
+              ? cause.message
+              : "No se pudo conectar. Inténtalo de nuevo.",
+          );
+      });
+    return () => controller.abort();
+  }, [month]);
+  function change(value: string) {
+    setMonth(value);
+    setExpenses(null);
+    setError("");
+    setSpace("");
+    setPayer("");
+    setDate("");
+    window.history.replaceState(null, "", `/detalle?mes=${value}`);
+  }
+  const all = expenses ?? [];
+  const spaces = new Map(all.map((e) => [e.spaceId, e.spaceName]));
+  const payers = [...new Set(all.map((e) => e.names[e.payerId]))].sort((a, b) =>
+    a.localeCompare(b, "es"),
+  );
+  const shown = all.filter(
+    (e) =>
+      plain(e.description).includes(plain(search.trim())) &&
+      (!space || e.spaceId === space) &&
+      (!payer || e.names[e.payerId] === payer) &&
+      (!date || e.spentOn === date),
+  );
+  const filters = [search, space, payer, date].filter(Boolean).length;
+  const allOpen = shown.length > 0 && shown.every((e) => open.has(e.id));
+  function toggle(list: MonthExpense[], show: boolean) {
+    setOpen((current) => {
+      const next = new Set(current);
+      for (const { id } of list)
+        if (show) next.add(id);
+        else next.delete(id);
+      return next;
+    });
+  }
+  const total = (currency: Currency) =>
+    shown.reduce(
+      (sum, e) => (e.currency === currency ? sum + share(e) : sum),
+      0n,
+    );
+  const toggler = (e: MonthExpense, view: "desktop" | "mobile") => {
+    const visible = open.has(e.id);
+    const Icon = visible ? CaretDownIcon : CaretRightIcon;
+    return (
+      <button
+        type="button"
+        className="expense-reparto-toggle"
+        aria-label={`${visible ? "Ocultar" : "Mostrar"} reparto de ${e.description}`}
+        aria-expanded={visible}
+        aria-controls={`month-reparto-${view}-${e.id}`}
+        onClick={() => toggle([e], !visible)}
+      >
+        <Icon size={18} aria-hidden="true" />
+        {view === "mobile" ? (
+          <span>{visible ? "Ocultar reparto" : "Mostrar reparto"}</span>
+        ) : null}
+      </button>
+    );
+  };
+  const reparto = (e: MonthExpense) => {
+    return (
+      <>
+        <h4>Reparto · {e.currency}</h4>
+        <dl aria-label={`Reparto de ${e.description}`}>
+          {[...e.splits]
+            .sort(
+              (a, b) =>
+                Number(b.participantId === e.me) -
+                  Number(a.participantId === e.me) ||
+                e.names[a.participantId].localeCompare(
+                  e.names[b.participantId],
+                  "es",
+                  { numeric: true },
+                ),
+            )
+            .map((part) => (
+              <div
+                key={part.participantId}
+                data-self={part.participantId === e.me}
+              >
+                <dt>
+                  {e.names[part.participantId]}
+                  {part.participantId === e.me ? (
+                    <span className="sr-only"> (tú)</span>
+                  ) : null}
+                </dt>
+                <dd>{formatMoney(BigInt(part.amountMinor), e.currency)}</dd>
+              </div>
+            ))}
+        </dl>
+        <SavedItems expense={e} name={(id) => e.names[id]} />
+      </>
+    );
+  };
+  // The space keeps its own rules, so it is changed there.
+  const actions = (e: MonthExpense) => (
+    <div className="actions">
+      {e.canEdit ? (
+        <>
+          <Link
+            href={`/espacios/${e.spaceId}?editar=${e.id}`}
+            aria-label={`Editar ${e.description}`}
+          >
+            Editar
+          </Link>
+          <Link
+            href={`/espacios/${e.spaceId}?anular=${e.id}`}
+            aria-label={`Anular ${e.description}`}
+          >
+            Anular
+          </Link>
+        </>
+      ) : null}
+      <Link
+        href={`/espacios/${e.spaceId}`}
+        aria-label={`Abrir ${e.spaceName}, donde está ${e.description}`}
+      >
+        Abrir espacio
+      </Link>
+    </div>
+  );
+  return (
+    <main className="expense-list-page">
+      <nav aria-label="Ubicación" className={styles.crumbs}>
+        <Link href="/">Inicio</Link> <span aria-hidden="true">›</span>{" "}
+        <span aria-current="page">Detalle de gastos</span>
+      </nav>
+      <section
+        className="settlement home-movements"
+        aria-labelledby="month-title"
+      >
+        <div className="expense-list-heading">
+          <h1 id="month-title" className="month-title">
+            Detalle de gastos
+          </h1>
+          <span className="expense-list-count">
+            {shown.length} {shown.length === 1 ? "gasto" : "gastos"}
+          </span>
+          <button
+            type="button"
+            className="expense-repartos-all"
+            disabled={!shown.length}
+            onClick={() => toggle(shown, !allOpen)}
+          >
+            {allOpen ? (
+              <CaretDoubleUpIcon size={20} aria-hidden="true" />
+            ) : (
+              <CaretDoubleDownIcon size={20} aria-hidden="true" />
+            )}
+            {allOpen ? "Ocultar repartos" : "Mostrar repartos"}
+          </button>
+        </div>
+        <details className="home-filter-panel">
+          <summary aria-label="Buscar y filtrar" title="Buscar y filtrar">
+            <FunnelIcon size={21} aria-hidden="true" />
+            {filters ? (
+              <span className="home-filter-count">
+                <span className="sr-only">Filtros activos: </span>
+                {filters}
+              </span>
+            ) : null}
+          </summary>
+          <div className="filters">
+            <label>
+              <span className="sr-only">Buscar</span>
+              <input
+                placeholder="Buscar por descripción"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </label>
+            <label>
+              Espacio
+              <select
+                aria-label="Espacio"
+                value={space}
+                onChange={(event) => setSpace(event.target.value)}
+              >
+                <option value="">Todos</option>
+                {[...spaces].map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Pagador
+              <select
+                aria-label="Pagador"
+                value={payer}
+                onChange={(event) => setPayer(event.target.value)}
+              >
+                <option value="">Todos</option>
+                {payers.map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Fecha
+              <input
+                type="date"
+                value={date}
+                onChange={(event) => setDate(event.target.value)}
+              />
+            </label>
+          </div>
+        </details>
+        <div className="month-choice">
+          <MonthSelect value={month} onChange={change} />
+        </div>
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : !expenses ? (
+          <p role="status">Cargando gastos…</p>
+        ) : !all.length ? (
+          <p>Sin gastos en este mes.</p>
+        ) : !shown.length ? (
+          <p>No hay gastos con estos filtros.</p>
+        ) : (
+          <>
+            <div
+              className="expense-table-wrap"
+              role="region"
+              aria-label="Tabla de gastos"
+              tabIndex={0}
+            >
+              <table className="expense-table">
+                <thead>
+                  <tr>
+                    <th scope="col" className="expense-reparto-column">
+                      Reparto
+                    </th>
+                    <th scope="col">Descripción</th>
+                    <th scope="col">Fecha</th>
+                    <th scope="col">Espacio</th>
+                    <th scope="col">Pagado por</th>
+                    <th scope="col" className="expense-money">
+                      Tu parte
+                    </th>
+                    <th scope="col" className="expense-money">
+                      Total
+                    </th>
+                    <th scope="col">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((e) => (
+                    <Fragment key={e.id}>
+                      <tr>
+                        <td className="expense-reparto-column">
+                          {toggler(e, "desktop")}
+                        </td>
+                        <th scope="row">
+                          <h3>{e.description}</h3>
+                        </th>
+                        <td className="expense-date">
+                          <time dateTime={e.spentOn}>{day(e.spentOn)}</time>
+                        </td>
+                        <td>{e.spaceName}</td>
+                        <td>{e.names[e.payerId]}</td>
+                        <td className="expense-money">
+                          <strong>{formatMoney(share(e), e.currency)}</strong>
+                        </td>
+                        <td className="expense-money">
+                          {formatMoney(BigInt(e.amountMinor), e.currency)}
+                        </td>
+                        <td>{actions(e)}</td>
+                      </tr>
+                      <tr
+                        id={`month-reparto-desktop-${e.id}`}
+                        className="expense-reparto-row"
+                        hidden={!open.has(e.id)}
+                      >
+                        <td colSpan={8}>
+                          <div className="expense-reparto-mobile">
+                            {reparto(e)}
+                          </div>
+                        </td>
+                      </tr>
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="expense-mobile">
+              {shown.map((e) => (
+                <article className="expense-card" key={e.id}>
+                  <div>
+                    <h3>{e.description}</h3>
+                    <p>
+                      <time dateTime={e.spentOn}>{day(e.spentOn)}</time> · Pagó{" "}
+                      {e.names[e.payerId]} · {e.spaceName}
+                    </p>
+                    <strong>
+                      Tu parte {formatMoney(share(e), e.currency)}
+                    </strong>
+                    {e.splits.length > 1 ? (
+                      <p>
+                        Total {formatMoney(BigInt(e.amountMinor), e.currency)}
+                      </p>
+                    ) : null}
+                  </div>
+                  {toggler(e, "mobile")}
+                  <div
+                    id={`month-reparto-mobile-${e.id}`}
+                    className="expense-reparto-mobile"
+                    hidden={!open.has(e.id)}
+                  >
+                    {reparto(e)}
+                  </div>
+                  {actions(e)}
+                </article>
+              ))}
+            </div>
+            <section
+              className="home-trip-totals"
+              aria-label="Total de tus gastos"
+            >
+              <h2>
+                {filters ? "Tu gasto con estos filtros" : "Tu gasto del mes"}
+              </h2>
+              <div>
+                {currencies.map((currency) => (
+                  <p key={currency}>
+                    <span>{currency}</span>
+                    <strong>{formatMoney(total(currency), currency)}</strong>
+                  </p>
+                ))}
+              </div>
+            </section>
+          </>
+        )}
+      </section>
+    </main>
+  );
+}

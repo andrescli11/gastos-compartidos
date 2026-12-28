@@ -401,3 +401,14 @@
   gap: 0 8px;
   margin: 8px 0;
 }
+.logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border: 1px dashed #839580;
+  border-radius: 50%;
+  background: #e9eddf;
+  color: #234b35;
+}

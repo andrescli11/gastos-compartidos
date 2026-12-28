@@ -5,6 +5,8 @@ export type SessionContext = {
   participantId: string | null;
   /** managed: no access of their own; the space owner acts on their behalf. */
   participants: { id: string; displayName: string; managed?: boolean }[];
+  /** Its owner, and whoever an expense is or can be shared with. */
+  personal?: boolean;
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function isUuid(v: unknown): v is string {
@@ -106,6 +108,7 @@ export class AccessRepository {
         role: v.role as SessionContext["role"],
         participantId: v.participantId as string | null,
         participants,
+        ...(v.personal === true ? { personal: true } : {}),
       };
     } catch (e) {
       return failure(e);

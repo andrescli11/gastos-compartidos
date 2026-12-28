@@ -2,15 +2,13 @@
 import { MinusIcon, PlusIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import type { Session } from "./expense-row";
-import { usersApi } from "./users-client";
-import type { Contact } from "./users-types";
 import styles from "./expense-entry.module.css";
 
 export const LOOSE_MAX = 50;
 /** The ledger gives this name to whoever has none. */
 export const unnamed = (name: string) => /^Persona \d+$/.test(name);
 
-/** How many share a one-off expense. Their names are optional. */
+/** How many share an expense of Personal. Their names are optional. */
 export default function LoosePeople({
   people,
   chosen,
@@ -20,7 +18,7 @@ export default function LoosePeople({
   onCount,
   onName,
 }: {
-  /** Everyone used before, without the person who writes. */
+  /** Contacts and people of other expenses, without the person who writes. */
   people: Session["participants"];
   chosen: string[];
   /** Includes the person who writes. */
@@ -32,30 +30,19 @@ export default function LoosePeople({
   onName: (id: string, name: string) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const [contacts, setContacts] = useState<Contact[] | null>(null);
   /** Only suggestions: the names can always be typed. */
-  async function suggest() {
-    if (contacts) return;
-    setContacts([]);
-    try {
-      setContacts(
-        (await usersApi<{ contacts: Contact[] }>("/api/contacts")).contacts,
-      );
-    } catch {}
-  }
   const names = new Set(
-    [
-      ...people
-        .filter((person) => !chosen.includes(person.id))
-        .map((person) => person.displayName),
-      ...(contacts ?? []).map((contact) => contact.name),
-    ].filter(
-      (name) =>
-        !unnamed(name) &&
-        !people.some(
-          (person) => chosen.includes(person.id) && person.displayName === name,
-        ),
-    ),
+    people
+      .filter((person) => !chosen.includes(person.id))
+      .map((person) => person.displayName)
+      .filter(
+        (name) =>
+          !unnamed(name) &&
+          !people.some(
+            (person) =>
+              chosen.includes(person.id) && person.displayName === name,
+          ),
+      ),
   );
   function type(text: string) {
     setDraft(text);
@@ -121,7 +108,6 @@ export default function LoosePeople({
                 maxLength={100}
                 disabled={disabled}
                 defaultValue={saved}
-                onFocus={() => void suggest()}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter") return;
                   event.preventDefault();
