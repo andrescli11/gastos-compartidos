@@ -43,6 +43,9 @@ jobs:
         if: always() && steps.browser.outcome == 'success'
       - run: npm audit --audit-level=high
         if: always() && steps.dependencies.outcome == 'success'
+      - name: Show synthetic browser failure context
+        if: always() && steps.e2e.outcome == 'failure'
+        run: find test-results -name error-context.md -exec cat {} +
       - name: Preserve synthetic browser failure context
         if: always() && steps.e2e.outcome == 'failure'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
