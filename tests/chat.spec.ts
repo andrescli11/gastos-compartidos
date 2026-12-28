@@ -184,16 +184,22 @@ test("una boleta se confirma por pasos y cada ítem lo paga quien corresponde", 
   await expect(dish).toHaveAttribute("aria-expanded", "true");
   await expect(dish).toContainText("Señalado en la boleta");
   const people = page.getByRole("group", { name: "Quiénes pagan Ceviche" });
-  const everybody = people.getByRole("checkbox", {
-    name: "Todos",
-    exact: true,
-  });
-  await everybody.uncheck();
+  const everybody = people.getByRole("button", { name: "Todos", exact: true });
+  const nobody = people.getByRole("button", { name: "Ninguno", exact: true });
+  await expect(people.getByText("2 de 2 personas")).toBeVisible();
+  await expect(everybody).toHaveAttribute("aria-disabled", "true");
+  await nobody.click();
+  await expect(nobody).toBeFocused();
+  await expect(people.getByText("0 de 2 personas")).toBeVisible();
+  await everybody.click();
+  await expect(people.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await nobody.press("Enter");
   await expect(page.getByText("Elige al menos una persona")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Continuar", exact: true }),
   ).toBeDisabled();
   await people.getByRole("checkbox", { name: "Tú", exact: true }).check();
+  await expect(people.getByText("1 de 2 personas")).toBeVisible();
   await expect(page.getByText("1 persona: S/ 40.00")).toBeVisible();
   await press(page, "Siguiente ítem");
   await expect(dish).toHaveAttribute("aria-expanded", "false");

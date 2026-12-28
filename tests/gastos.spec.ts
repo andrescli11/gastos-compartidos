@@ -1009,8 +1009,8 @@ test("un gasto con ítems muestra quién paga cada uno y se corrige al editar", 
   await page.getByRole("button", { name: /^Ceviche/ }).click();
   await page
     .getByRole("group", { name: "Quiénes pagan Ceviche" })
-    .getByRole("checkbox", { name: "Todos", exact: true })
-    .check();
+    .getByRole("button", { name: "Todos", exact: true })
+    .click();
   await save.click();
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
   await expect(page.getByText("Gasto guardado.")).toBeVisible();

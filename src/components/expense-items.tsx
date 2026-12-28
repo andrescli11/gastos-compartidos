@@ -192,29 +192,34 @@ export function Chip({
     </label>
   );
 }
-/** People to choose from; «Todos» also empties it, to choose only a few. */
+/** People to choose from, one by one. */
 export function PeopleChips({
   everyone,
   chosen,
   name,
   disabled,
+  all = true,
   onChange,
 }: {
   everyone: string[];
   chosen: string[];
   name: (id: string) => string;
   disabled?: boolean;
+  /** Whether everybody can be chosen from here at once. */
+  all?: boolean;
   onChange: (ids: string[]) => void;
 }) {
   return (
     <div className={styles.chips}>
-      <Chip
-        checked={chosen.length === everyone.length}
-        disabled={disabled}
-        onChange={(on) => onChange(on ? everyone : [])}
-      >
-        Todos
-      </Chip>
+      {all ? (
+        <Chip
+          checked={chosen.length === everyone.length}
+          disabled={disabled}
+          onChange={(on) => onChange(on ? everyone : [])}
+        >
+          Todos
+        </Chip>
+      ) : null}
       {everyone.map((id) => (
         <Chip
           key={id}
@@ -230,6 +235,49 @@ export function PeopleChips({
         >
           {name(id)}
         </Chip>
+      ))}
+    </div>
+  );
+}
+
+/** How many are chosen, with everybody and nobody one press away. */
+function AllOrNone({
+  everyone,
+  chosen,
+  disabled,
+  onChange,
+}: {
+  everyone: string[];
+  chosen: string[];
+  disabled?: boolean;
+  onChange: (ids: string[]) => void;
+}) {
+  return (
+    <div className={styles.allOrNone}>
+      <span>
+        <strong>
+          {chosen.length} de {everyone.length}
+        </strong>{" "}
+        {everyone.length === 1 ? "persona" : "personas"}
+      </span>
+      {(
+        [
+          ["Todos", everyone],
+          ["Ninguno", []],
+        ] as const
+      ).map(([label, ids]) => (
+        // Not `disabled`: the focus would be lost on pressing it.
+        <button
+          key={label}
+          type="button"
+          disabled={disabled}
+          aria-disabled={chosen.length === ids.length}
+          onClick={() => {
+            if (chosen.length !== ids.length) onChange([...ids]);
+          }}
+        >
+          {label}
+        </button>
       ))}
     </div>
   );
@@ -364,14 +412,21 @@ export function ItemPayers({
                   aria-label={`Quiénes pagan ${item.name}`}
                   className={styles.picker}
                 >
+                  <AllOrNone
+                    everyone={everyone}
+                    chosen={people}
+                    disabled={disabled}
+                    onChange={(ids) => pick(at, ids)}
+                  />
                   <PeopleChips
                     everyone={everyone}
                     chosen={people}
                     name={name}
                     disabled={disabled}
+                    all={false}
                     onChange={(ids) => pick(at, ids)}
                   />
-                  <p role="status">
+                  <p role="status" data-missing={!people.length}>
                     {people.length
                       ? people.length > 1
                         ? `Entre ${people.length}: ${format(each(value, people.length))} cada uno`

@@ -484,6 +484,41 @@ button.payerRow.payerRow.payerRow.payerRow:focus-visible {
   gap: 12px;
   padding: 12px 10px;
 }
+.allOrNone {
+  display: flex;
+  align-items: center;
+  margin: -6px 0;
+  font-size: 15px;
+}
+.allOrNone > span {
+  flex: 1;
+}
+.allOrNone.allOrNone.allOrNone.allOrNone button {
+  position: relative;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: #234b35;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.allOrNone.allOrNone.allOrNone.allOrNone button[aria-disabled="true"] {
+  color: #66736b;
+  font-weight: 400;
+  text-decoration: none;
+  cursor: default;
+}
+.allOrNone button:last-child::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 13px;
+  bottom: 13px;
+  border-left: 1px solid #cdd6c6;
+}
 .payer {
   flex: 1;
   min-width: 0;
