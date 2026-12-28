@@ -134,18 +134,44 @@
 .card {
   display: flex;
   align-items: center;
-  gap: 12px;
   background: #e5ead9;
   border-radius: 7px;
   height: 64px;
-  padding: 10px 14px;
-  text-decoration: none;
+  padding-right: 6px;
   min-width: 0;
+}
+.card a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  padding: 10px 0 10px 14px;
+  text-decoration: none;
+}
+.page .pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #45584e;
+}
+.page .pin:hover {
+  background: #cfdabf;
+}
+.page .pin[aria-pressed="true"] {
+  color: #234b35;
 }
 .card:hover {
   background: #dbe4cf;
 }
-.card > span:last-child {
+.card a > span:last-child {
   display: grid;
   min-width: 0;
 }

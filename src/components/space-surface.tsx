@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import ExpenseWorkspace from "./expense-workspace";
 import ImportWorkspace from "./import-workspace";
+import { unnamed } from "./loose-people";
 import PaymentWorkspace from "./payment-workspace";
 import TripShell from "./trip-shell";
 import { currentMonth } from "./space-client";
@@ -100,6 +101,10 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
       setBusy(false);
     }
   }
+  // «Persona 2» only stands for somebody of a one-off expense.
+  const available = (people ?? []).filter(
+    (person) => !person.member && !(person.guest && unnamed(person.name)),
+  );
   if (!space)
     return (
       <main>
@@ -173,7 +178,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
                     </li>
                   ))}
               </ul>
-              {people.some((person) => !person.member) && (
+              {available.length > 0 && (
                 <form
                   onChange={() => {
                     submitKey.current = null;
@@ -184,13 +189,11 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
                     Persona existente{" "}
                     <select name="person" required defaultValue="">
                       <option value="">Seleccionar</option>
-                      {people
-                        .filter((person) => !person.member)
-                        .map((person) => (
-                          <option key={person.id} value={person.id}>
-                            {person.name}
-                          </option>
-                        ))}
+                      {available.map((person) => (
+                        <option key={person.id} value={person.id}>
+                          {person.name}
+                        </option>
+                      ))}
                     </select>
                   </label>
                   <button disabled={busy}>Agregar al espacio</button>

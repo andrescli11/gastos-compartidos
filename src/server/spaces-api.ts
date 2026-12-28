@@ -41,6 +41,11 @@ const command = z.discriminatedUnion("operation", [
     data: z.base64().max(87384).nullable(),
   }),
   z.strictObject({
+    operation: z.literal("pin"),
+    space: id,
+    pinned: z.boolean(),
+  }),
+  z.strictObject({
     operation: z.literal("loose"),
     /** Without access; PostgreSQL reuses the ones it already has. */
     names: z.array(z.string().trim().min(1).max(100)).max(30),
@@ -175,6 +180,14 @@ export async function spacesApi(request: Request) {
               hash,
               input.names,
             ]),
+      );
+    if (input.operation === "pin")
+      return jsonResponse(
+        await rpc("select app_api.space_pin($1,$2,$3) as result", [
+          hash,
+          input.space,
+          input.pinned,
+        ]),
       );
     if (input.operation === "image")
       return jsonResponse(

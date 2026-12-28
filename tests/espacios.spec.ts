@@ -105,6 +105,70 @@ test("las listas cortas no necesitan controles de expansión", async ({
   ).toHaveCount(0);
 });
 
+test("un espacio fijado va primero y siempre se ve", async ({ page }) => {
+  // So low that no space fits by itself.
+  await page.setViewportSize({ width: 390, height: 420 });
+  let pinned: string[] = [];
+  const commands: unknown[] = [];
+  await page.route("**/api/spaces**", (route) => {
+    if (route.request().method() === "POST") {
+      const command = route.request().postDataJSON();
+      commands.push(command);
+      pinned = command.pinned
+        ? [...pinned, command.space]
+        : pinned.filter((id) => id !== command.space);
+      return route.fulfill({ json: { pinned: command.pinned } });
+    }
+    const listed = spaces.map((space) => ({
+      ...space,
+      pinned: pinned.includes(space.id),
+    }));
+    return route.fulfill({
+      json: {
+        dashboard: {
+          spaces: [
+            ...listed.filter((space) => space.pinned),
+            ...listed.filter((space) => !space.pinned),
+          ],
+          balances,
+          admin: false,
+          displayName: "Fixture",
+          expenses: [],
+        },
+        csrfToken: "a".repeat(43),
+      },
+    });
+  });
+  await page.goto("/");
+  const cards = page.getByRole("link", { name: /(Compartido|Privado)$/ });
+  await expect(cards).toHaveCount(0);
+  await page.getByRole("button", { name: "Mostrar espacios" }).click();
+  for (const name of ["Casa", "Espacio 7"]) {
+    const button = page.getByRole("button", { name: `Fijar ${name}` });
+    await expect(button).toHaveAttribute("aria-pressed", "false");
+    await button.click();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(button).toBeFocused();
+  }
+  await page.getByRole("button", { name: "Mostrar menos espacios" }).click();
+  await expect(cards).toHaveText(["CCasaCompartido", "EEspacio 7Compartido"]);
+  await page.getByRole("button", { name: "Fijar Casa" }).press("Enter");
+  await expect(cards).toHaveText(["EEspacio 7Compartido"]);
+  expect(commands).toEqual([
+    { operation: "pin", space: spaces[2].id, pinned: true },
+    { operation: "pin", space: spaces[7].id, pinned: true },
+    { operation: "pin", space: spaces[2].id, pinned: false },
+  ]);
+  // The expense still starts in Personal.
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ status: 503, json: { error: "Sin servicio" } }),
+  );
+  await page.getByRole("button", { name: "Ingresar gasto" }).click();
+  await expect(page.getByLabel("Espacio", { exact: true })).toHaveValue(
+    spaces[0].id,
+  );
+});
+
 const own = "40000000-0000-4000-8000-000000000001";
 const guest = "40000000-0000-4000-8000-000000000002";
 const friend = "40000000-0000-4000-8000-000000000003";
@@ -230,7 +294,13 @@ test("quien creó el espacio agrega personas y registra sus gastos, no los de ot
     }
     return route.fulfill({
       json: new URL(route.request().url()).searchParams.has("space")
-        ? { people: [] }
+        ? {
+            people: [
+              { id: own, name: "Dueña", member: true, guest: false },
+              { id: guest, name: "Inés", member: false, guest: true },
+              { id: friend, name: "Persona 2", member: false, guest: true },
+            ],
+          }
         : home(),
     });
   });
@@ -259,6 +329,10 @@ test("quien creó el espacio agrega personas y registra sus gastos, no los de ot
   await page
     .getByRole("button", { name: "Participantes", exact: true })
     .click();
+  // Whoever has no name belongs to a one-off expense, not to a space.
+  await expect(
+    page.getByLabel("Persona existente").locator("option"),
+  ).toHaveText(["Seleccionar", "Inés"]);
   await page.getByLabel("Participante sin acceso").fill("Invitada dos");
   await page
     .getByRole("button", { name: "Agregar participante", exact: true })
