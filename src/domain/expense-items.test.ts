@@ -93,7 +93,7 @@ describe("ítems de un gasto", () => {
       expect(total(items)).toBe(expected);
       for (const share of itemShares(items))
         expect(
-          itemDetail(items, share.participantId).reduce(
+          itemDetail(items, share.participantId, share.amountMinor).reduce(
             (sum, line) => sum + line.amountMinor,
             0n,
           ),
@@ -160,5 +160,27 @@ describe("ítems de un gasto", () => {
     expect(settledItems([everyoneItem("x", "-3.00")], all)).toBeNull();
     expect(settledItems([everyoneItem("", "3.00")], all)).toBeNull();
     expect(each(7500n, 8)).toBe(938n);
+  });
+  it("acepta el redondeo a favor de cualquiera, pero no otro reparto", () => {
+    // The same person has another id in each place where the expense is seen.
+    const items = [item("Cena", "1000", all.slice(0, 3))];
+    const part = (...amounts: string[]) =>
+      amounts.map((amountMinor, index) => ({
+        participantId: all[index],
+        amountMinor,
+      }));
+    for (const amounts of [
+      ["334", "333", "333"],
+      ["333", "334", "333"],
+      ["333", "333", "334"],
+      ["330", "330", "340"],
+    ])
+      expect(validItems(items, "1000", part(...amounts))).toBe(true);
+    for (const amounts of [
+      ["333", "333", "333"],
+      ["350", "325", "325"],
+      ["500", "250", "250"],
+    ])
+      expect(validItems(items, "1000", part(...amounts))).toBe(false);
   });
 });

@@ -22,7 +22,7 @@ export default function Home() {
   let error = "";
   let splits: ReturnType<typeof equalSplit> = [];
   try {
-    splits = equalSplit(parseMoney(amount), selected);
+    splits = equalSplit(parseMoney(amount), selected, payerId);
   } catch (cause) {
     error = cause instanceof Error ? cause.message : "Revisa el reparto.";
   }
@@ -139,9 +139,8 @@ export default function Home() {
                   <strong>{formatMoney(parseMoney(amount), currency)}</strong>
                 </div>
                 <p className="hint">
-                  Los céntimos restantes se asignan por identificador de
-                  participante, en orden estable. El reparto siempre suma el
-                  total.
+                  Todos pagan lo mismo. Si sobran céntimos, los asume quien
+                  pagó. El reparto siempre suma el total.
                 </p>
               </>
             )}

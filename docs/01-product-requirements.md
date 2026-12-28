@@ -81,7 +81,7 @@ Campos mínimos: descripción, fecha, importe, moneda, pagador y uno o más part
 2. Todo gasto tiene exactamente una moneda: PEN o USD.
 3. Todo gasto tiene exactamente un pagador y al menos un beneficiario.
 4. Las partes deben sumar exactamente el importe del gasto.
-5. En reparto igual, cualquier centavo residual se asigna de manera determinista y visible.
+5. Quienes consumieron lo mismo pagan lo mismo siempre que sea posible; la diferencia de céntimos se asigna de manera determinista y visible (ADR045).
 6. Cada beneficiario debe recibir al menos un céntimo. Si el importe en céntimos es menor que el número de beneficiarios, se debe reducir la selección o usar un gasto distinto; no se crean partes de cero.
 7. Un participante solo gestiona gastos cuyo `payer` es él; el administrador gestiona cualquiera.
 8. Los pagos pendientes no modifican saldos. Solo los pagos confirmados lo hacen.

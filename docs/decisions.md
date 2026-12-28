@@ -338,7 +338,7 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 **Reparto por mensaje:** el modelo devuelve solo los ítems que cambian y la app los aplica sobre el borrador; antes reescribía el reparto completo y a veces perdía lo elegido a mano. Los cambiados se señalan como «Actualizado» y se pide confirmar. Si nombra a alguien que no está en el gasto, el ítem queda sin personas y no se puede seguir hasta elegirlas. La cantidad de personas solo cambia si el mensaje la dice, aunque la boleta imprima otra. La app traduce «Persona 4» antes de enviar el mensaje, porque el modelo solo conoce códigos. Las marcas de la boleta no se envían si el mensaje no habla de ellas: «el ceviche» incluía otros platos marcados. Con el modelo real, los mensajes combinados pasaron de 35 a 44 aciertos en 45, y los demás quedaron en 100 de 100. Puede equivocarse: la lista se revisa antes de seguir.
 
-**Cálculo:** la app calcula con céntimos enteros; el modelo no reparte. Propina, servicio y descuento se reparten en proporción a lo que consumió cada uno. Los céntimos sobrantes se asignan al final por el mayor resto, así que las partes suman siempre el total. Los toques en los controles no consultan al modelo.
+**Cálculo:** la app calcula con céntimos enteros; el modelo no reparte. Propina, servicio y descuento se reparten en proporción a lo que consumió cada uno. Los céntimos sobrantes se asignan al final (desde ADR045, según su regla), así que las partes suman siempre el total. Los toques en los controles no consultan al modelo.
 
 **Datos:** `expenses.items` guarda nombre, importe y quiénes pagan cada ítem. Es opcional. PostgreSQL exige que sumen el importe del gasto y que sus personas estén en el reparto. El reparto oficial sigue siendo `expense_splits`: saldos y liquidación no leen los ítems. Los ven las mismas personas que ven el gasto. Un ítem sin personas es propina o descuento o, si ninguno tiene, un detalle informativo. Una edición sin ítems los quita.
 
@@ -423,3 +423,19 @@ Se llama «Organizador» para no confundirlo con la cuenta «Administrador», qu
 **Detalle del mes:** deja de ser una ventana y es una página como la lista de un espacio: fecha, pagador, espacio, mi parte y el total, reparto, ítems, filtros y totales. Editar y Anular abren el gasto en su espacio, donde se aplican sus reglas.
 
 **Migración y rollback:** `20261230000000_personal_sharing.sql` da a cada gasto suelto su propio libro, con las mismas personas, importes e historial; si cambia algún saldo o hay pagos en ese libro, aborta sin cambios. El libro anterior queda vacío y sin uso. Debe aplicarse junto con la publicación: la app anterior funciona con ella, salvo «Gasto suelto con otras personas», que deja de guardar. Conviene corregir hacia adelante.
+
+## ADR045 — Quienes consumieron lo mismo pagan lo mismo
+
+**Decisión del propietario:** al repartir por ítem o en partes iguales, dos personas con el mismo consumo no deben quedar con céntimos de diferencia. Se usa la primera opción que sume exactamente el total:
+
+1. Si el reparto ya es exacto, no se toca.
+2. Importes en múltiplos de 0.10, iguales para quienes consumieron lo mismo, incluido quien pagó, sin mover a nadie más de 0.10.
+3. Lo mismo, al céntimo.
+4. Al céntimo, y quien pagó asume la diferencia.
+5. Si tampoco se puede, porque quien pagó no participa, los céntimos se reparten por el mayor resto, como antes.
+
+Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie que consumió menos paga más que otro, salvo la diferencia de quien pagó. Cambiar de pagador recalcula el reparto. No se tocan los importes escritos a mano ni los que alguien dijo en el asistente.
+
+**Validación:** la app acepta ítems cuyo reparto se aleje de lo consumido hasta 10 céntimos por persona, o un céntimo por participante si son más de 10, y siempre exige la suma exacta. Exigir el céntimo exacto bloqueaba Personal: el desempate dependía de los identificadores, que allí son otros. PostgreSQL ya exige la suma y las personas.
+
+**Datos:** sin migración. Los gastos guardados conservan su reparto hasta que se editen.

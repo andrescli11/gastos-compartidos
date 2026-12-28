@@ -79,6 +79,7 @@ export const decimal = (minor: bigint) =>
 function shareAmounts(
   total: string,
   parts: { amount: string | null; people: string[] }[],
+  payerId?: string,
 ) {
   const shares = new Map<string, bigint>();
   const ids = [...new Set(parts.flatMap((part) => part.people))];
@@ -91,7 +92,11 @@ function shareAmounts(
       parseMoney(total) -
       known.reduce<bigint>((sum, amount) => sum + (amount ?? 0n), 0n);
     parts.forEach((part, index) => {
-      for (const share of equalSplit(known[index] ?? rest, part.people))
+      for (const share of equalSplit(
+        known[index] ?? rest,
+        part.people,
+        payerId,
+      ))
         shares.set(
           share.participantId,
           (shares.get(share.participantId) ?? 0n) + share.amountMinor,
@@ -120,6 +125,7 @@ export function partShares(
   total: string,
   given: ChatPart[],
   everyone: string[],
+  payerId?: string,
 ): { beneficiaries: string[]; customAmounts: Record<string, string> | null } {
   const parts = given
     .map((part) => ({
@@ -136,21 +142,23 @@ export function partShares(
     (parts[0].amount !== null && !sameMoney(parts[0].amount, total));
   return {
     beneficiaries,
-    customAmounts: custom ? shareAmounts(total, parts) : null,
+    customAmounts: custom ? shareAmounts(total, parts, payerId) : null,
   };
 }
 /** Who pays and how much, by items or by parts. */
 export function chatShares(
-  expense: Pick<ChatExpense, "amount" | "items" | "byItem" | "parts">,
+  expense: Pick<ChatExpense, "amount" | "items" | "byItem" | "parts"> & {
+    payerId?: string;
+  },
   everyone: string[],
 ): { beneficiaries: string[]; customAmounts: Record<string, string> | null } {
   if (!expense.byItem)
-    return partShares(expense.amount, expense.parts, everyone);
+    return partShares(expense.amount, expense.parts, everyone, expense.payerId);
   const saved = settledItems(expense.items, everyone);
   // Items that do not explain the total say nothing about what each one pays.
   const shares =
     saved && signed(expense.amount) === itemsTotal(saved)
-      ? itemShares(saved)
+      ? itemShares(saved, expense.payerId)
       : [];
   const beneficiaries = everyone.filter((id) =>
     expense.items.some(

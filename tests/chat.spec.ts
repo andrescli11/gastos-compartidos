@@ -45,11 +45,12 @@ async function open(
   page: Page,
   replies: (ChatReply | { status: number; error: string })[],
   enabled = true,
+  members: object = session,
 ) {
   const turns: ChatRequest[] = [];
   const commands: Record<string, never>[] = [];
   let rows: { id: string }[] = [];
-  await page.route("**/api/session", (r) => r.fulfill({ json: session }));
+  await page.route("**/api/session", (r) => r.fulfill({ json: members }));
   await page.route("**/api/chat", (r) => {
     if (r.request().method() === "GET") return r.fulfill({ json: { enabled } });
     turns.push(r.request().postDataJSON());
@@ -122,7 +123,8 @@ test("el asistente avisa, pregunta solo lo que falta y guarda al agregar", async
   const heading = page.getByRole("heading", { name: "Listo. ¿Lo agrego así?" });
   await expect(heading).toBeVisible();
   await expect(heading).toBeFocused();
-  await expect(page.getByText("S/ 40.00 o 40.01 cada uno")).toBeVisible();
+  for (const amount of ["S/ 40.01", "S/ 40.00"])
+    await expect(page.getByText(amount, { exact: true })).toBeVisible();
   // What was chosen by hand reaches the assistant with the next message.
   await say(page, "Quita el hotel");
   await expect.poll(() => turns.length).toBe(2);
@@ -647,4 +649,78 @@ test("escribir de quién es un ítem lo cambia en la lista y conserva lo elegido
   await expect(
     page.getByRole("heading", { name: "Todo listo. Revisa y agrega" }),
   ).toBeVisible();
+});
+
+const table = {
+  ...session,
+  participants: "Ana Bruno Carla Diego Elsa Fidel Gala Hugo"
+    .split(" ")
+    .map((displayName, index) => ({
+      id: `10000000-0000-4000-8000-00000000000${"abcdef12"[index]}`,
+      displayName,
+      ...(index ? { managed: true } : {}),
+    })),
+};
+type Saved = { splits: { participantId: string; amountMinor: string }[] }[];
+test("quienes consumieron lo mismo pagan igual, sin céntimos de diferencia", async ({
+  page,
+}) => {
+  const six = table.participants.slice(0, 6).map((person) => person.id);
+  const { commands } = await open(
+    page,
+    [
+      {
+        reply: "Listo",
+        expenses: [
+          {
+            ...lunch,
+            amount: "1309.00",
+            byItem: true,
+            parts: [],
+            items: [
+              dish("Para todos", "991.00"),
+              { ...dish("Para seis", "318.00"), who: "ONLY", people: six },
+            ],
+            told: { payer: true, split: true },
+          },
+        ],
+      },
+    ],
+    true,
+    table,
+  );
+  await accept(page);
+  await say(page, "Almuerzo de 8");
+  await press(page, "Empezar");
+  for (let step = 0; step < 3; step++) await press(page, "Sí, está bien");
+  await expect(page.getByText("S/ 176.90 cada uno")).toBeVisible();
+  await expect(page.getByText("S/ 123.80 cada uno")).toBeVisible();
+  await expect(page.getByText(/^Ajustado unos céntimos/)).toBeVisible();
+  await press(page, "Agregar gasto");
+  await expect.poll(() => commands.length).toBe(2);
+  const [{ splits }] = commands[0].rows as unknown as Saved;
+  expect(
+    table.participants.map(
+      ({ id }) => splits.find((part) => part.participantId === id)?.amountMinor,
+    ),
+  ).toEqual([...six.map(() => "17690"), "12380", "12380"]);
+});
+test("la diferencia de céntimos sigue a quien pagó", async ({ page }) => {
+  const { commands } = await open(page, [], true, {
+    ...table,
+    participants: table.participants.slice(0, 3),
+  });
+  await choose(page, "Manual");
+  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Cena");
+  await page.getByLabel("Importe gasto 1", { exact: true }).fill("100");
+  await page.getByLabel("Pagado por gasto 1").selectOption({ label: "Carla" });
+  await press(page, "Revisar y agregar");
+  await press(page, "Confirmar");
+  await expect.poll(() => commands.length).toBe(2);
+  const [{ splits }] = commands[0].rows as unknown as Saved;
+  expect(splits.map((part) => part.amountMinor)).toEqual([
+    "3333",
+    "3333",
+    "3334",
+  ]);
 });

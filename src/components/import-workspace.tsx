@@ -290,7 +290,11 @@ export default function ImportWorkspace({
                   return {
                     ...row,
                     ...values,
-                    splits: equalParts(row.beneficiaries, values.amountText),
+                    splits: equalParts(
+                      row.beneficiaries,
+                      values.amountText,
+                      row.payerId,
+                    ),
                   };
                 })
               : [manualExpense(start)],
@@ -411,9 +415,12 @@ export default function ImportWorkspace({
               ? { byItem: false, parts: undefined, among: undefined }
               : {}),
         };
-        return next.payerId && next.beneficiaries.length
-          ? { ...next, notes: [] }
-          : next;
+        // The cents left over follow whoever paid.
+        const settled =
+          session && "payerId" in values ? recalculate(next, session) : next;
+        return settled.payerId && settled.beneficiaries.length
+          ? { ...settled, notes: [] }
+          : settled;
       }),
     );
     setDirty(true);
@@ -465,7 +472,13 @@ export default function ImportWorkspace({
                   participantId: now(part.participantId),
                 }))
                 .filter((part) => next.includes(part.participantId))
-            : equalParts(beneficiaries, row.amountText),
+            : equalParts(
+                beneficiaries,
+                row.amountText,
+                !payerId || next.includes(payerId)
+                  ? payerId
+                  : (known.participantId ?? ""),
+              ),
           reviewed: false,
           keepBoth: false,
         };
@@ -824,7 +837,7 @@ export default function ImportWorkspace({
           ...editable({
             ...values,
             id: crypto.randomUUID(),
-            splits: equalParts(beneficiaries, amountText),
+            splits: equalParts(beneficiaries, amountText, values.payerId),
             selected: true,
             reviewed: false,
             keepBoth: false,
