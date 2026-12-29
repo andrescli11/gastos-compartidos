@@ -1146,7 +1146,9 @@ export default function ImportWorkspace({
           ),
         }) &&
         rows.some((own) => own.id === row.id && saidApart(own, rows));
-      if (response.job.rows.some(answered))
+      if (response.job.rows.some(answered)) {
+        // If the connection fails now, the draft already exists.
+        acceptJob(response.job);
         response = await send({
           operation: "save",
           id: response.job.id,
@@ -1155,6 +1157,7 @@ export default function ImportWorkspace({
             answered(row) ? { ...row, reviewed: true } : row,
           ),
         });
+      }
       acceptJob(response.job);
       const ready = response.job.rows.filter(
         (r) =>

@@ -63,10 +63,16 @@ export function cutReceipts(
       near.some((expense) => expense.files.includes(n)),
     );
     if (seen && !near.some((expense) => expense.incomplete)) continue;
-    const files = [
-      ...new Set([before.n, after.n, ...near.flatMap((one) => one.files)]),
-    ].sort((one, other) => one - other);
-    const ids = near.map((expense) => expense.id);
+    // Whatever else is in those photos will be read again too: it is replaced.
+    const all = new Set([before.n, after.n]);
+    let taken: typeof near = [];
+    for (let size = 0; size !== all.size;) {
+      size = all.size;
+      taken = found.filter((one) => one.files.some((n) => all.has(n)));
+      for (const one of taken) for (const n of one.files) all.add(n);
+    }
+    const files = [...all].sort((one, other) => one - other);
+    const ids = taken.map((expense) => expense.id);
     // The same expense cannot be put together twice at once.
     if (cuts.some((cut) => cut.ids.some((id) => ids.includes(id)))) continue;
     cuts.push({ files, ids });

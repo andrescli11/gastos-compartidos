@@ -57,6 +57,14 @@ describe("lectura de archivos por grupos", () => {
     expect(cutReceipts(groups, [found("c", [3])])).toEqual([
       { files: [2, 3], ids: ["c"] },
     ]);
+    // Another receipt in the first photo is read again, not repeated.
+    expect(
+      cutReceipts(groups, [
+        found("a", [1]),
+        found("b", [1, 2], { incomplete: true }),
+        found("c", [3]),
+      ]),
+    ).toEqual([{ files: [1, 2, 3], ids: ["a", "b", "c"] }]);
     expect(
       cutReceipts(
         [[photo(1)], [{ ...photo(2), kind: "pdf" }]],
