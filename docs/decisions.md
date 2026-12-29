@@ -402,6 +402,8 @@ Se llama «Organizador» para no confundirlo con la cuenta «Administrador», qu
 
 **Decisión del propietario:** cada espacio compartido se liquida «Por persona» (predeterminado) o «Consolidado». Se elige al crearlo; después lo cambia solo su creador. Adiós Yacolino usa Consolidado, porque el grupo se pagó así.
 
+**Desde 3 participantes (decisión del propietario):** entre dos personas no hay con quién compensar y ambos tipos dan el mismo resultado. Con dos, no se ofrece elegir el tipo ni la vista «Consolidado», al crear el espacio ni en Saldos; aparecen al sumar a la tercera persona. Se cuentan participantes, no accesos. PostgreSQL lo exige (`20261231000003_netting_from_three.sql`). La app anterior funciona con esa migración, pero mostraría un error al elegir Consolidado con dos.
+
 **Inicio:** de un espacio consolidado aparecen solo las transferencias que resultan de compensar todo, las mismas que propone su vista «Consolidado», y llevan a ella. Si el neto de alguien es cero, no aparece nada. No se suman con lo que se debe por persona en otros espacios, ni entran en la liquidación conjunta de ADR033: ahí se cobraría una deuda ya compensada.
 
 **Dentro del espacio:** se abre en la vista de su tipo. «Por persona» sigue disponible para ver de qué gastos viene cada monto.
@@ -423,6 +425,8 @@ Se llama «Organizador» para no confundirlo con la cuenta «Administrador», qu
 **Saldos:** en el inicio todos los gastos compartidos de Personal cuentan como un solo espacio. Al liquidar con alguien se muestra, dentro de cada espacio, qué gastos forman el importe; lo que no viene de un gasto figura como «Ajuste por pagos anteriores». Los saldos de un solo gasto se abren desde su fila.
 
 **Detalle del mes:** deja de ser una ventana y es una página como la lista de un espacio: fecha, pagador, espacio, mi parte y el total, reparto, ítems, filtros y totales. Editar y Anular abren el gasto en su espacio, donde se aplican sus reglas.
+
+**Gastos individuales (decisión del propietario):** si quien pagó asume todo, no hay reparto que mostrar, ni aquí ni en la lista de un espacio. Sus ítems quedan bajo la descripción. Sin ningún gasto repartido a la vista, tampoco aparecen la columna ni «Mostrar repartos».
 
 **Migración y rollback:** `20261230000000_personal_sharing.sql` da a cada gasto suelto su propio libro, con las mismas personas, importes e historial; si cambia algún saldo o hay pagos en ese libro, aborta sin cambios. El libro anterior queda vacío y sin uso. Debe aplicarse junto con la publicación: la app anterior funciona con ella, salvo «Gasto suelto con otras personas», que deja de guardar. Conviene corregir hacia adelante.
 

@@ -243,6 +243,8 @@ test("crear un espacio incluye contactos y abre el libro nuevo", async ({
   await page.getByRole("button", { name: "+ Crear espacio" }).click();
   await page.getByLabel("Nombre", { exact: true }).fill("Oficina");
   await page.getByLabel("Zoé", { exact: true }).check();
+  // Between two people there is nothing to net.
+  await expect(page.getByLabel(/^Consolidado/)).toHaveCount(0);
   await page.getByRole("button", { name: "+ Nuevo contacto" }).click();
   await page.getByLabel("Nombre y apellido").fill("Íñigo Sol");
   await page.getByLabel("Celular (opcional)").fill("900000103");
@@ -1121,7 +1123,15 @@ test("el detalle del mes muestra cada gasto con su espacio, mi parte y su repart
                       payerId: luis,
                       canEdit: false,
                     }),
-                    expense(3, "Libro", 0),
+                    expense(3, "Libro", 0, {
+                      items: [
+                        {
+                          name: "Novela",
+                          amountMinor: "1000",
+                          participantIds: [own],
+                        },
+                      ],
+                    }),
                     expense(4, "Hotel", 2, {
                       currency: "USD",
                       amountMinor: "700",
@@ -1145,6 +1155,13 @@ test("el detalle del mes muestra cada gasto con su espacio, mi parte y su repart
   await expect(seen("Reparto de Taxi")).toContainText(
     /Dueña.*S\/ 15.00.*Luis.*S\/ 35.00/,
   );
+  // What is only mine has no split; its items stay at hand.
+  await expect(seen("Ocultar reparto de Taxi")).toHaveCount(1);
+  await expect(page.getByLabel(/reparto de Libro/i)).toHaveCount(0);
+  await page.getByText("Ver 1 ítem").filter({ visible: true }).click();
+  await expect(
+    page.getByText("Novela").filter({ visible: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Ocultar repartos" }).click();
   await expect(seen("Reparto de Taxi")).toHaveCount(0);
   // Only what I may change offers it.
@@ -1156,6 +1173,10 @@ test("el detalle del mes muestra cada gasto con su espacio, mi parte y su repart
   await page.getByTitle("Buscar y filtrar").click();
   await page.getByLabel("Espacio", { exact: true }).selectOption("Personal");
   await expect(page.getByText("1 gasto", { exact: true })).toBeVisible();
+  // With nothing shared in sight, not even the column.
+  await expect(
+    page.getByText(/reparto/i).filter({ visible: true }),
+  ).toHaveCount(0);
   await expect(total).toContainText(/con estos filtros.*S\/ 10.00/);
   await page.getByLabel("Espacio", { exact: true }).selectOption("");
   const money = page.getByLabel("Moneda", { exact: true });
@@ -1175,12 +1196,12 @@ test("el detalle del mes muestra cada gasto con su espacio, mi parte y su repart
         return { top: Math.round(top), bottom: Math.round(bottom) };
       }),
     );
-  expect(boxes).toHaveLength(5);
+  expect(boxes).toHaveLength(6);
   if (test.info().project.name === "desktop")
     for (const box of boxes) expect(box).toEqual(boxes[0]);
   else {
     expect(boxes[1]).toEqual(boxes[2]);
-    expect(boxes[3]).toEqual(boxes[4]);
+    expect(boxes[4]).toEqual(boxes[5]);
   }
   expect(
     await page.evaluate(

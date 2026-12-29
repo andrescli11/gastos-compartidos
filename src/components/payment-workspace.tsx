@@ -153,7 +153,10 @@ export default function PaymentWorkspace({
   const [detail, setDetail] = useState<Detail | null>(null),
     [ack, setAck] = useState(false);
   const params = useSearchParams();
+  // Between two people there is nobody else to net with: both views say the same.
+  const canNet = !session || session.participants.length > 2;
   const requestedView =
+    canNet &&
     (params.get("vista") ??
       (balanceType === "group" ? "consolidado" : "persona")) === "consolidado"
       ? "group"
@@ -567,31 +570,33 @@ export default function PaymentWorkspace({
     <main className="payment-workspace">
       <section className="settlement-view-intro">
         <h2>Saldos</h2>
-        <nav className="payment-view-tabs" aria-label="Vistas de saldos">
-          <button
-            type="button"
-            aria-current={view === "person" ? "page" : undefined}
-            disabled={blocked || uncertain}
-            onClick={() => {
-              setDetail(null);
-              writeView("person", groupCurrency);
-            }}
-          >
-            Por persona
-          </button>
-          <button
-            type="button"
-            aria-current={view === "group" ? "page" : undefined}
-            disabled={blocked || uncertain}
-            onClick={() => {
-              setDetail(null);
-              writeView("group", groupCurrency);
-            }}
-          >
-            Consolidado
-          </button>
-        </nav>
-        {typeControl?.(blocked || uncertain)}
+        {canNet || view === "group" ? (
+          <nav className="payment-view-tabs" aria-label="Vistas de saldos">
+            <button
+              type="button"
+              aria-current={view === "person" ? "page" : undefined}
+              disabled={blocked || uncertain}
+              onClick={() => {
+                setDetail(null);
+                writeView("person", groupCurrency);
+              }}
+            >
+              Por persona
+            </button>
+            <button
+              type="button"
+              aria-current={view === "group" ? "page" : undefined}
+              disabled={blocked || uncertain}
+              onClick={() => {
+                setDetail(null);
+                writeView("group", groupCurrency);
+              }}
+            >
+              Consolidado
+            </button>
+          </nav>
+        ) : null}
+        {canNet ? typeControl?.(blocked || uncertain) : null}
         {view === "person" ? (
           balanceType === "group" ? (
             <p>

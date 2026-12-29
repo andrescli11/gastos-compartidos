@@ -67,6 +67,14 @@ export function validateCustomSplit(
     );
 }
 
+/** Whoever paid also takes all of it: there is no split to show. */
+export const isIndividual = (expense: {
+  payerId: string;
+  splits: readonly { participantId: string }[];
+}) =>
+  expense.splits.length === 1 &&
+  expense.splits[0].participantId === expense.payerId;
+
 export type Expense = {
   payerId: string;
   currency: Currency;

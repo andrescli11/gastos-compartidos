@@ -132,6 +132,11 @@ async function rpc(query: string, values: unknown[]) {
         409,
         "Alguien del reparto no participa en ese espacio.",
       );
+    if (reason === "netting_needs_three")
+      throw new HttpError(
+        409,
+        "Consolidado está disponible desde 3 participantes.",
+      );
     if (code === "22023") throw new PersistenceError("INVALID_INPUT");
     throw new PersistenceError("UNAVAILABLE");
   }
