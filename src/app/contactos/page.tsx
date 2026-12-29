@@ -1,4 +1,9 @@
+import AppShell from "@/components/app-shell";
 import ContactsWorkspace from "@/components/contacts-workspace";
 export default function Contacts() {
-  return <ContactsWorkspace />;
+  return (
+    <AppShell>
+      <ContactsWorkspace />
+    </AppShell>
+  );
 }

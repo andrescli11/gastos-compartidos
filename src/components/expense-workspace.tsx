@@ -177,7 +177,8 @@ export default function ExpenseWorkspace({
   const [keepDuplicate, setKeepDuplicate] = useState(false);
   const [search, setSearch] = useState(""),
     [filterPayer, setFilterPayer] = useState(""),
-    [filterDate, setFilterDate] = useState("");
+    [filterDate, setFilterDate] = useState(""),
+    [filterMoney, setFilterMoney] = useState("");
   const [expandedExpenses, setExpandedExpenses] = useState<Set<string>>(
     () => new Set(),
   );
@@ -690,7 +691,8 @@ export default function ExpenseWorkspace({
           .toLocaleLowerCase("es")
           .includes(search.toLocaleLowerCase("es"))) &&
       (!filterPayer || e.payerId === filterPayer) &&
-      (!filterDate || e.spentOn === filterDate),
+      (!filterDate || e.spentOn === filterDate) &&
+      (!filterMoney || e.currency === filterMoney),
   );
   const allRepartosOpen =
     filtered.length > 0 && filtered.every((e) => expandedExpenses.has(e.id));
@@ -1411,10 +1413,13 @@ export default function ExpenseWorkspace({
         <details className="home-filter-panel">
           <summary aria-label="Buscar y filtrar" title="Buscar y filtrar">
             <FunnelIcon size={21} aria-hidden="true" />
-            {search || filterPayer || filterDate ? (
+            {search || filterPayer || filterDate || filterMoney ? (
               <span className="home-filter-count">
                 <span className="sr-only">Filtros activos: </span>
-                {[search, filterPayer, filterDate].filter(Boolean).length}
+                {
+                  [search, filterPayer, filterDate, filterMoney].filter(Boolean)
+                    .length
+                }
               </span>
             ) : null}
           </summary>
@@ -1440,6 +1445,18 @@ export default function ExpenseWorkspace({
                     {p.displayName}
                   </option>
                 ))}
+              </select>
+            </label>
+            <label>
+              Moneda
+              <select
+                aria-label="Moneda"
+                value={filterMoney}
+                onChange={(event) => setFilterMoney(event.target.value)}
+              >
+                <option value="">Todas</option>
+                <option value="PEN">Soles (S/)</option>
+                <option value="USD">Dólares (US$)</option>
               </select>
             </label>
             <label>

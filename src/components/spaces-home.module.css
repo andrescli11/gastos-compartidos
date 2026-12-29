@@ -8,6 +8,12 @@
   padding-inline: 0;
 }
 .top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: block;
+  height: auto;
+  background: #f6f5ef;
   border-bottom: 1px solid var(--space-line);
 }
 .top .wrap,
@@ -22,10 +28,15 @@
   min-height: 64px;
   padding-block: 8px;
 }
+.topWide .wrap {
+  width: min(1336px, calc(100% - 64px));
+}
 .brand {
   font:
     bold 24px Georgia,
     serif;
+  color: inherit;
+  text-decoration: none;
 }
 .page main {
   padding-block: 22px 16px;
@@ -535,7 +546,8 @@ dl.amounts {
   .amounts dt {
     margin-bottom: 3px;
   }
-  .wrap {
+  .wrap,
+  .topWide .wrap {
     width: calc(100% - 32px);
   }
   .account {
@@ -569,6 +581,9 @@ dl.amounts {
   }
 }
 @media (max-height: 570px) {
+  .top {
+    position: static;
+  }
   .page main {
     padding-block: 12px;
   }

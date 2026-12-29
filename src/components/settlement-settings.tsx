@@ -7,6 +7,7 @@ import type {
 } from "@/server/payment-repository";
 import type { summarizePaymentLedger } from "@/domain/payment-summary";
 import { parseExchangeRate } from "@/domain/settlement";
+import { useTripNavigationGuard } from "./trip-navigation";
 import {
   forgetPending,
   recoverPending,
@@ -127,6 +128,15 @@ export default function SettlementSettings() {
       );
     }
   }
+  useTripNavigationGuard(() => {
+    let allowed = true;
+    guardNavigation({
+      preventDefault() {
+        allowed = false;
+      },
+    });
+    return allowed;
+  });
   function prepare(event: FormEvent) {
     event.preventDefault();
     if (

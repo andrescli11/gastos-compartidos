@@ -230,6 +230,8 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 **Seguridad y recuperación:** cada workspace registra un guard para navegación, alta y logout durante revisión/escritura/resultado incierto. El diario cifrado de confirmación conserva clave y versión; al refrescar se reabre el modal si existe una confirmación incierta, sin ejecutar escrituras hasta un reintento explícito. No se persisten los campos manuales no confirmados. Una sesión vencida retira encabezado, modal y datos subyacentes. Cargas antiguas no sobrescriben consultas posteriores al guardado. Sin cambios en API, esquema, dinero, PIN ni enlaces privados. Rollback: volver a la publicación anterior; no revertir tablas ni datos.
 
+**Ampliación (2026-12-29):** toda pantalla con sesión muestra un header fijo al desplazarse: el del espacio dentro de un espacio y, fuera de ellos (inicio, detalle de gastos, contactos, administración y configuración de liquidación), el mismo de la pantalla inicial. «Ingresar gasto» solo va donde se ven gastos o saldos: inicio, espacios y detalle de gastos; contactos, administración y configuración tienen su propia acción principal. Entrar e invitación no lo llevan porque todavía no hay sesión. En pantallas muy bajas no queda fijo.
+
 ## ADR033 — Espacios personales y compartidos
 
 **Decisión del propietario:** el inicio reúne el gasto mensual propio, los espacios y los saldos por persona. El gasto mensual suma las partes del usuario en sus gastos personales y compartidos en la moneda original. El saldo actual reúne sus obligaciones directas por moneda en los espacios compartidos. La vista inicial mide el área visible y muestra filas completas de espacios y hasta tres saldos recientes. Las listas se expanden en la misma pantalla.

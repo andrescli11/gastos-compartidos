@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import AppShell from "./app-shell";
 import { BalanceTypeControl } from "./balance-type";
 import ExpenseWorkspace from "./expense-workspace";
 import ImportWorkspace from "./import-workspace";
@@ -77,11 +78,21 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
       setBusy(false);
     }
   }
+  if (!space && error)
+    return (
+      <AppShell>
+        <main>
+          <h1>Espacio</h1>
+          <p role="alert">{error}</p>
+          <Link href="/">Volver al inicio</Link>
+        </main>
+      </AppShell>
+    );
   if (!space)
     return (
       <main>
         <h1>Espacio</h1>
-        <p role={error ? "alert" : "status"}>{error || "Cargando espacio…"}</p>
+        <p role="status">Cargando espacio…</p>
         <Link href="/">Volver al inicio</Link>
       </main>
     );

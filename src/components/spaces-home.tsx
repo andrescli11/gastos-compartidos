@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { PlusIcon, PushPinIcon } from "@phosphor-icons/react";
+import { PushPinIcon } from "@phosphor-icons/react";
 import { useRouter } from "next/navigation";
 import {
   useCallback,
@@ -19,7 +19,7 @@ import {
   rememberPending,
   type PendingOperation,
 } from "@/domain/pending-operation";
-import AccountControls from "./account-controls";
+import { AppFrame } from "./app-shell";
 import { BalanceTypeChoice } from "./balance-type";
 import ContactPicker, { type Choice } from "./contact-picker";
 import { message as reason, usersApi } from "./users-client";
@@ -33,9 +33,7 @@ import {
   spaceCommand,
   SpaceError,
 } from "./space-client";
-import ExpenseWindow from "./expense-window";
-import ImportWorkspace, { type EntryCarry } from "./import-workspace";
-import { TripNavigation, useNavigationGuards } from "./trip-navigation";
+import { useNavigationGuards } from "./trip-navigation";
 import styles from "./spaces-home.module.css";
 
 /** What each member may do is decided by PostgreSQL. */
@@ -448,20 +446,8 @@ export default function SpacesHome() {
   const [contacts, setContacts] = useState<Choice[] | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
   const [type, setType] = useState<BalanceType>("pair");
-  const [entry, setEntry] = useState<{
-    space: string;
-    carry?: EntryCarry;
-  } | null>(null);
-  const entryTrigger = useRef<HTMLButtonElement>(null);
-  const { register, canLeave } = useNavigationGuards();
-  const navigation = useMemo(
-    () => ({
-      revision: 0,
-      register,
-      expire: () => window.location.replace("/entrar"),
-    }),
-    [register],
-  );
+  const guards = useNavigationGuards();
+  const { canLeave } = guards;
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -502,28 +488,6 @@ export default function SpacesHome() {
       active = false;
     };
   }, [state?.csrfToken]);
-  useEffect(() => {
-    if (!state) return;
-    let active = true;
-    // A confirmation interrupted here is checked again after reloading.
-    void (async () => {
-      for (const space of state.dashboard.spaces)
-        if (
-          await recoverPending(
-            state.csrfToken,
-            sessionStorage,
-            `imports:${space.id}`,
-          )
-        ) {
-          if (active) setEntry((current) => current ?? { space: space.id });
-          return;
-        }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [state]);
-
   function open(value: Panel) {
     requestKey.current = null;
     setError("");
@@ -676,24 +640,6 @@ export default function SpacesHome() {
       setBusy(false);
     }
   }
-  function closeEntry() {
-    setEntry(null);
-    requestAnimationFrame(() => entryTrigger.current?.focus());
-  }
-  async function logout() {
-    if (!state || !canLeave()) return;
-    try {
-      const response = await fetch("/api/access/logout", {
-        method: "POST",
-        headers: { "X-CSRF-Token": state.csrfToken },
-      });
-      if (!response.ok) throw new Error("No se pudo cerrar la sesión.");
-      window.location.replace("/entrar");
-    } catch (cause) {
-      setError((cause as Error).message);
-    }
-  }
-
   const data = state?.dashboard;
   const totals = data?.expenses.reduce(
     (acc, expense) => {
@@ -702,70 +648,28 @@ export default function SpacesHome() {
     },
     { PEN: 0n, USD: 0n },
   );
-  const entrySpace = data?.spaces.find((space) => space.id === entry?.space);
   const spaces = useMemo(
     () => (state?.dashboard.spaces ?? []).filter((space) => !space.loose),
     [state],
   );
   const currentReview = pending?.command.review ?? review;
   return (
-    <TripNavigation.Provider value={navigation}>
+    <AppFrame
+      home
+      canAdd
+      account={state}
+      guards={guards}
+      onOpen={() => {
+        setMessage("");
+        setError("");
+      }}
+      onSaved={() => {
+        setMessage("Gastos guardados.");
+        void load();
+      }}
+    >
       <div className={styles.page}>
-        <div className={styles.top}>
-          <div className={styles.wrap}>
-            <span className={styles.brand}>Gastos compartidos</span>
-            {data && (
-              <div className={styles.account}>
-                <AccountControls
-                  name={data.displayName}
-                  admin={data.admin}
-                  canLeave={canLeave}
-                  onLogout={() => void logout()}
-                />
-                <button
-                  ref={entryTrigger}
-                  className={`${styles.primary} ${styles.addExpense}`}
-                  disabled={!data.spaces.length}
-                  onClick={() => {
-                    setMessage("");
-                    setError("");
-                    // Pinning a shared space does not change where it starts.
-                    setEntry({
-                      space: (
-                        data.spaces.find(
-                          (space) => space.kind === "personal",
-                        ) ?? data.spaces[0]
-                      ).id,
-                    });
-                  }}
-                >
-                  <PlusIcon size={19} weight="bold" aria-hidden="true" />{" "}
-                  Ingresar gasto
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
         <main className={styles.wrap}>
-          {entry && entrySpace && data && (
-            <ExpenseWindow title="expense-entry-title" wide>
-              <ImportWorkspace
-                key={entry.space}
-                spaceId={entry.space}
-                spaceName={entrySpace.name}
-                personal={entrySpace.kind === "personal"}
-                spaces={spaces}
-                carry={entry.carry}
-                onSpaceChange={(space, carry) => setEntry({ space, carry })}
-                onClose={closeEntry}
-                onSaved={() => {
-                  closeEntry();
-                  setMessage("Gastos guardados.");
-                  void load();
-                }}
-              />
-            </ExpenseWindow>
-          )}
           {message && !panel && <p role="status">{message}</p>}
           <section aria-labelledby="my-expenses">
             <div className={styles.heading}>
@@ -807,7 +711,6 @@ export default function SpacesHome() {
               onPin={(space) => void pin(space)}
               onCreate={() => {
                 if (!canLeave()) return;
-                setEntry(null);
                 openCreate();
               }}
               onChoose={(person, currency) =>
@@ -815,7 +718,7 @@ export default function SpacesHome() {
               }
             />
           )}
-          {!panel && !entry && error && (
+          {!panel && error && (
             <p role="alert">
               {error}{" "}
               <button className={styles.link} onClick={() => void load()}>
@@ -1059,6 +962,6 @@ export default function SpacesHome() {
           </SpaceModal>
         )}
       </div>
-    </TripNavigation.Provider>
+    </AppFrame>
   );
 }

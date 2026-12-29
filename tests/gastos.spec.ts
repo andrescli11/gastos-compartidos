@@ -139,8 +139,19 @@ test("los filtros del home usan una fecha exacta y permiten restaurar todos los 
   await expect(page.getByLabel("Pagador", { exact: true })).toBeVisible();
   const date = page.getByLabel("Fecha", { exact: true });
   await expect(date).toBeVisible();
-  for (const obsolete of ["Moneda", "Desde", "Hasta"])
+  for (const obsolete of ["Desde", "Hasta"])
     await expect(page.getByLabel(obsolete, { exact: true })).toHaveCount(0);
+  const money = page.getByLabel("Moneda", { exact: true });
+  await money.selectOption("USD");
+  await expect(
+    page.getByText("No hay gastos con estos filtros."),
+  ).toBeVisible();
+  await expect(filterToggle).toContainText("1");
+  await money.selectOption("PEN");
+  await expect(
+    page.getByRole("heading", { name: "Cena fixture", exact: true }),
+  ).toBeVisible();
+  await money.selectOption("");
   await expect(
     page.getByRole("heading", { name: "Cena fixture", exact: true }),
   ).toBeVisible();
