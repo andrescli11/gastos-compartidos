@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import type { Cover } from "../domain/money.ts";
 import { validItems, type ExpenseItem } from "../domain/expense-items.ts";
+import {
+  validBank,
+  validPlace,
+  type BankNote,
+} from "../domain/expense-source.ts";
 if (typeof window !== "undefined")
   throw new Error("Módulo exclusivo del servidor.");
 
@@ -18,6 +23,12 @@ export type ExpenseRecord = {
   splits: ExpenseSplitRecord[];
   /** What was bought and who pays each thing; editing without them drops them. */
   items?: ExpenseItem[];
+  /** Where it was. Null only in a command, to remove it. */
+  place?: string | null;
+  /** The app suggested the name. */
+  nameAuto?: boolean;
+  /** Only whoever paid or recorded it receives it; without it, it stays. */
+  bank?: BankNote | null;
   /** In Personal, where the balances of a shared expense are kept. */
   ledgerId?: string;
   /** Who pays the part of somebody else. */
@@ -36,6 +47,9 @@ type ExpenseFields = Pick<
   | "currency"
   | "splits"
   | "items"
+  | "place"
+  | "nameAuto"
+  | "bank"
 >;
 export type ExpenseCommand =
   | ({ operation: "create" } & ExpenseFields)
@@ -158,6 +172,13 @@ function validFields(value: Record<string, unknown>): boolean {
   }
   return (
     total === BigInt(value.amountMinor) &&
+    (value.place === undefined ||
+      value.place === null ||
+      validPlace(value.place)) &&
+    ["undefined", "boolean"].includes(typeof value.nameAuto) &&
+    (value.bank === undefined ||
+      value.bank === null ||
+      validBank(value.bank)) &&
     (value.items === undefined ||
       validItems(
         value.items,
@@ -182,6 +203,9 @@ export function validateExpenseCommand(
     "currency",
     "splits",
     "items",
+    "place",
+    "nameAuto",
+    "bank",
   ];
   const allowed =
     value.operation === "create"
@@ -251,6 +275,9 @@ function record(value: unknown): ExpenseRecord {
       amountMinor: s.amountMinor,
     })),
     ...(clean.items ? { items: clean.items } : {}),
+    ...(clean.place ? { place: clean.place } : {}),
+    ...(clean.nameAuto ? { nameAuto: true } : {}),
+    ...(clean.bank ? { bank: clean.bank } : {}),
     ...(isUuid(clean.ledgerId) ? { ledgerId: clean.ledgerId } : {}),
     ...(clean.covers
       ? {

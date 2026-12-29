@@ -569,7 +569,7 @@ test("la ruta del espacio regresa al inicio y protege los cambios sin guardar", 
     ),
   ).toBe(true);
   await page.goto("/espacios/" + spaces[2].id + "/nuevo");
-  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Cena");
+  await page.getByLabel("Nombre gasto 1", { exact: true }).fill("Cena");
   page.once("dialog", (dialog) => dialog.dismiss());
   await trail.getByRole("link", { name: "Inicio", exact: true }).click();
   await expect(page).toHaveURL(/nuevo$/);
@@ -705,13 +705,13 @@ test("ingresar gastos es la misma acción desde el inicio y desde un espacio", a
   await expect(action).toBeFocused();
   await action.click();
   // Unsaved work survives even a second Escape.
-  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Luz");
+  await page.getByLabel("Nombre gasto 1", { exact: true }).fill("Luz");
   page.on("dialog", (dialog) => dialog.dismiss());
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
-  await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
-  ).toHaveValue("Luz");
+  await expect(page.getByLabel("Nombre gasto 1", { exact: true })).toHaveValue(
+    "Luz",
+  );
   await expect(window).toBeVisible();
   page.removeAllListeners("dialog");
   page.once("dialog", (dialog) => dialog.accept());
@@ -763,13 +763,13 @@ test("cambiar de espacio conserva lo escrito y usa las personas del nuevo", asyn
   await page
     .getByRole("button", { name: "Ingresar gasto", exact: true })
     .click();
-  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Luz");
+  await page.getByLabel("Nombre gasto 1", { exact: true }).fill("Luz");
   await page.getByLabel("Importe gasto 1", { exact: true }).fill("10.01");
   await page.getByLabel("Espacio", { exact: true }).selectOption(spaces[2].id);
   await expect(page.getByLabel("Espacio", { exact: true })).toBeFocused();
-  await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
-  ).toHaveValue("Luz");
+  await expect(page.getByLabel("Nombre gasto 1", { exact: true })).toHaveValue(
+    "Luz",
+  );
   // Leaving through a space card asks before discarding.
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("link", { name: spaces[0].name }).dispatchEvent("click");
@@ -884,9 +884,7 @@ test("un gasto de Personal es solo mío o repartido: basta con cuántos son, los
   await page.getByLabel("Repartir con otras personas").check();
   const count = page.getByLabel(/¿Entre cuántas personas\?/);
   await expect(count).toHaveValue("2");
-  await page
-    .getByLabel("Descripción gasto 1", { exact: true })
-    .fill("Almuerzo");
+  await page.getByLabel("Nombre gasto 1", { exact: true }).fill("Almuerzo");
   await page.getByLabel("Importe gasto 1", { exact: true }).fill("90.00");
   await count.fill("8");
   await expect(page.getByText("Reparto: entre los 8")).toBeVisible();
@@ -1069,7 +1067,7 @@ test("Personal solo muestra en cada gasto a sus personas y suma mi parte", async
     .filter({ visible: true })
     .nth(2)
     .click();
-  await expect(page.getByLabel("Descripción")).toHaveValue("Libro");
+  await expect(page.getByLabel("Nombre")).toHaveValue("Libro");
   await expect(page.getByLabel("Agregar a otra persona")).toHaveCount(0);
 });
 

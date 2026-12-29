@@ -322,14 +322,12 @@ test("desde «Editar» se abre la misma ventana y se protege lo no guardado", as
   ).toBeFocused();
   // Something changed: it asks first, and closing it keeps the work.
   await edit("Cena");
-  await editor
-    .getByLabel("Descripción", { exact: true })
-    .fill("Cena de despedida");
+  await editor.getByLabel("Nombre", { exact: true }).fill("Cena de despedida");
   await pay.click();
   const ask = page.getByRole("dialog", { name: "Tienes cambios sin guardar" });
   await expect(ask).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(editor.getByLabel("Descripción", { exact: true })).toHaveValue(
+  await expect(editor.getByLabel("Nombre", { exact: true })).toHaveValue(
     "Cena de despedida",
   );
   await expect(pay).toBeFocused();
@@ -341,9 +339,7 @@ test("desde «Editar» se abre la misma ventana y se protege lo no guardado", as
   await page.keyboard.press("Escape");
   // Going back from the review forgets what came after it.
   await edit("Cena");
-  await editor
-    .getByLabel("Descripción", { exact: true })
-    .fill("Cena de despedida");
+  await editor.getByLabel("Nombre", { exact: true }).fill("Cena de despedida");
   await pay.click();
   await ask.getByRole("button", { name: "Revisar y guardar" }).click();
   const confirm = page.getByRole("dialog", { name: "Confirmar cambios" });
@@ -358,7 +354,7 @@ test("desde «Editar» se abre la misma ventana y se protege lo no guardado", as
   expect(edits).toHaveLength(1);
   // What was settled is still known after saving.
   await edit("Cena de despedida");
-  await editor.getByLabel("Descripción", { exact: true }).fill("Cena final");
+  await editor.getByLabel("Nombre", { exact: true }).fill("Cena final");
   await pay.click();
   await ask.getByRole("button", { name: "Revisar y guardar" }).click();
   await confirm.getByRole("button", { name: "Confirmar", exact: true }).click();

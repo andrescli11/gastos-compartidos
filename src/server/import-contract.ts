@@ -1,4 +1,5 @@
 import type { ExpenseItem } from "../domain/expense-items.ts";
+import type { BankNote } from "../domain/expense-source.ts";
 export type ImportSourceType = "manual" | "csv" | "excel";
 export type ImportRow = {
   id: string;
@@ -9,6 +10,10 @@ export type ImportRow = {
   payerId: string;
   splits: { participantId: string; amountMinor: string }[];
   items?: ExpenseItem[];
+  place?: string;
+  /** Nobody wrote the name: the app suggested it. */
+  nameAuto?: boolean;
+  bank?: BankNote;
   selected: boolean;
   reviewed: boolean;
   keepBoth: boolean;

@@ -7,6 +7,7 @@ import {
   signed,
   type DraftItem,
 } from "./expense-items.ts";
+import type { BankNote } from "./expense-source.ts";
 
 /** Part of an expense that is shared by amounts and not by items. */
 export type ChatPart = {
@@ -18,7 +19,13 @@ export type ChatPart = {
 };
 /** Shared by the browser and the server. Nothing here is a saved expense. */
 export type ChatExpense = {
+  /** The name the person gave it or, if none, what was bought. */
   description: string;
+  /** The person said the name. */
+  named?: boolean;
+  /** Said by the person or printed in a receipt, never taken from the bank. */
+  place?: string;
+  bank?: BankNote;
   /** Empty when unknown: the person completes it, it is never guessed. */
   spentOn: string;
   amount: string;

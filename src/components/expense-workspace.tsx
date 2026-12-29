@@ -1,7 +1,17 @@
 "use client";
 import { anyDate, DateRangeFields, inRange } from "./date-range";
 import { unnamed } from "./loose-people";
+import {
+  BankData,
+  DetailsFields,
+  nameOf,
+  PlaceNote,
+  searchable,
+  useHints,
+  type Details,
+} from "./expense-details";
 import ExpenseWindow from "./expense-window";
+import { boughtIn, cleanBank, placeBeyond } from "@/domain/expense-source";
 import styles from "./expense-entry.module.css";
 import guide from "./expense-guide.module.css";
 import {
@@ -140,6 +150,26 @@ function modeOf(
     ? "items"
     : "equal";
 }
+type Source = Omit<Details, "spentOn">;
+const nothing: Source = { description: "", what: "" };
+/** Name, place and bank data of a saved expense, as its form shows them. */
+const sourceOf = (
+  expense: Pick<
+    ExpenseRecord,
+    "description" | "nameAuto" | "place" | "bank" | "spentOn"
+  >,
+): Source => ({
+  description: expense.nameAuto ? "" : expense.description,
+  what: expense.nameAuto
+    ? boughtIn(
+        expense.description,
+        { ...expense, bank: expense.bank ?? undefined },
+        [],
+      )
+    : "",
+  place: expense.place ?? undefined,
+  bank: expense.bank ?? undefined,
+});
 const itemsOf = (expense: Pick<ExpenseRecord, "items" | "splits">) =>
   draftItems(
     expense.items ?? [],
@@ -180,7 +210,7 @@ export default function ExpenseWorkspace({
     [message, setMessage] = useState(""),
     [fatal, setFatal] = useState("");
   const [unauthorized, setUnauthorized] = useState(false);
-  const [description, setDescription] = useState(""),
+  const [source, setSource] = useState(nothing),
     [date, setDate] = useState(""),
     [amount, setAmount] = useState(""),
     [currency, setCurrency] = useState<Currency>("PEN");
@@ -208,6 +238,7 @@ export default function ExpenseWorkspace({
   );
   /** Expenses marked to move together, or null outside that choice. */
   const [marked, setMarked] = useState<string[] | null>(null);
+  const hints = useHints(editing?.id);
   const operationKey = useRef<string | null>(null);
   /** There is nobody to share it with. */
   const alone =
@@ -217,7 +248,9 @@ export default function ExpenseWorkspace({
   const showForm = !!editing || !!review;
   const hasDraft =
     !!editing &&
-    (description !== editing.description ||
+    (source.description !== sourceOf(editing).description ||
+      (source.place ?? "") !== (editing.place ?? "") ||
+      JSON.stringify(source.bank) !== JSON.stringify(sourceOf(editing).bank) ||
       date !== editing.spentOn ||
       currency !== editing.currency ||
       payer !== editing.payerId ||
@@ -298,7 +331,7 @@ export default function ExpenseWorkspace({
           );
           if (pending.command.operation !== "void") {
             const command = pending.command;
-            setDescription(command.description);
+            setSource(sourceOf(command));
             setDate(command.spentOn);
             setCurrency(command.currency);
             setPayer(command.payerId);
@@ -481,7 +514,7 @@ export default function ExpenseWorkspace({
   }
   function resetForm() {
     setEditing(null);
-    setDescription("");
+    setSource(nothing);
     setAmount("");
     setSelected([]);
     setAdded([]);
@@ -505,13 +538,21 @@ export default function ExpenseWorkspace({
     setAsking(false);
     setMessage("");
     setKeepDuplicate(false);
-    if (splitError || !description.trim() || !date || !payer) {
+    if (splitError || !date || !payer) {
       setMessage(splitError || "Completa todos los campos.");
       return;
     }
+    const place = source.place?.trim();
+    const auto = !source.description.trim();
     const fields = {
       payerId: payer,
-      description: description.trim(),
+      description: nameOf({ ...source, spentOn: date }, hints),
+      ...(auto || editing?.nameAuto ? { nameAuto: auto } : {}),
+      ...(place || editing?.place ? { place: place || null } : {}),
+      // Whoever cannot read the bank data does not touch it.
+      ...(source.bank || editing?.bank
+        ? { bank: cleanBank(source.bank) ?? null }
+        : {}),
       spentOn: date,
       amountMinor: parseMoney(amount).toString(),
       currency,
@@ -566,7 +607,7 @@ export default function ExpenseWorkspace({
     if (review) return;
     setEditing(expense);
     setAdded([]);
-    setDescription(expense.description);
+    setSource(sourceOf(expense));
     setDate(expense.spentOn);
     setCurrency(expense.currency);
     setPayer(expense.payerId);
@@ -717,7 +758,7 @@ export default function ExpenseWorkspace({
   const filtered = expenses.filter(
     (e) =>
       (!search ||
-        e.description
+        searchable(e)
           .toLocaleLowerCase("es")
           .includes(search.toLocaleLowerCase("es"))) &&
       (!filterPayer || e.payerId === filterPayer) &&
@@ -1053,6 +1094,9 @@ export default function ExpenseWorkspace({
                         <span>
                           {review.spentOn.split("-").reverse().join("/")} ·
                           Pagado por {name(review.payerId)}
+                          {placeBeyond(review.description, review.place)
+                            ? ` · ${review.place}`
+                            : ""}
                         </span>
                       </li>
                     </ul>
@@ -1088,7 +1132,7 @@ export default function ExpenseWorkspace({
                       onChange={(e) => setKeepDuplicate(e.target.checked)}
                     />
                     Hay {duplicates.length} gasto(s) con la misma fecha,
-                    importe, moneda y descripción. He revisado la coincidencia y
+                    importe, moneda y nombre. He revisado la coincidencia y
                     quiero conservar ambos.
                   </label>
                 ) : null}
@@ -1121,16 +1165,14 @@ export default function ExpenseWorkspace({
             ) : (
               <form className={styles.main} onSubmit={prepare}>
                 <div className={styles.fields}>
-                  <label className={styles.wide}>
-                    Descripción
-                    <input
-                      id="expense-description"
-                      value={description}
-                      maxLength={240}
-                      required
-                      onChange={(e) => setDescription(e.target.value)}
-                    />
-                  </label>
+                  <DetailsFields
+                    details={{ ...source, spentOn: date }}
+                    hints={hints}
+                    nameId="expense-description"
+                    onChange={(values) =>
+                      setSource((current) => ({ ...current, ...values }))
+                    }
+                  />
                   <label>
                     Importe
                     <input
@@ -1204,6 +1246,12 @@ export default function ExpenseWorkspace({
                     </select>
                   </label>
                 </div>
+                <BankData
+                  bank={source.bank}
+                  onChange={(bank) =>
+                    setSource((current) => ({ ...current, bank }))
+                  }
+                />
                 {alone ? null : (
                   <fieldset className={styles.shareList}>
                     <legend>Repartir entre</legend>
@@ -1460,7 +1508,7 @@ export default function ExpenseWorkspace({
             <label>
               <span className="sr-only">Buscar</span>
               <input
-                placeholder="Buscar por descripción"
+                placeholder="Buscar por nombre o lugar"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -1515,7 +1563,7 @@ export default function ExpenseWorkspace({
                         {marked ? "Elegir" : "Reparto"}
                       </th>
                     ) : null}
-                    <th scope="col">Descripción</th>
+                    <th scope="col">Nombre</th>
                     <th scope="col">Fecha</th>
                     <th scope="col">Pagado por</th>
                     <th scope="col" className="expense-money">
@@ -1539,6 +1587,7 @@ export default function ExpenseWorkspace({
                         ) : null}
                         <th scope="row">
                           <h3>{e.description}</h3>
+                          <PlaceNote expense={e} />
                           <MovedNote expense={e} />
                           {marked ? null : payingNote(e)}
                           {ownItems(e)}
@@ -1630,6 +1679,7 @@ export default function ExpenseWorkspace({
                   {marked ? marker(e) : null}
                   <div>
                     <h3>{e.description}</h3>
+                    <PlaceNote expense={e} />
                     <p>
                       <time dateTime={e.spentOn}>
                         {e.spentOn.split("-").reverse().join("/")}

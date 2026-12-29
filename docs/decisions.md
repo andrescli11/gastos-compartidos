@@ -516,3 +516,21 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Decisión:** 200 registros por persona y espacio en 24 horas. El mensaje dice que es un límite diario. Guardar no usa IA ni tiene costo; el asistente conserva su propio límite por minuto y siguen los de solicitudes por sesión y conexión.
 
 **Migración y rollback:** `20261231000002_daily_records.sql` solo cambia ese número en una función; no toca datos y funciona con la app anterior. Para volver atrás se repone 20.
+
+## ADR050 — Nombre, lugar y datos del banco por separado
+
+**Contexto:** el concepto que escribe el banco, el nombre que la persona le da al gasto y el local donde se hizo compartían un solo campo, y se perdían el destinatario, el mensaje, la hora, el medio y el número de operación de las constancias.
+
+**Decisión del propietario:** se guardan por separado. El concepto no se modifica, salvo para corregir una lectura. El gasto siempre tiene un nombre aunque nadie lo escriba. El lugar es opcional y nunca impide registrar.
+
+**Reglas:**
+
+- **Nombre:** si nadie lo escribe, la app propone uno con lo que se compró y el lugar («Almuerzo en La Caleta»), el lugar, el destinatario, el concepto o la fecha, en ese orden. Si la cuenta ya usó dos veces el mismo nombre para ese concepto, propone ese. El gasto recuerda si el nombre fue sugerido.
+- **Lugar:** se completa, marcado como sugerido, cuando el concepto coincide con el de gastos anteriores de la misma cuenta. Si solo se parece o es nuevo, se pregunta «¿Fue en…?» y se puede ignorar. Quitarlo impide que se vuelva a proponer en ese gasto.
+- **Datos del banco:** concepto, destinatario, mensaje, hora, medio y número de operación. Nunca números de tarjeta o cuenta: la app los oculta y PostgreSQL los rechaza.
+- El mismo número de operación, importe y moneda avisa de un posible duplicado aunque cambie la fecha.
+- Mover un gasto lleva todo. Cambiar quién pagó quita los datos del banco, que quedan solo en el historial.
+
+**Privacidad y seguridad:** los demás participantes ven el nombre y el lugar. Los datos del banco solo los reciben quien pagó y quien registró el gasto; ni el administrador ni quien lo mueve los leen, y nadie reemplaza lo que no puede leer. Lo decide PostgreSQL en cada respuesta. Al guardar, el borrador los olvida. Lo aprendido sale solo de los gastos propios de cada cuenta, se compara en la app y no se envía a DeepSeek.
+
+**Migración y rollback:** `20261231000004_expense_details.sql` agrega tres columnas y ajusta funciones. A los gastos cuyo nombre ya era un texto del banco se les copia ese texto como concepto; no cambia ningún nombre, importe ni saldo. Se aplica antes de publicar la app. La anterior funciona con ella y conserva estos datos al editar.

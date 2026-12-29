@@ -19,6 +19,13 @@ import {
   type Currency,
 } from "@/domain/money";
 import { lookAlike } from "@/domain/file-reading";
+import {
+  BankData,
+  DetailsFields,
+  nameOf,
+  PlaceQuestion,
+  type Details,
+} from "./expense-details";
 import { fileLabel, Thumbnail, useAttached } from "./attached-files";
 import {
   Chip,
@@ -48,7 +55,7 @@ import { canActFor, today } from "./space-client";
 import styles from "./expense-guide.module.css";
 
 type Step = "gasto" | "personas" | "reparto";
-type Asked = "description" | "amount" | "currency" | "spentOn" | "payerId";
+type Asked = "amount" | "currency" | "spentOn" | "payerId";
 type Progress = {
   started?: boolean;
   /** What each step said when it was confirmed: a change asks again. */
@@ -78,7 +85,6 @@ function dayBefore(value: string) {
 }
 function missing(row: EditableRow, session: Session): Asked[] {
   const list: Asked[] = [];
-  if (!row.description.trim()) list.push("description");
   if ((signed(row.amountText) ?? 0n) <= 0n) list.push("amount");
   if (!row.currency) list.push("currency");
   if (!realDate(row.spentOn)) list.push("spentOn");
@@ -102,6 +108,7 @@ const signature = (row: EditableRow, session: Session) => {
   return {
     gasto: JSON.stringify([
       row.description,
+      row.what,
       row.spentOn,
       row.amountMinor,
       row.currency,
@@ -119,14 +126,7 @@ const signature = (row: EditableRow, session: Session) => {
         : JSON.stringify(row.beneficiaries),
   };
 };
-const numbers = [
-  "",
-  "un dato",
-  "dos datos",
-  "tres datos",
-  "cuatro datos",
-  "cinco datos",
-];
+const numbers = ["", "un dato", "dos datos", "tres datos", "cuatro datos"];
 
 export default function ExpenseGuide({
   rows,
@@ -202,6 +202,7 @@ export default function ExpenseGuide({
       ? "Tú"
       : (session.participants.find((person) => person.id === id)?.displayName ??
         "—");
+  const titled = (value: EditableRow) => nameOf(value, session.hints);
   const inside = (id: string) => (id === me ? "tú" : name(id));
 
   const [answered, setAnswered] = useState<{
@@ -548,7 +549,7 @@ export default function ExpenseGuide({
     const [title, text] =
       step === "gasto"
         ? [
-            row.description,
+            titled(row),
             `${format(BigInt(row.amountMinor || "0"))} · ${shortDate(row.spentOn)}`,
           ]
         : [
@@ -741,6 +742,7 @@ export default function ExpenseGuide({
         <EditExpense
           key={row.id}
           row={row}
+          hints={session.hints}
           lost={lost}
           disabled={disabled}
           format={format}
@@ -782,7 +784,7 @@ export default function ExpenseGuide({
               {`Leí ${many(row.draftItems.length, "ítem. ¿Está bien?", "ítems. ¿Están bien?")}`}
             </h3>
             <p className={styles.line}>
-              <strong>{row.description}</strong>
+              <strong>{titled(row)}</strong>
               <span>{shortDate(row.spentOn)}</span>
             </p>
             <ItemList items={row.draftItems} />
@@ -1096,7 +1098,7 @@ export default function ExpenseGuide({
         </h3>
         <div className={`${styles.card} ${styles.summary}`}>
           <p className={styles.line}>
-            <strong>{row.description}</strong>
+            <strong>{titled(row)}</strong>
             <strong className={styles.amount}>
               {format(BigInt(row.amountMinor || "0"))}
             </strong>
@@ -1108,6 +1110,12 @@ export default function ExpenseGuide({
                 <dt>Fecha</dt>
                 <dd>{shortDate(row.spentOn)}</dd>
               </div>
+              {row.place?.trim() ? (
+                <div>
+                  <dt>Lugar{row.placeFound ? " (sugerido)" : ""}</dt>
+                  <dd>{row.place}</dd>
+                </div>
+              ) : null}
               {row.draftItems.length ? (
                 <div>
                   <dt>Ítems</dt>
@@ -1116,6 +1124,13 @@ export default function ExpenseGuide({
               ) : null}
             </dl>,
           )}
+          <PlaceQuestion
+            details={row}
+            hints={session.hints ?? []}
+            disabled={disabled}
+            onChange={(values) => onChange({ ...row, ...values })}
+          />
+          <BankData bank={row.bank} />
           {personal ? null : (
             <>
               {section(
@@ -1220,7 +1235,6 @@ export default function ExpenseGuide({
     const ready = guideReady(value, session) && !pendingStep(value);
     const ask = missing(value, session);
     const what: Record<Asked, string> = {
-      description: "qué fue",
       amount: "el importe",
       currency: "la moneda",
       spentOn: "la fecha",
@@ -1268,7 +1282,7 @@ export default function ExpenseGuide({
             )}
           </span>
           <span>
-            <strong>{value.description || "Sin descripción"}</strong>
+            <strong>{titled(value)}</strong>
             <span data-missing={!ready}>{status}</span>
           </span>
           <span>
@@ -1280,7 +1294,7 @@ export default function ExpenseGuide({
         {ready && needsAcknowledgement(value) ? (
           <Acknowledgement
             row={value}
-            label={`gasto «${value.description}»`}
+            label={`gasto «${titled(value)}»`}
             onChange={(values) => onChange({ ...value, ...values })}
           />
         ) : null}
@@ -1333,7 +1347,7 @@ export default function ExpenseGuide({
             disabled={disabled}
             onClick={() => setOpened(next.id)}
           >
-            Completar «{next.description || "sin descripción"}»
+            Completar «{titled(next)}»
           </button>
         ) : (
           add(rows.length)
@@ -1346,14 +1360,14 @@ export default function ExpenseGuide({
   /** The same receipt attached twice, or two purchases that look alike. */
   function twice([one, other]: EditableRow[]) {
     const same =
-      one.description.trim().toLocaleLowerCase("es") ===
-      other.description.trim().toLocaleLowerCase("es");
+      titled(one).toLocaleLowerCase("es") ===
+      titled(other).toLocaleLowerCase("es");
     const face = (value: EditableRow) => {
       const file = files.find((item) => value.files?.includes(item.n));
       return (
         <li key={value.id}>
           {file ? <Thumbnail file={file} /> : null}
-          <strong>{value.description || "Sin descripción"}</strong>
+          <strong>{titled(value)}</strong>
           <span>
             {shortDate(value.spentOn)} ·{" "}
             {value.amountMinor && value.currency
@@ -1375,7 +1389,7 @@ export default function ExpenseGuide({
         </ul>
         <p>
           {same
-            ? "Tienen el mismo comercio, fecha e importe."
+            ? "Tienen el mismo nombre, fecha e importe."
             : "Tienen la misma fecha e importe."}
         </p>
         <button
@@ -1848,7 +1862,6 @@ function Missing({
   onDone: (values: Partial<EditableRow>) => void;
 }) {
   const id = useId();
-  const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState<Currency | "">("");
   const [day, setDay] = useState<"" | "today" | "yesterday" | "other">("");
@@ -1863,14 +1876,12 @@ function Missing({
           ? date
           : "";
   const values: Record<Asked, string> = {
-    description: description.trim(),
     amount: (signed(amount) ?? 0n) > 0n ? amount.trim() : "",
     currency,
     spentOn: realDate(spentOn) ? spentOn : "",
     payerId,
   };
   const words: Record<Asked, [string, string]> = {
-    description: ["escribe", "qué fue"],
     amount: ["escribe", "el importe"],
     currency: ["elige", "la moneda"],
     spentOn: ["elige", "la fecha"],
@@ -1878,7 +1889,7 @@ function Missing({
   };
   const left = asked.filter((key) => !values[key]);
   const known = [
-    row.description,
+    nameOf(row, session.hints),
     asked.includes("amount")
       ? ""
       : row.currency
@@ -1892,9 +1903,6 @@ function Missing({
         event.preventDefault();
         if (left.length) return;
         onDone({
-          ...(asked.includes("description")
-            ? { description: values.description }
-            : {}),
           ...(asked.includes("amount") ? { amountText: values.amount } : {}),
           ...(asked.includes("currency") && currency ? { currency } : {}),
           ...(asked.includes("spentOn") ? { spentOn: values.spentOn } : {}),
@@ -1908,17 +1916,6 @@ function Missing({
       <h3>
         {asked.length === 1 ? "Me falta" : "Me faltan"} {numbers[asked.length]}
       </h3>
-      {asked.includes("description") ? (
-        <label className={styles.question}>
-          ¿Qué fue?
-          <input
-            value={description}
-            maxLength={240}
-            placeholder="Por ejemplo, almuerzo"
-            onChange={(event) => setDescription(event.target.value)}
-          />
-        </label>
-      ) : null}
       {asked.includes("amount") ? (
         <label className={styles.question}>
           ¿Cuánto fue en total?
@@ -2023,6 +2020,7 @@ function Missing({
 
 function EditExpense({
   row,
+  hints,
   lost,
   disabled,
   format,
@@ -2030,19 +2028,34 @@ function EditExpense({
   onDone,
 }: {
   row: EditableRow;
+  hints?: Session["hints"];
   lost: string;
   disabled: boolean;
   format: (minor: bigint) => string;
   onCancel?: () => void;
   onDone: (values: {
     description: string;
+    place?: string;
+    placeFound?: boolean;
+    noPlace?: boolean;
+    bank?: Details["bank"];
     spentOn: string;
     amountText: string;
     currency: Currency;
     draftItems: DraftItem[];
   }) => void;
 }) {
-  const [description, setDescription] = useState(row.description);
+  const [details, setDetails] = useState<
+    Pick<Details, "description" | "place" | "placeFound" | "noPlace" | "bank">
+  >(() => ({
+    description: row.description,
+    place: row.place,
+    placeFound: row.placeFound,
+    noPlace: row.noPlace,
+    bank: row.bank,
+  }));
+  const describe = (values: Partial<Details>) =>
+    setDetails((current) => ({ ...current, ...values }));
   const [amount, setAmount] = useState(row.amountText);
   const [currency, setCurrency] = useState(row.currency as Currency);
   const [date, setDate] = useState(row.spentOn);
@@ -2062,9 +2075,8 @@ function EditExpense({
     );
     return () => clearTimeout(timer);
   }, [lost, row.draftItems.length]);
-  const problem = !description.trim()
-    ? "Escribe qué fue."
-    : (signed(amount) ?? 0n) <= 0n
+  const problem =
+    (signed(amount) ?? 0n) <= 0n
       ? "Escribe el total con hasta dos decimales."
       : !realDate(date)
         ? "Elige una fecha válida."
@@ -2077,7 +2089,8 @@ function EditExpense({
         event.preventDefault();
         if (problem) return;
         onDone({
-          description: description.trim(),
+          ...details,
+          description: details.description.trim(),
           spentOn: date,
           amountText: amount.trim(),
           currency,
@@ -2111,14 +2124,11 @@ function EditExpense({
             <option value="USD">Dólares</option>
           </select>
         </label>
-        <label>
-          Qué fue
-          <input
-            value={description}
-            maxLength={240}
-            onChange={(event) => setDescription(event.target.value)}
-          />
-        </label>
+        <DetailsFields
+          details={{ ...details, what: row.what, spentOn: date }}
+          hints={hints}
+          onChange={describe}
+        />
         <label>
           Fecha
           <input
@@ -2130,6 +2140,7 @@ function EditExpense({
           />
         </label>
       </div>
+      <BankData bank={details.bank} onChange={(bank) => describe({ bank })} />
       <p role="status" className={problem ? styles.warn : styles.ok}>
         {problem ||
           (items.length ? `Los ${items.length} ítems suman el total.` : "")}

@@ -369,7 +369,7 @@ try {
       .click();
     const description = `Browser expense ${suffix}`;
     await aBrowser.page
-      .getByLabel("Descripción gasto 1", { exact: true })
+      .getByLabel("Nombre gasto 1", { exact: true })
       .fill(description);
     await aBrowser.page
       .getByLabel("Fecha gasto 1", { exact: true })
@@ -626,7 +626,7 @@ sys.stdout.buffer.write(out.getvalue())
     await aBrowser.page.getByText(/Leí la plantilla: 1 gasto/).waitFor();
     assert.equal(
       await aBrowser.page
-        .getByLabel("Descripción gasto 1", { exact: true })
+        .getByLabel("Nombre gasto 1", { exact: true })
         .inputValue(),
       importedDescription,
     );

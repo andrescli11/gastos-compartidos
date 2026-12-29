@@ -161,7 +161,7 @@ test("un gasto ingresado desde el header aparece en el detalle abierto", async (
   await expect(page.getByText("40 gastos")).toBeVisible();
   await page.getByRole("button", { name: "Ingresar gasto" }).click();
   const entry = page.getByRole("dialog");
-  await entry.getByLabel("Descripción").fill("Pan");
+  await entry.getByLabel("Nombre").fill("Pan");
   await entry.getByLabel("Importe").fill("10.00");
   await entry.getByRole("button", { name: "Revisar y agregar" }).click();
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();

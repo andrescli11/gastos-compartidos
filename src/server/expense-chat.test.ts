@@ -101,6 +101,64 @@ describe("chat de gastos", () => {
     expect(body).toContain("Hoy es 2026-12-26");
   });
 
+  it("separa lo comprado, el lugar y lo que escribió el banco", async () => {
+    const { calls, options } = provider(() =>
+      answer({
+        reply: "Listo",
+        expenses: [
+          {
+            ...item,
+            bank: {
+              concept: " IZI*LACALETA 0012 ",
+              recipient: null,
+              note: "cuenta 4111 1111 1111 1234",
+              time: "9:05 p. m.",
+              method: "Yape",
+              operation: "0012345",
+            },
+            place: "La Caleta",
+            named: true,
+          },
+        ],
+      }),
+    );
+    const { expenses } = await answerChat(
+      turn({
+        drafts: [
+          {
+            ...(
+              await answerChat(
+                turn(),
+                context,
+                provider(() => answer({ reply: "Listo", expenses: [item] }))
+                  .options,
+              )
+            ).expenses[0],
+            place: "Mercado Sur",
+            bank: { concept: "ANTERIOR" },
+          },
+        ],
+      }),
+      context,
+      options,
+    );
+    expect(expenses[0]).toMatchObject({
+      description: "Cena",
+      named: true,
+      place: "La Caleta",
+      bank: {
+        concept: "IZI*LACALETA 0012",
+        time: "21:05",
+        method: "Yape",
+        operation: "0012345",
+      },
+    });
+    expect(JSON.stringify(expenses)).not.toContain("4111");
+    const body = String(calls[0].init.body);
+    for (const text of ["Mercado Sur", "ANTERIOR"])
+      expect(body).toContain(text);
+  });
+
   it("calcula quiénes quedan cuando el asistente solo nombra a los excluidos", async () => {
     const { options } = provider(() =>
       answer({

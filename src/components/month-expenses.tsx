@@ -1,4 +1,5 @@
 "use client";
+import { PlaceNote, searchable } from "./expense-details";
 import {
   CaretDoubleDownIcon,
   CaretDoubleUpIcon,
@@ -122,7 +123,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
   );
   const shown = all.filter(
     (e) =>
-      plain(e.description).includes(plain(search.trim())) &&
+      plain(searchable(e)).includes(plain(search.trim())) &&
       (!space || e.spaceId === space) &&
       (!payer || e.names[e.payerId] === payer) &&
       inRange(e.spentOn, dates) &&
@@ -316,7 +317,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
             <label>
               <span className="sr-only">Buscar</span>
               <input
-                placeholder="Buscar por descripción"
+                placeholder="Buscar por nombre o lugar"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -396,7 +397,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                         Reparto
                       </th>
                     ) : null}
-                    <th scope="col">Descripción</th>
+                    <th scope="col">Nombre</th>
                     <th scope="col">Fecha</th>
                     <th scope="col">Espacio</th>
                     <th scope="col">Pagado por</th>
@@ -420,6 +421,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                         ) : null}
                         <th scope="row">
                           <h3>{e.description}</h3>
+                          <PlaceNote expense={e} />
                           <MovedNote expense={e} />
                           {paying(e)}
                           {ownItems(e)}
@@ -460,6 +462,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                 <article className="expense-card" key={e.id}>
                   <div>
                     <h3>{e.description}</h3>
+                    <PlaceNote expense={e} />
                     <p>
                       <time dateTime={e.spentOn}>{day(e.spentOn)}</time> · Pagó{" "}
                       {e.names[e.payerId]} · {e.spaceName}

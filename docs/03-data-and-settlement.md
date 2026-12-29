@@ -28,7 +28,7 @@ Hash del token opaco de sesión, enlace de origen, expiración, última activida
 
 ### `expenses`
 
-Pagador, descripción, fecha, importe menor, moneda, fuente, creador, versión optimista, estado y timestamps. El borrado funcional es una anulación auditable, no una pérdida silenciosa del historial.
+Pagador, nombre, lugar opcional, datos privados del banco (ADR050), fecha, importe menor, moneda, fuente, creador, versión optimista, estado y timestamps. El borrado funcional es una anulación auditable, no una pérdida silenciosa del historial.
 
 ### `expense_splits`
 

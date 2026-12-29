@@ -200,6 +200,13 @@ export async function spacesApi(request: Request) {
           },
         });
       }
+      // What this account knows of its own expenses, to recognize new ones.
+      if (query.has("hints"))
+        return jsonResponse({
+          hints: await rpc("select app_api.expense_hints($1) as result", [
+            hash,
+          ]),
+        });
       if (query.has("detail"))
         return jsonResponse({
           expenses: await rpc(

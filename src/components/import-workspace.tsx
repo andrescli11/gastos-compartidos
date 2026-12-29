@@ -32,6 +32,7 @@ import ExpenseRow, {
   type EditableRow,
   type Session,
 } from "./expense-row";
+import { nameOf, useHints } from "./expense-details";
 import ExpenseGuide from "./expense-guide";
 import LoosePeople, { unnamed } from "./loose-people";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
@@ -62,6 +63,11 @@ export type EntryCarry = {
   rows: Pick<
     EditableRow,
     | "description"
+    | "what"
+    | "place"
+    | "placeFound"
+    | "noPlace"
+    | "bank"
     | "spentOn"
     | "amountText"
     | "amountMinor"
@@ -69,6 +75,16 @@ export type EntryCarry = {
     | "draftItems"
   >[];
 };
+/** Place and bank data after another message about the same expense. */
+function keepSource(row: EditableRow, old: EditableRow, item: ChatExpense) {
+  const bank = row.bank ?? old.bank;
+  return item.place
+    ? { bank, placeFound: !!old.placeFound && item.place === old.place }
+    : old.place || old.noPlace
+      ? // It was removed: it is not suggested again.
+        { bank, place: undefined, placeFound: false, noPlace: true }
+      : { bank };
+}
 type ConfirmCommand = {
   operation: "confirm";
   id: string;
@@ -164,10 +180,12 @@ export default function ImportWorkspace({
   const personal = home && !shared;
   const loose = home && shared;
   const chosenPeople = picked.filter((id) => id !== account?.participantId);
-  const session = useMemo(
-    () => (account && home ? taking(account, shared ? picked : []) : account),
-    [account, home, shared, picked],
-  );
+  const hints = useHints();
+  const session = useMemo(() => {
+    const people =
+      account && home ? taking(account, shared ? picked : []) : account;
+    return people && { ...people, hints };
+  }, [account, home, shared, picked, hints]);
   /** The latest group, for changes that wait for the previous one. */
   const group = useRef<string[]>([]);
   const ledger = useRef<Session | null>(null);
@@ -723,7 +741,7 @@ export default function ImportWorkspace({
     text: string,
   ) {
     if (!session) return;
-    let known = session;
+    let known: Session = session;
     let expenses = found;
     setBusy(true);
     setError("");
@@ -731,6 +749,7 @@ export default function ImportWorkspace({
     try {
       if (told && expenses.length)
         ({ known, expenses } = await applyGroup(told, expenses));
+      known = { ...known, hints };
       setNote({ text });
       if (!expenses.length) return;
       const counted = !!told && (told.total !== null || told.names.length > 0);
@@ -781,10 +800,11 @@ export default function ImportWorkspace({
         drafts: drafts.map((row) => chatDraft(row, session)),
       });
       if (reply.readAgain?.length) return reply;
-      let known = session;
+      let known: Session = session;
       let expenses = reply.expenses;
       if (reply.group && expenses.length)
         ({ known, expenses } = await applyGroup(reply.group, expenses));
+      known = { ...known, hints };
       setNote({ text: reply.reply });
       if (drafts.length || expenses.length) {
         const start = Math.max(0, ...saved.map((row) => row.sourceRow)) + 1;
@@ -809,6 +829,7 @@ export default function ImportWorkspace({
                   (draft) =>
                     !taken.has(draft.id) &&
                     draft.description === row.description &&
+                    draft.what === row.what &&
                     draft.spentOn === row.spentOn &&
                     draft.amountMinor === row.amountMinor,
                 );
@@ -817,6 +838,7 @@ export default function ImportWorkspace({
             ? {
                 ...row,
                 id: old.id,
+                ...keepSource(row, old, item),
                 apart: old.apart,
                 told: {
                   ...row.told,
@@ -993,6 +1015,11 @@ export default function ImportWorkspace({
         .map(
           ({
             description,
+            what,
+            place,
+            placeFound,
+            noPlace,
+            bank,
             spentOn,
             amountText,
             amountMinor,
@@ -1000,6 +1027,11 @@ export default function ImportWorkspace({
             draftItems,
           }) => ({
             description,
+            what,
+            place,
+            placeFound,
+            noPlace,
+            bank,
             spentOn,
             amountText,
             amountMinor,
@@ -1026,7 +1058,7 @@ export default function ImportWorkspace({
     const without = mine.find(({ part }) => !part);
     if (without) {
       setError(
-        `No tienes una parte en «${without.row.description}». Quítalo o guárdalo completo.`,
+        `No tienes una parte en «${nameOf(without.row, hints)}». Quítalo o guárdalo completo.`,
       );
       return;
     }
@@ -1041,7 +1073,9 @@ export default function ImportWorkspace({
         const next = manualExpense(only, index + 1);
         return {
           ...next,
-          description: `${row.description.trim().slice(0, 229)} (mi parte)`,
+          description: `${nameOf(row, hints).slice(0, 229)} (mi parte)`,
+          place: row.place,
+          bank: row.bank,
           spentOn: row.spentOn,
           amountText: decimal(part!),
           amountMinor: part!,
@@ -1060,7 +1094,7 @@ export default function ImportWorkspace({
     const text = drafts
       .map((row) =>
         [
-          `${row.description} (${row.spentOn}): ${partMoney(row.amountMinor, row.currency)}, pagó ${name(row.payerId)}`,
+          `${nameOf(row, hints)} (${row.spentOn}): ${partMoney(row.amountMinor, row.currency)}, pagó ${name(row.payerId)}`,
           ...row.splits.map(
             (part) =>
               `${name(part.participantId)}: ${partMoney(part.amountMinor, row.currency)}`,
@@ -1384,7 +1418,7 @@ export default function ImportWorkspace({
           <ul className={styles.summary}>
             {selected.map((row) => (
               <li key={row.id}>
-                <strong>{row.description}</strong>
+                <strong>{nameOf(row, hints)}</strong>
                 <span>
                   {partMoney(row.amountMinor, row.currency)} · {row.spentOn}
                 </span>
@@ -1658,7 +1692,7 @@ export default function ImportWorkspace({
                   {rows.map((row, index) => {
                     const number = index + 1;
                     const done = completed.has(row.id);
-                    const text = `${row.description || "Sin descripción"} · ${row.spentOn || "Sin fecha"} · ${partMoney(row.amountMinor, row.currency)}`;
+                    const text = `${nameOf(row, hints)} · ${row.spentOn || "Sin fecha"} · ${partMoney(row.amountMinor, row.currency)}`;
                     const fields = (
                       <ExpenseRow
                         row={row}

@@ -1,5 +1,6 @@
 import { PersistenceError, type SqlExecutor } from "./expense-repository";
 import { validItems } from "../domain/expense-items.ts";
+import { validBank, validPlace } from "../domain/expense-source.ts";
 import { hashToken } from "./tokens";
 import type { ImportCommand, ImportJob, ImportRow } from "./import-contract";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -70,6 +71,9 @@ function rows(v: unknown): v is ImportRow[] {
       ) &&
       (r.items === undefined ||
         validItems(r.items, r.amountMinor, r.splits as ImportRow["splits"])) &&
+      (r.place === undefined || validPlace(r.place)) &&
+      ["undefined", "boolean"].includes(typeof r.nameAuto) &&
+      (r.bank === undefined || validBank(r.bank)) &&
       typeof r.selected === "boolean" &&
       typeof r.reviewed === "boolean" &&
       typeof r.keepBoth === "boolean" &&

@@ -33,12 +33,12 @@ Accede mediante un enlace administrativo independiente. Puede gestionar todos lo
 
 - Resumen separado de PEN y USD.
 - Lista completa de gastos con búsqueda y filtros por pagador, moneda y fecha.
-- Detalle de importe, moneda, fecha, descripción, pagador, fuente y reparto.
+- Detalle de importe, moneda, fecha, nombre, lugar, pagador, fuente y reparto.
 - Vista de la participación y saldo de la persona que consulta.
 
 ### 3.2 Registro individual
 
-Campos mínimos: descripción, fecha, importe, moneda, pagador y uno o más participantes beneficiarios.
+Campos mínimos: fecha, importe, moneda, pagador y uno o más participantes beneficiarios. El nombre se sugiere si nadie lo escribe y el lugar es opcional (ADR050).
 
 - Monedas admitidas: PEN y USD.
 - El reparto es igual por defecto.
