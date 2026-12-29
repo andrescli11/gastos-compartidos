@@ -457,6 +457,8 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 
 **Seguridad:** PostgreSQL comprueba cuenta, participación y versión del gasto, y compara todos los saldos del libro antes y después: si cambia algo más que las deudas esperadas, o aparece un crédito o una conciliación, no guarda nada. La vista previa ejecuta la misma operación y la revierte, así que lo mostrado es lo que se guarda. Es idempotente y queda en el historial y la auditoría.
 
+**Dónde se hace:** cada gasto con alguien por quien se pueda pagar ofrece «Pagar por otra persona» junto a Editar, Anular y Mover, tanto en su espacio como en el detalle del mes. No depende del permiso de editar, porque quien paga por otro no suele ser quien pagó la cuenta. El gasto dice por quién se paga sin abrir el reparto. «Editar» solo da acceso a la misma ventana: no es un campo del formulario, para que corregir un gasto no cambie deudas sin querer. Con cambios sin guardar, primero pregunta si se guardan o se descartan. Siguen disponibles el reparto y el saldo con cada persona.
+
 **Fuera de esta entrega:** «cuentas juntas» (que una persona pague siempre por otra) queda en el backlog.
 
 **Migración y rollback:** `20261231000000_paid_for_others.sql` agrega una tabla y ajusta funciones; sin ninguna parte pagada por otro, todos los saldos son idénticos. Debe aplicarse antes de publicar la app. La anterior funciona con ella mientras no se use la función; si ya hay invitaciones, mostraría una diferencia en los totales consolidados, por lo que conviene corregir hacia adelante.

@@ -42,6 +42,104 @@ export const balance = (value: string, currency: Currency) =>
 export const listed = (names: string[]) =>
   new Intl.ListFormat("es", { type: "conjunction" }).format(names);
 
+/** Whose parts of an expense somebody could still pay; the server decides again. */
+export function payable(e: ExpenseRecord, me: string | null) {
+  const covers = e.covers ?? [];
+  if (
+    !me ||
+    me === e.payerId ||
+    !e.settled ||
+    covers.some((one) => one.participantId === me)
+  )
+    return [];
+  return e.splits
+    .filter(
+      ({ participantId: id, amountMinor }) =>
+        id !== me &&
+        id !== e.payerId &&
+        amountMinor !== "0" &&
+        !e.settled?.includes(id) &&
+        !covers.some((one) => one.participantId === id || one.byId === id),
+    )
+    .map((part) => part.participantId);
+}
+const coveredBy = (e: ExpenseRecord, me: string | null) =>
+  (e.covers ?? []).filter((one) => !!me && one.byId === me);
+
+/** Whose parts this person already pays, in sight without opening the split. */
+export function PayingNote({
+  expense: e,
+  me,
+  name,
+  disabled = false,
+  onUndo,
+}: {
+  expense: ExpenseRecord;
+  me: string | null;
+  name: (id: string) => string;
+  disabled?: boolean;
+  onUndo: (request: PayRequest) => void;
+}) {
+  const mine = coveredBy(e, me);
+  if (!mine.length) return null;
+  return (
+    <ul className="pay-for-mine">
+      {mine.map(({ participantId: id, gift }) => (
+        <li key={id}>
+          <span>
+            {gift ? "Invitas a " : "Pagas por "}
+            <strong>{name(id)}</strong>
+            {gift ? "" : " · te lo debe"}
+          </span>
+          {!e.settled ? null : e.settled.includes(id) ? (
+            <span>Ya se liquidó: no se puede deshacer</span>
+          ) : (
+            <button
+              type="button"
+              data-pay={e.id}
+              disabled={disabled}
+              aria-label={`Deshacer: dejar de pagar por ${name(id)} en ${e.description}`}
+              onClick={() => onUndo({ expense: e, person: id, undo: true })}
+            >
+              Deshacer
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Opens the choice of whose part to pay, when there is somebody. */
+export function PayButton({
+  expense: e,
+  me,
+  disabled = false,
+  onPick,
+}: {
+  expense: ExpenseRecord;
+  me: string | null;
+  disabled?: boolean;
+  onPick: (expense: ExpenseRecord) => void;
+}) {
+  if (!payable(e, me).length) return null;
+  const text = coveredBy(e, me).length
+    ? "Pagar por alguien más"
+    : "Pagar por otra persona";
+  return (
+    <button
+      type="button"
+      className="pay-for-open"
+      data-pay={e.id}
+      disabled={disabled}
+      aria-label={`${text} en ${e.description}`}
+      onClick={() => onPick(e)}
+    >
+      {text}
+    </button>
+  );
+}
+
 /** Under each person of a split: who pays that part, and what can be done. */
 export function PartNote({
   expense: e,
@@ -109,14 +207,7 @@ export function PartNote({
         {person === me ? "Ya pagaste tu parte" : "Ya pagó su parte"}
       </span>
     );
-  if (
-    !me ||
-    person === me ||
-    me === e.payerId ||
-    !e.settled ||
-    covers.some((one) => one.participantId === me || one.byId === person)
-  )
-    return null;
+  if (!payable(e, me).includes(person)) return null;
   return <span className="expense-part">{action(false)}</span>;
 }
 
@@ -269,7 +360,11 @@ function Balances({
         <ul>
           {preview.people.map((person, index) => (
             <li key={person.id}>
-              <span>{names?.[index] ?? person.name} y tú</span>
+              <span>
+                {(names?.length === preview.people.length
+                  ? names[index]
+                  : person.name) + " y tú"}
+              </span>
               <span>
                 <strong>
                   {balance(person.afterMinor, preview.balanceCurrency)}
@@ -399,9 +494,10 @@ export function PayForDialog({
   );
 }
 
-/** From the balance with somebody: whose parts to pay them. */
+/** From an expense, or from the balance with somebody: whose parts to pay. */
 export function PayForPicker({
   person,
+  expense,
   currency,
   options,
   csrfToken,
@@ -409,7 +505,10 @@ export function PayForPicker({
   onDone,
   onStale,
 }: {
+  /** Who paid, and will be paid. */
   person: string;
+  /** The only expense to choose from, if it was opened from one. */
+  expense?: string;
   currency: Currency;
   options: OwedPart[];
   csrfToken: string;
@@ -460,7 +559,11 @@ export function PayForPicker({
   return (
     <SpaceModal
       title="¿Por quién pagas?"
-      subtitle={`Le deben a ${person} en gastos que comparten contigo`}
+      subtitle={
+        expense
+          ? `${expense} · Pagó ${person}`
+          : `Le deben a ${person} en gastos que comparten contigo`
+      }
       wide
       locked={coverage.busy}
       onClose={onClose}
@@ -470,7 +573,11 @@ export function PayForPicker({
           <div
             className={styles.choice}
             role="group"
-            aria-label={`Personas que le deben a ${person}`}
+            aria-label={
+              expense
+                ? "Personas de este gasto"
+                : `Personas que le deben a ${person}`
+            }
           >
             {options.map((part, index) => (
               <label
@@ -494,7 +601,7 @@ export function PayForPicker({
                 />
                 <span>
                   {part.name}
-                  <small>{part.description}</small>
+                  {expense ? null : <small>{part.description}</small>}
                 </span>
                 <span className={styles.figure}>
                   {formatMoney(BigInt(part.amountMinor), currency)}
@@ -513,7 +620,15 @@ export function PayForPicker({
             onChange={setGift}
           />
           {picked.length ? (
-            <Balances preview={coverage.preview} ready={coverage.ready} />
+            <Balances
+              preview={coverage.preview}
+              names={
+                expense
+                  ? [person, ...picked.map((part) => part.name)]
+                  : undefined
+              }
+              ready={coverage.ready}
+            />
           ) : null}
           {coverage.error ? <p role="alert">{coverage.error}</p> : null}
           <button
@@ -547,35 +662,54 @@ export function usePayFor({
 }: {
   csrfToken: string;
   name: (id: string) => string;
-  reload: () => Promise<void>;
+  reload: () => Promise<unknown>;
 }) {
+  const [picking, setPicking] = useState<{
+    expense: ExpenseRecord;
+    me: string;
+  } | null>(null);
   const [request, setRequest] = useState<PayRequest | null>(null);
   const [message, setMessage] = useState("");
-  const [changed, setChanged] = useState<{ part: string | null }>();
+  const [changed, setChanged] = useState<{
+    part: string | null;
+    expense: string;
+  }>();
   // The link that opened it was replaced by the opposite one.
   useEffect(() => {
-    if (changed)
-      [
-        ...document.querySelectorAll<HTMLElement>(
-          `[data-part="${changed.part}"]`,
-        ),
-      ]
-        .find((button) => button.offsetParent)
-        ?.focus({ preventScroll: true });
+    if (!changed) return;
+    const seen = (selector: string) =>
+      [...document.querySelectorAll<HTMLElement>(selector)].find(
+        (button) => button.offsetParent,
+      );
+    (
+      (changed.part && seen(`[data-part="${changed.part}"]`)) ||
+      seen(`[data-pay="${changed.expense}"]`)
+    )?.focus({ preventScroll: true });
   }, [changed]);
   useEffect(() => {
     if (!message) return;
     const timer = setTimeout(() => setMessage(""), 7000);
     return () => clearTimeout(timer);
   }, [message]);
-  async function finish(text: string) {
-    const part = request && `${request.expense.id}:${request.person}`;
+  function cancel(expense: string) {
     setRequest(null);
+    setPicking(null);
+    // Opened from a form that is gone, it goes back to its expense.
+    setTimeout(() => {
+      if (document.activeElement === document.body)
+        setChanged({ part: null, expense });
+    }, 50);
+  }
+  async function finish(text: string) {
+    const expense = request?.expense.id ?? picking?.expense.id ?? "";
+    const part = request && `${expense}:${request.person}`;
+    setRequest(null);
+    setPicking(null);
     setMessage(text);
     try {
       await reload();
     } finally {
-      setChanged({ part });
+      setChanged({ part, expense });
     }
   }
   return {
@@ -583,16 +717,47 @@ export function usePayFor({
       setMessage("");
       setRequest(value);
     },
+    pick: (expense: ExpenseRecord, me: string | null) => {
+      setMessage("");
+      if (me) setPicking({ expense, me });
+    },
     view: (
       <>
         <PayForStatus message={message} />
+        {picking ? (
+          <PayForPicker
+            person={name(picking.expense.payerId)}
+            expense={picking.expense.description}
+            currency={picking.expense.currency}
+            options={payable(picking.expense, picking.me)
+              .map((id) => ({
+                expense: picking.expense.id,
+                version: picking.expense.version,
+                person: id,
+                name: name(id),
+                description: picking.expense.description,
+                spentOn: picking.expense.spentOn,
+                amountMinor:
+                  picking.expense.splits.find(
+                    (part) => part.participantId === id,
+                  )?.amountMinor ?? "0",
+              }))
+              .sort((a, b) =>
+                a.name.localeCompare(b.name, "es", { numeric: true }),
+              )}
+            csrfToken={csrfToken}
+            onClose={() => cancel(picking.expense.id)}
+            onDone={(text) => void finish(text)}
+            onStale={(text) => void finish(text)}
+          />
+        ) : null}
         {request ? (
           <PayForDialog
             key={`${request.expense.id}:${request.person}`}
             request={request}
             csrfToken={csrfToken}
             name={name}
-            onClose={() => setRequest(null)}
+            onClose={() => cancel(request.expense.id)}
             onDone={(text) => void finish(text)}
             onStale={(text) => void finish(text)}
           />
