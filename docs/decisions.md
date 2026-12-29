@@ -426,6 +426,8 @@ Se llama «Organizador» para no confundirlo con la cuenta «Administrador», qu
 
 **Detalle del mes:** deja de ser una ventana y es una página como la lista de un espacio: fecha, pagador, espacio, mi parte y el total, reparto, ítems, filtros y totales. Editar y Anular abren el gasto en su espacio, donde se aplican sus reglas.
 
+**Gastos individuales (decisión del propietario):** si quien pagó asume todo, no hay reparto que mostrar, ni aquí ni en la lista de un espacio. Sus ítems quedan bajo la descripción. Sin ningún gasto repartido a la vista, tampoco aparecen la columna ni «Mostrar repartos».
+
 **Migración y rollback:** `20261230000000_personal_sharing.sql` da a cada gasto suelto su propio libro, con las mismas personas, importes e historial; si cambia algún saldo o hay pagos en ese libro, aborta sin cambios. El libro anterior queda vacío y sin uso. Debe aplicarse junto con la publicación: la app anterior funciona con ella, salvo «Gasto suelto con otras personas», que deja de guardar. Conviene corregir hacia adelante.
 
 ## ADR045 — Quienes consumieron lo mismo pagan lo mismo

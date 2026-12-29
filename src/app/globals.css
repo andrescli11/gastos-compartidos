@@ -2707,3 +2707,15 @@ header + .expense-list-page {
   width: auto;
   font-size: 16px;
 }
+
+/* Items of an expense without a split, right under its description. */
+.expense-own-items details {
+  margin: 0;
+}
+.expense-own-items.expense-own-items :is(summary, strong, span) {
+  font-size: 14px;
+  font-weight: 400;
+}
+.expense-own-items ul {
+  margin: 0 0 8px;
+}

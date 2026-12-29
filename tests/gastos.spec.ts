@@ -567,7 +567,7 @@ test("repartos individuales y generales conservan importes, moneda y selección 
       payerId: b,
       currency: "USD",
       amountMinor: "12589",
-      splits: [{ participantId: b, amountMinor: "12589" }],
+      splits: [{ participantId: a, amountMinor: "12589" }],
     },
   ];
   let writes = 0;
@@ -1086,4 +1086,40 @@ test("un reparto desigual se abre como personalizado, con sus importes", async (
   await page.getByRole("button", { name: "Editar", exact: true }).click();
   await expect(page.getByLabel("Tipo de reparto")).toHaveValue("custom");
   await expect(page.getByLabel("Parte de Fixture A")).toHaveValue("4.99");
+});
+
+test("un gasto individual no muestra reparto en la lista del espacio", async ({
+  page,
+}) => {
+  await mockSession(page);
+  const own = {
+    ...expense,
+    id: "30000000-0000-4000-8000-000000000009",
+    description: "Libro fixture",
+    splits: [{ participantId: a, amountMinor: "1000" }],
+  };
+  let expenses = [own, expense];
+  await page.route("**/api/expenses", (route) =>
+    route.fulfill({ json: { expenses } }),
+  );
+  await page.goto("/gastos");
+  const toggles = page.getByRole("button", { name: /^Mostrar reparto de/ });
+  await expect(toggles).toHaveCount(1);
+  await expect(toggles).toHaveAccessibleName("Mostrar reparto de Cena fixture");
+  await page.getByRole("button", { name: "Mostrar repartos" }).click();
+  await expect(
+    page.getByRole("button", { name: "Ocultar repartos" }),
+  ).toBeVisible();
+  // Paid entirely for somebody else: that is a split.
+  expenses = [{ ...own, splits: [{ participantId: b, amountMinor: "1000" }] }];
+  await page.reload();
+  await expect(toggles).toHaveCount(1);
+  expenses = [own];
+  await page.reload();
+  await expect(page.getByText("1 gasto", { exact: true })).toBeVisible();
+  await expect(toggles).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /repartos/ })).toHaveCount(0);
+  await expect(
+    page.getByRole("columnheader", { name: "Reparto", includeHidden: true }),
+  ).toHaveCount(0);
 });

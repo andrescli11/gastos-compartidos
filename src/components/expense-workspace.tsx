@@ -48,6 +48,7 @@ import {
 import {
   equalSplit,
   formatMoney,
+  isIndividual,
   parseMoney,
   shareOf,
   validateCustomSplit,
@@ -723,8 +724,9 @@ export default function ExpenseWorkspace({
       inRange(e.spentOn, filterDates) &&
       (!filterMoney || e.currency === filterMoney),
   );
+  const divided = filtered.filter((e) => !isIndividual(e));
   const allRepartosOpen =
-    filtered.length > 0 && filtered.every((e) => expandedExpenses.has(e.id));
+    divided.length > 0 && divided.every((e) => expandedExpenses.has(e.id));
   function toggleReparto(id: string) {
     setExpandedExpenses((current) => {
       const next = new Set(current);
@@ -736,8 +738,8 @@ export default function ExpenseWorkspace({
   function toggleAllRepartos() {
     setExpandedExpenses((current) => {
       const next = new Set(current);
-      const close = filtered.every((e) => current.has(e.id));
-      for (const e of filtered) {
+      const close = divided.every((e) => current.has(e.id));
+      for (const e of divided) {
         if (close) next.delete(e.id);
         else next.add(e.id);
       }
@@ -952,6 +954,11 @@ export default function ExpenseWorkspace({
   const itemLines = (e: Pick<ExpenseRecord, "items" | "splits">) => (
     <SavedItems expense={e} name={name} />
   );
+  /** Without a split to unfold, the items go with the expense. */
+  const ownItems = (e: ExpenseRecord) =>
+    marked || !isIndividual(e) ? null : (
+      <div className="expense-own-items">{itemLines(e)}</div>
+    );
   return (
     <main className="expense-list-page">
       <p
@@ -1383,7 +1390,7 @@ export default function ExpenseWorkspace({
           <button
             type="button"
             className="expense-repartos-all"
-            hidden={!!marked}
+            hidden={!!marked || (!divided.length && !!filtered.length)}
             disabled={!filtered.length}
             onClick={toggleAllRepartos}
           >
@@ -1503,9 +1510,11 @@ export default function ExpenseWorkspace({
               <table className="expense-table">
                 <thead>
                   <tr>
-                    <th scope="col" className="expense-reparto-column">
-                      {marked ? "Elegir" : "Reparto"}
-                    </th>
+                    {marked || divided.length ? (
+                      <th scope="col" className="expense-reparto-column">
+                        {marked ? "Elegir" : "Reparto"}
+                      </th>
+                    ) : null}
                     <th scope="col">Descripción</th>
                     <th scope="col">Fecha</th>
                     <th scope="col">Pagado por</th>
@@ -1519,13 +1528,20 @@ export default function ExpenseWorkspace({
                   {filtered.map((e) => (
                     <Fragment key={e.id}>
                       <tr>
-                        <td className="expense-reparto-column">
-                          {marked ? marker(e) : repartoToggle(e)}
-                        </td>
+                        {marked || divided.length ? (
+                          <td className="expense-reparto-column">
+                            {marked
+                              ? marker(e)
+                              : isIndividual(e)
+                                ? null
+                                : repartoToggle(e)}
+                          </td>
+                        ) : null}
                         <th scope="row">
                           <h3>{e.description}</h3>
                           <MovedNote expense={e} />
                           {marked ? null : payingNote(e)}
+                          {ownItems(e)}
                         </th>
                         <td className="expense-date">
                           <time dateTime={e.spentOn}>
@@ -1553,50 +1569,52 @@ export default function ExpenseWorkspace({
                               ))}
                         </td>
                       </tr>
-                      <tr
-                        id={`expense-reparto-desktop-${e.id}`}
-                        className="expense-reparto-row"
-                        hidden={!!marked || !expandedExpenses.has(e.id)}
-                      >
-                        <td colSpan={6}>
-                          <table
-                            className="expense-reparto-table"
-                            aria-label={`Reparto de ${e.description}`}
-                          >
-                            <caption>Reparto · {e.currency}</caption>
-                            <thead>
-                              <tr>
-                                {taking(e).map((p) => (
-                                  <th
-                                    key={p.id}
-                                    scope="col"
-                                    data-self={p.id === context.participantId}
-                                  >
-                                    {p.displayName}
-                                    {p.id === context.participantId ? (
-                                      <span className="sr-only"> (tú)</span>
-                                    ) : null}
-                                  </th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              <tr>
-                                {taking(e).map((p) => (
-                                  <td
-                                    key={p.id}
-                                    data-self={p.id === context.participantId}
-                                  >
-                                    {shareAmount(e, p.id)}
-                                    {partNote(e, p.id)}
-                                  </td>
-                                ))}
-                              </tr>
-                            </tbody>
-                          </table>
-                          {itemLines(e)}
-                        </td>
-                      </tr>
+                      {isIndividual(e) ? null : (
+                        <tr
+                          id={`expense-reparto-desktop-${e.id}`}
+                          className="expense-reparto-row"
+                          hidden={!!marked || !expandedExpenses.has(e.id)}
+                        >
+                          <td colSpan={6}>
+                            <table
+                              className="expense-reparto-table"
+                              aria-label={`Reparto de ${e.description}`}
+                            >
+                              <caption>Reparto · {e.currency}</caption>
+                              <thead>
+                                <tr>
+                                  {taking(e).map((p) => (
+                                    <th
+                                      key={p.id}
+                                      scope="col"
+                                      data-self={p.id === context.participantId}
+                                    >
+                                      {p.displayName}
+                                      {p.id === context.participantId ? (
+                                        <span className="sr-only"> (tú)</span>
+                                      ) : null}
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                <tr>
+                                  {taking(e).map((p) => (
+                                    <td
+                                      key={p.id}
+                                      data-self={p.id === context.participantId}
+                                    >
+                                      {shareAmount(e, p.id)}
+                                      {partNote(e, p.id)}
+                                    </td>
+                                  ))}
+                                </tr>
+                              </tbody>
+                            </table>
+                            {itemLines(e)}
+                          </td>
+                        </tr>
+                      )}
                     </Fragment>
                   ))}
                 </tbody>
@@ -1623,36 +1641,41 @@ export default function ExpenseWorkspace({
                     </strong>
                     <MovedNote expense={e} />
                     {marked ? null : payingNote(e)}
+                    {ownItems(e)}
                     {marked && unmovable(e) ? (
                       <span className="expense-moved">{unmovable(e)}</span>
                     ) : null}
                   </div>
-                  {marked ? null : repartoToggle(e, true)}
-                  <div
-                    id={`expense-reparto-mobile-${e.id}`}
-                    className="expense-reparto-mobile"
-                    hidden={!!marked || !expandedExpenses.has(e.id)}
-                  >
-                    <h4>Reparto · {e.currency}</h4>
-                    <dl aria-label={`Reparto de ${e.description}`}>
-                      {taking(e).map((p) => (
-                        <div
-                          key={p.id}
-                          data-self={p.id === context.participantId}
-                        >
-                          <dt>
-                            {p.displayName}
-                            {p.id === context.participantId ? (
-                              <span className="sr-only"> (tú)</span>
-                            ) : null}
-                            {partNote(e, p.id)}
-                          </dt>
-                          <dd>{shareAmount(e, p.id)}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                    {itemLines(e)}
-                  </div>
+                  {isIndividual(e) ? null : (
+                    <>
+                      {marked ? null : repartoToggle(e, true)}
+                      <div
+                        id={`expense-reparto-mobile-${e.id}`}
+                        className="expense-reparto-mobile"
+                        hidden={!!marked || !expandedExpenses.has(e.id)}
+                      >
+                        <h4>Reparto · {e.currency}</h4>
+                        <dl aria-label={`Reparto de ${e.description}`}>
+                          {taking(e).map((p) => (
+                            <div
+                              key={p.id}
+                              data-self={p.id === context.participantId}
+                            >
+                              <dt>
+                                {p.displayName}
+                                {p.id === context.participantId ? (
+                                  <span className="sr-only"> (tú)</span>
+                                ) : null}
+                                {partNote(e, p.id)}
+                              </dt>
+                              <dd>{shareAmount(e, p.id)}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                        {itemLines(e)}
+                      </div>
+                    </>
+                  )}
                   {marked ? null : expenseActions(e)}
                 </article>
               ))}

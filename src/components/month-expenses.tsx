@@ -9,7 +9,12 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { formatMoney, shareOf, type Currency } from "@/domain/money";
+import {
+  formatMoney,
+  isIndividual,
+  shareOf,
+  type Currency,
+} from "@/domain/money";
 import type { ExpenseRecord } from "@/server/expense-repository";
 import { SavedItems } from "./expense-items";
 import { anyDate, DateRangeFields, inRange } from "./date-range";
@@ -126,7 +131,8 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
   const filters = [search, space, payer, dates.from || dates.to, money].filter(
     Boolean,
   ).length;
-  const allOpen = shown.length > 0 && shown.every((e) => open.has(e.id));
+  const divided = shown.filter((e) => !isIndividual(e));
+  const allOpen = divided.length > 0 && divided.every((e) => open.has(e.id));
   function toggle(list: MonthExpense[], show: boolean) {
     setOpen((current) => {
       const next = new Set(current);
@@ -202,6 +208,13 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
       </>
     );
   };
+  /** Without a split to unfold, the items go with the expense. */
+  const ownItems = (e: MonthExpense) =>
+    isIndividual(e) ? (
+      <div className="expense-own-items">
+        <SavedItems expense={e} name={(id) => e.names[id]} />
+      </div>
+    ) : null;
   const paying = (e: MonthExpense) => (
     <PayingNote
       expense={e}
@@ -277,6 +290,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
           <button
             type="button"
             className="expense-repartos-all"
+            hidden={!divided.length && !!shown.length}
             disabled={!shown.length}
             onClick={() => toggle(shown, !allOpen)}
           >
@@ -377,9 +391,11 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
               <table className="expense-table">
                 <thead>
                   <tr>
-                    <th scope="col" className="expense-reparto-column">
-                      Reparto
-                    </th>
+                    {divided.length ? (
+                      <th scope="col" className="expense-reparto-column">
+                        Reparto
+                      </th>
+                    ) : null}
                     <th scope="col">Descripción</th>
                     <th scope="col">Fecha</th>
                     <th scope="col">Espacio</th>
@@ -397,13 +413,16 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                   {shown.map((e) => (
                     <Fragment key={e.id}>
                       <tr>
-                        <td className="expense-reparto-column">
-                          {toggler(e, "desktop")}
-                        </td>
+                        {divided.length ? (
+                          <td className="expense-reparto-column">
+                            {isIndividual(e) ? null : toggler(e, "desktop")}
+                          </td>
+                        ) : null}
                         <th scope="row">
                           <h3>{e.description}</h3>
                           <MovedNote expense={e} />
                           {paying(e)}
+                          {ownItems(e)}
                         </th>
                         <td className="expense-date">
                           <time dateTime={e.spentOn}>{day(e.spentOn)}</time>
@@ -418,17 +437,19 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                         </td>
                         <td>{actions(e)}</td>
                       </tr>
-                      <tr
-                        id={`month-reparto-desktop-${e.id}`}
-                        className="expense-reparto-row"
-                        hidden={!open.has(e.id)}
-                      >
-                        <td colSpan={8}>
-                          <div className="expense-reparto-mobile">
-                            {reparto(e)}
-                          </div>
-                        </td>
-                      </tr>
+                      {isIndividual(e) ? null : (
+                        <tr
+                          id={`month-reparto-desktop-${e.id}`}
+                          className="expense-reparto-row"
+                          hidden={!open.has(e.id)}
+                        >
+                          <td colSpan={8}>
+                            <div className="expense-reparto-mobile">
+                              {reparto(e)}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
                     </Fragment>
                   ))}
                 </tbody>
@@ -444,7 +465,8 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                       {e.names[e.payerId]} · {e.spaceName}
                     </p>
                     <strong>
-                      Tu parte {formatMoney(share(e), e.currency)}
+                      {isIndividual(e) ? "" : "Tu parte "}
+                      {formatMoney(share(e), e.currency)}
                     </strong>
                     {e.splits.length > 1 ? (
                       <p>
@@ -453,15 +475,20 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                     ) : null}
                     <MovedNote expense={e} />
                     {paying(e)}
+                    {ownItems(e)}
                   </div>
-                  {toggler(e, "mobile")}
-                  <div
-                    id={`month-reparto-mobile-${e.id}`}
-                    className="expense-reparto-mobile"
-                    hidden={!open.has(e.id)}
-                  >
-                    {reparto(e)}
-                  </div>
+                  {isIndividual(e) ? null : (
+                    <>
+                      {toggler(e, "mobile")}
+                      <div
+                        id={`month-reparto-mobile-${e.id}`}
+                        className="expense-reparto-mobile"
+                        hidden={!open.has(e.id)}
+                      >
+                        {reparto(e)}
+                      </div>
+                    </>
+                  )}
                   {actions(e)}
                 </article>
               ))}

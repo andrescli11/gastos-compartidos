@@ -1123,7 +1123,15 @@ test("el detalle del mes muestra cada gasto con su espacio, mi parte y su repart
                       payerId: luis,
                       canEdit: false,
                     }),
-                    expense(3, "Libro", 0),
+                    expense(3, "Libro", 0, {
+                      items: [
+                        {
+                          name: "Novela",
+                          amountMinor: "1000",
+                          participantIds: [own],
+                        },
+                      ],
+                    }),
                     expense(4, "Hotel", 2, {
                       currency: "USD",
                       amountMinor: "700",
@@ -1147,6 +1155,13 @@ test("el detalle del mes muestra cada gasto con su espacio, mi parte y su repart
   await expect(seen("Reparto de Taxi")).toContainText(
     /Dueña.*S\/ 15.00.*Luis.*S\/ 35.00/,
   );
+  // What is only mine has no split; its items stay at hand.
+  await expect(seen("Ocultar reparto de Taxi")).toHaveCount(1);
+  await expect(page.getByLabel(/reparto de Libro/i)).toHaveCount(0);
+  await page.getByText("Ver 1 ítem").filter({ visible: true }).click();
+  await expect(
+    page.getByText("Novela").filter({ visible: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Ocultar repartos" }).click();
   await expect(seen("Reparto de Taxi")).toHaveCount(0);
   // Only what I may change offers it.
@@ -1158,6 +1173,10 @@ test("el detalle del mes muestra cada gasto con su espacio, mi parte y su repart
   await page.getByTitle("Buscar y filtrar").click();
   await page.getByLabel("Espacio", { exact: true }).selectOption("Personal");
   await expect(page.getByText("1 gasto", { exact: true })).toBeVisible();
+  // With nothing shared in sight, not even the column.
+  await expect(
+    page.getByText(/reparto/i).filter({ visible: true }),
+  ).toHaveCount(0);
   await expect(total).toContainText(/con estos filtros.*S\/ 10.00/);
   await page.getByLabel("Espacio", { exact: true }).selectOption("");
   const money = page.getByLabel("Moneda", { exact: true });
