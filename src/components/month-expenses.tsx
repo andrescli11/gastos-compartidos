@@ -44,6 +44,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
   const [space, setSpace] = useState("");
   const [payer, setPayer] = useState("");
   const [date, setDate] = useState("");
+  const [money, setMoney] = useState("");
   const [csrfToken, setCsrfToken] = useState("");
   const latest = useRef(month);
   /** Changes when something is entered from the header. */
@@ -100,6 +101,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
     setSpace("");
     setPayer("");
     setDate("");
+    setMoney("");
     window.history.replaceState(null, "", `/detalle?mes=${value}`);
   }
   const all = expenses ?? [];
@@ -112,9 +114,10 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
       plain(e.description).includes(plain(search.trim())) &&
       (!space || e.spaceId === space) &&
       (!payer || e.names[e.payerId] === payer) &&
-      (!date || e.spentOn === date),
+      (!date || e.spentOn === date) &&
+      (!money || e.currency === money),
   );
-  const filters = [search, space, payer, date].filter(Boolean).length;
+  const filters = [search, space, payer, date, money].filter(Boolean).length;
   const allOpen = shown.length > 0 && shown.every((e) => open.has(e.id));
   function toggle(list: MonthExpense[], show: boolean) {
     setOpen((current) => {
@@ -325,6 +328,18 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
               </select>
             </label>
             <label>
+              Moneda
+              <select
+                aria-label="Moneda"
+                value={money}
+                onChange={(event) => setMoney(event.target.value)}
+              >
+                <option value="">Todas</option>
+                <option value="PEN">Soles (S/)</option>
+                <option value="USD">Dólares (US$)</option>
+              </select>
+            </label>
+            <label>
               Fecha
               <input
                 type="date"
@@ -453,12 +468,14 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                 {filters ? "Tu gasto con estos filtros" : "Tu gasto del mes"}
               </h2>
               <div>
-                {currencies.map((currency) => (
-                  <p key={currency}>
-                    <span>{currency}</span>
-                    <strong>{formatMoney(total(currency), currency)}</strong>
-                  </p>
-                ))}
+                {currencies
+                  .filter((currency) => !money || currency === money)
+                  .map((currency) => (
+                    <p key={currency}>
+                      <span>{currency}</span>
+                      <strong>{formatMoney(total(currency), currency)}</strong>
+                    </p>
+                  ))}
               </div>
             </section>
           </>

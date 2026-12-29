@@ -1122,6 +1122,11 @@ test("el detalle del mes muestra cada gasto con su espacio, mi parte y su repart
                       canEdit: false,
                     }),
                     expense(3, "Libro", 0),
+                    expense(4, "Hotel", 2, {
+                      currency: "USD",
+                      amountMinor: "700",
+                      splits: [{ participantId: own, amountMinor: "700" }],
+                    }),
                   ]
                 : [],
           },
@@ -1131,7 +1136,7 @@ test("el detalle del mes muestra cada gasto con su espacio, mi parte y su repart
   await page.getByLabel("Mes de gastos").selectOption("2026-12");
   await page.getByRole("link", { name: "Ver detalle de gastos" }).click();
   await page.waitForURL("**/detalle?mes=2026-12");
-  await expect(page.getByText("3 gastos")).toBeVisible();
+  await expect(page.getByText("4 gastos")).toBeVisible();
   const total = page.getByLabel("Total de tus gastos");
   await expect(total).toContainText(/Tu gasto del mes.*S\/ 40.00/);
   const seen = (label: string) =>
@@ -1152,6 +1157,31 @@ test("el detalle del mes muestra cada gasto con su espacio, mi parte y su repart
   await page.getByLabel("Espacio", { exact: true }).selectOption("Personal");
   await expect(page.getByText("1 gasto", { exact: true })).toBeVisible();
   await expect(total).toContainText(/con estos filtros.*S\/ 10.00/);
+  await page.getByLabel("Espacio", { exact: true }).selectOption("");
+  const money = page.getByLabel("Moneda", { exact: true });
+  await money.selectOption("USD");
+  await expect(page.getByText("1 gasto", { exact: true })).toBeVisible();
+  await expect(total).toContainText("US$ 7.00");
+  await expect(total).not.toContainText("S/");
+  await money.selectOption("PEN");
+  await expect(page.getByText("3 gastos")).toBeVisible();
+  // Every field that shares a line starts and ends at the same height.
+  const boxes = await page
+    .locator(".filters")
+    .locator("input, select")
+    .evaluateAll((fields) =>
+      fields.map((field) => {
+        const { top, bottom } = field.getBoundingClientRect();
+        return { top: Math.round(top), bottom: Math.round(bottom) };
+      }),
+    );
+  expect(boxes).toHaveLength(5);
+  if (test.info().project.name === "desktop")
+    for (const box of boxes) expect(box).toEqual(boxes[0]);
+  else {
+    expect(boxes[1]).toEqual(boxes[2]);
+    expect(boxes[3]).toEqual(boxes[4]);
+  }
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

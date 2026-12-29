@@ -9,7 +9,7 @@ La versión multi-espacio incorpora un inicio con Gastos, Espacios y Saldos, esp
 ## Funciones disponibles
 
 - Gastos PEN/USD con reparto igual o personalizado, revisión, edición y anulación autorizadas.
-- Tabla de gastos con reparto desplegable debajo de cada fila y control «Mostrar repartos / Ocultar repartos». En móvil se conservan las tarjetas; los filtros actúan sobre descripción, pagador y una fecha exacta. Los totales del viaje aparecen al pie, sin saldos personales en esta vista.
+- Tabla de gastos con reparto desplegable debajo de cada fila y control «Mostrar repartos / Ocultar repartos». En móvil se conservan las tarjetas; los filtros actúan sobre descripción, pagador, moneda y una fecha exacta. Los totales del viaje aparecen al pie, sin saldos personales en esta vista.
 - Saldos con selector Por persona / Consolidado y moneda conservados en la URL. El consolidado explica los importes por cobrar y pagar, propone menos transferencias y permite registrar solo operaciones propias (o cualquiera al administrador). Los pagos nacen confirmados y el receptor puede indicar que no los recibió.
 - Consolidación explícita de ciclos sin efectivo, historial y atribución a gastos versionados; no se inventan transferencias de importe cero. Los saldos personales se totalizan al pie de Por persona.
 - Registro individual o por lote, pegado tabular, CSV y Excel, con «Agregar» y «Cancelar» y confirmación mediante modal.
