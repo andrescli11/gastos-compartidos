@@ -29,6 +29,7 @@ import {
   guessPlace,
   type Hint,
 } from "@/domain/expense-source";
+import { mainPayer, payersProblem } from "@/domain/payers";
 import type { ImportRow } from "@/server/import-contract";
 import {
   BankData,
@@ -36,6 +37,7 @@ import {
   nameOf,
   type Details,
 } from "./expense-details";
+import PaidBy from "./paid-by";
 import { canActFor, today } from "./space-client";
 import styles from "./expense-entry.module.css";
 
@@ -116,7 +118,7 @@ export function editable(row: ImportRow): EditableRow {
     const equal = equalSplit(
       BigInt(row.amountMinor),
       row.splits.map((s) => s.participantId),
-      row.payerId,
+      mainPayer(row),
     );
     const each = BigInt(row.amountMinor) / BigInt(row.splits.length);
     // Before ADR045 the cents left over went to anyone.
@@ -206,6 +208,7 @@ export function payload(row: EditableRow, session: Session): ImportRow {
     amountMinor: row.amountMinor,
     currency: row.currency,
     payerId: row.payerId,
+    ...(row.payers ? { payers: row.payers } : {}),
     splits: row.splits,
     selected: row.selected,
     reviewed: row.reviewed,
@@ -235,6 +238,13 @@ export function rowErrors(row: EditableRow, session: Session): string[] {
     errors.push("Selecciona PEN o USD.");
   if (!session.participants.some((p) => p.id === row.payerId))
     errors.push("Selecciona el pagador.");
+  const unpaid = payersProblem(
+    row.payers,
+    row.amountMinor,
+    row.currency,
+    (id) => canActFor(session, id),
+  );
+  if (unpaid) errors.push(unpaid);
   try {
     const amount = parseMoney(row.amountText);
     validateCustomSplit(
@@ -343,7 +353,7 @@ export function recalculate(row: EditableRow, session: Session): EditableRow {
             items: row.draftItems,
             byItem: row.byItem,
             parts: row.parts ?? [],
-            payerId: row.payerId,
+            payerId: mainPayer(row),
           },
           everyone,
         )
@@ -360,7 +370,7 @@ export function recalculate(row: EditableRow, session: Session): EditableRow {
       row.amountText,
       shares.beneficiaries,
       shares.customAmounts,
-      row.payerId,
+      mainPayer(row),
     ),
     // Correcting the items is what the warning asked for.
     warnings:
@@ -396,6 +406,7 @@ export function chatExpense(
       amountText: item.amount,
       currency: item.currency,
       payerId: item.payerId,
+      payers: item.payers,
       draftItems: item.items,
       byItem: item.byItem,
       parts: item.byItem ? undefined : item.parts,
@@ -490,6 +501,7 @@ export function chatDraft(row: EditableRow, session: Session): ChatExpense {
     amount: row.amountText.slice(0, 20),
     currency: row.currency,
     payerId: row.payerId,
+    ...(row.payers ? { payers: row.payers } : {}),
     ...(row.files?.length ? { files: row.files } : {}),
     items: row.draftItems.map(wide),
     byItem: row.byItem,
@@ -685,10 +697,13 @@ export default function ExpenseRow({
           } catch {}
           return { participantId, amountMinor };
         })
-      : equalParts(ids, row.amountText, row.payerId);
+      : equalParts(ids, row.amountText, mainPayer(row));
     onChange({ beneficiaries: ids, splits, customAmounts });
   }
-  const errors = started(row) ? rowErrors(row, session) : [];
+  // What each one put is explained next to its amounts.
+  const errors = started(row)
+    ? rowErrors({ ...row, payers: undefined }, session)
+    : [];
   return (
     <>
       {row.notes.length ? (
@@ -724,7 +739,11 @@ export default function ExpenseRow({
                 ...(row.custom
                   ? {}
                   : {
-                      splits: equalParts(row.beneficiaries, text, row.payerId),
+                      splits: equalParts(
+                        row.beneficiaries,
+                        text,
+                        mainPayer(row),
+                      ),
                     }),
               });
             }}
@@ -753,30 +772,18 @@ export default function ExpenseRow({
             onChange={(e) => onChange({ spentOn: e.target.value })}
           />
         </label>
-        <label hidden={personal}>
-          Pagado por
-          <select
-            aria-label={`Pagado por ${label}`}
-            disabled={
-              session.participants.filter((person) =>
-                canActFor(session, person.id),
-              ).length < 2 && !!row.payerId
-            }
-            value={row.payerId}
-            onChange={(e) => onChange({ payerId: e.target.value })}
-          >
-            {!row.payerId ? <option value="">Seleccionar</option> : null}
-            {session.participants.map((person) => (
-              <option
-                key={person.id}
-                value={person.id}
-                disabled={!canActFor(session, person.id)}
-              >
-                {person.displayName}
-              </option>
-            ))}
-          </select>
-        </label>
+        {personal ? null : (
+          <PaidBy
+            people={session.participants}
+            me={session.participantId}
+            canAct={(id) => canActFor(session, id)}
+            value={row}
+            total={row.amountMinor}
+            currency={row.currency}
+            label={label}
+            onChange={({ payerId, payers }) => onChange({ payerId, payers })}
+          />
+        )}
       </div>
       <BankData
         bank={row.bank}
@@ -810,7 +817,7 @@ export default function ExpenseRow({
               const custom = e.target.value === "custom";
               const splits = custom
                 ? row.splits
-                : equalParts(row.beneficiaries, row.amountText, row.payerId);
+                : equalParts(row.beneficiaries, row.amountText, mainPayer(row));
               onChange({
                 custom,
                 splits,

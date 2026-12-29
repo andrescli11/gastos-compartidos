@@ -37,6 +37,7 @@ import ExpenseGuide from "./expense-guide";
 import LoosePeople, { unnamed } from "./loose-people";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import { parseCsv, CSV_LIMITS, CsvError, type CsvTable } from "@/domain/csv";
+import { mainPayer, payerNames, whoPaid } from "@/domain/payers";
 import {
   CHAT_LIMITS,
   placePeople,
@@ -265,6 +266,7 @@ export default function ImportWorkspace({
         ...group.current,
         ...value.rows.flatMap((row) => [
           row.payerId,
+          ...(row.payers ?? []).map((one) => one.participantId),
           ...row.splits.map((part) => part.participantId),
         ]),
       ]);
@@ -485,11 +487,21 @@ export default function ImportWorkspace({
           people: part.people.map(now).filter((id) => next.includes(id)),
         });
         const payerId = now(row.payerId);
+        // Without one of them, who paid is asked again.
+        const payers = row.payers?.map((one) => ({
+          ...one,
+          participantId: now(one.participantId),
+        }));
+        const paid = payers?.every((one) => next.includes(one.participantId))
+          ? payers
+          : undefined;
         const changed = {
           ...row,
           draftItems: row.draftItems.map(moved),
           parts: row.parts?.map(moved),
           beneficiaries,
+          payers: paid,
+          told: { ...row.told, payer: row.told.payer && !!paid === !!payers },
           payerId:
             !payerId || next.includes(payerId)
               ? payerId
@@ -511,7 +523,7 @@ export default function ImportWorkspace({
                 beneficiaries,
                 row.amountText,
                 !payerId || next.includes(payerId)
-                  ? payerId
+                  ? mainPayer({ payerId, payers: paid })
                   : (known.participantId ?? ""),
               ),
           reviewed: false,
@@ -547,6 +559,7 @@ export default function ImportWorkspace({
             : {
                 ...row,
                 payerId: me,
+                payers: undefined,
                 beneficiaries: [me],
                 custom: false,
                 customAmounts: {},
@@ -844,7 +857,10 @@ export default function ImportWorkspace({
                   ...row.told,
                   payer:
                     row.told.payer ||
-                    (old.told.payer && old.payerId === row.payerId),
+                    (old.told.payer &&
+                      old.payerId === row.payerId &&
+                      JSON.stringify(old.payers) ===
+                        JSON.stringify(row.payers)),
                   split:
                     row.told.split ||
                     (old.told.split &&
@@ -1094,7 +1110,7 @@ export default function ImportWorkspace({
     const text = drafts
       .map((row) =>
         [
-          `${nameOf(row, hints)} (${row.spentOn}): ${partMoney(row.amountMinor, row.currency)}, pagó ${name(row.payerId)}`,
+          `${nameOf(row, hints)} (${row.spentOn}): ${partMoney(row.amountMinor, row.currency)}, ${whoPaid(row, (id) => name(id) ?? "")}`,
           ...row.splits.map(
             (part) =>
               `${name(part.participantId)}: ${partMoney(part.amountMinor, row.currency)}`,
@@ -1424,10 +1440,12 @@ export default function ImportWorkspace({
                 </span>
                 <span>
                   Pagado por{" "}
-                  {
-                    session.participants.find((p) => p.id === row.payerId)
-                      ?.displayName
-                  }
+                  {payerNames(
+                    row,
+                    (id) =>
+                      session.participants.find((p) => p.id === id)
+                        ?.displayName ?? "",
+                  )}
                 </span>
                 {!personal ? (
                   <span>Reparto: {splitText(row, session)}</span>

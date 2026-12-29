@@ -188,6 +188,41 @@ describe("chat de gastos", () => {
     });
   });
 
+  it("entiende a varios pagadores y no adivina a quien no conoce", async () => {
+    const paid = async (
+      payers: object[],
+      drafts: ChatRequest["drafts"] = [],
+    ) => {
+      const { calls, options } = provider(() =>
+        answer({
+          reply: "Listo",
+          expenses: [{ ...item, amount: "120", payers, payer_told: true }],
+        }),
+      );
+      const { expenses } = await answerChat(turn({ drafts }), context, options);
+      return { expense: expenses[0], sent: String(calls[0].init.body) };
+    };
+    const { expense } = await paid([
+      { person: "p2 Bruno", amount: "80" },
+      { person: "p1 Ana", amount: null },
+    ]);
+    expect(expense.payerId).toBe(ana);
+    expect(expense.payers).toEqual([
+      { participantId: bruno, amountMinor: "8000" },
+      { participantId: ana, amountMinor: "4000" },
+    ]);
+    // El borrador vuelve a decir lo que puso cada uno.
+    const again = await paid([], [expense]);
+    expect(again.sent).toContain("80.00");
+    expect(again.expense.payers).toBeUndefined();
+    const lost = await paid([
+      { person: "p1 Ana", amount: "80" },
+      { person: "Nadie Conocido", amount: "40" },
+    ]);
+    expect(lost.expense).toMatchObject({ payerId: "" });
+    expect(lost.expense.payers).toBeUndefined();
+  });
+
   it("entiende cuántos fueron y a quién nombran, aunque no estén anotados", async () => {
     const { calls, options } = provider(() =>
       answer({

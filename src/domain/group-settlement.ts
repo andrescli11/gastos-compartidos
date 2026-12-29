@@ -49,6 +49,10 @@ function sourceBalances(
 ): Record<Currency, Map<string, bigint>> {
   const expenses: Expense[] = context.expenses.map((expense) => ({
     payerId: expense.payerId,
+    payers: expense.payers?.map((one) => ({
+      participantId: one.participantId,
+      amountMinor: BigInt(one.amountMinor),
+    })),
     currency: expense.currency,
     amountMinor: BigInt(expense.amountMinor),
     splits: expense.splits.map((part) => ({

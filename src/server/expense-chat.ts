@@ -23,6 +23,7 @@ import {
   validBank,
 } from "../domain/expense-source.ts";
 import { parseMoney } from "../domain/money.ts";
+import { fillPaid, manager, PAYER_LIMIT } from "../domain/payers.ts";
 import type { SessionContext } from "./access-repository.ts";
 import { ExcelSourceError, parseXlsx } from "./excel-source.ts";
 import { HttpError } from "./http.ts";
@@ -40,6 +41,15 @@ const expense = z.strictObject({
   amount: z.string().max(20),
   currency: z.enum(["PEN", "USD", ""]),
   payerId: z.string().max(36),
+  payers: z
+    .array(
+      z.strictObject({
+        participantId: z.string().max(36),
+        amountMinor: z.string().regex(/^\d{0,14}$/),
+      }),
+    )
+    .max(PAYER_LIMIT)
+    .optional(),
   items: z
     .array(
       z.strictObject({
@@ -196,6 +206,7 @@ const tool = (
             amount: nullableText,
             currency: { type: "string", enum: ["PEN", "USD", "UNKNOWN"] },
             payer: { anyOf: [person, { type: "null" }] },
+            payers: list(object({ person, amount: nullableText })),
             payer_told: flag,
             parts: list(
               object({
@@ -257,6 +268,12 @@ const answerSchema = z.object({
         amount: z.string().nullable(),
         currency: z.enum(["PEN", "USD", "UNKNOWN"]),
         payer: z.string().nullable(),
+        payers: z
+          .array(
+            z.object({ person: z.string(), amount: z.string().nullable() }),
+          )
+          .max(PAYER_LIMIT)
+          .default([]),
         payer_told: z.boolean().default(false),
         split_told: z.boolean().default(false),
         /** Who takes each part. The app divides and adds them, not the model. */
@@ -302,6 +319,7 @@ const isUnnamed = (name: string) => /^Persona \d+$/.test(name);
 function people(context: SessionContext, oneOff: boolean) {
   let unnamed = 0;
   return context.participants.map((person, index) => ({
+    me: person.id === context.participantId,
     ...person,
     key: !oneOff
       ? `p${index + 1} ${plain(person.displayName).replace(/[^\x20-\x7e]/g, "")}`.trim()
@@ -355,6 +373,7 @@ Reglas:
 - Cada compra que se menciona con su propio importe es un gasto aparte: "pan 5 y taxi 10" son dos gastos.
 - En una boleta registra un solo gasto por el total pagado, aunque sus productos sean de personas distintas, salvo que te pidan separarlo. Un subtotal, impuesto, saldo o límite de crédito no es un gasto.
 - Si no se dice quién pagó, el pagador es quien escribe. "payer_told" es true solo si en la conversación se dijo quién pagó.${oneOff ? "" : " Si pagó alguien que no puede figurar como pagador, usa payer null y explica que esa persona debe registrar el gasto."}
+- "payers" va vacío salvo que varias personas hayan puesto dinero para pagar la cuenta ("yo puse 80 y ella 40", "pagamos a medias"). Entonces lleva a cada una con lo que puso, y "payer" es quien escribe si puso dinero o, si no, una de ellas. "amount" es null para quien no se dijo cuánto puso: la aplicación le asigna en partes iguales lo que falta. Si se dicen los montos y no el total del gasto, el total es su suma. Poner dinero no es lo mismo que consumir: "payers" nunca cambia el reparto.
 - "Fue de", "es de", "consumió" o "le toca a" indican quién asume esa parte, no quién pagó: el pagador no cambia.
 ${
   oneOff
@@ -638,6 +657,15 @@ export async function answerChat(
       amount: draft.amount || null,
       currency: draft.currency || "UNKNOWN",
       payer: keyOf(draft.payerId) ?? null,
+      payers: (draft.payers ?? []).flatMap((one) => {
+        const person = keyOf(one.participantId);
+        return person
+          ? {
+              person,
+              amount: one.amountMinor ? decimal(BigInt(one.amountMinor)) : null,
+            }
+          : [];
+      }),
       payer_told: draft.told.payer,
       split_told: draft.told.split,
       lines: draftLines(draft).map((line) => ({
@@ -1349,9 +1377,34 @@ function toReply(
                   : { n, consumed: false, ...resolve({ who, people }) },
               )
           : [];
-      const payerId = item.payer === null ? undefined : byKey(item.payer);
-      const known = list.find((person) => person.id === payerId);
       const amount = money(item.amount);
+      const canPay = (id: string) =>
+        list.find((person) => person.id === id)?.canPay ?? true;
+      const put = item.payers.map((one) => ({
+        id: byKey(one.person) ?? "",
+        amount: money(one.amount) || null,
+      }));
+      // Only as it was said: somebody unknown or repeated is asked for.
+      const several =
+        put.length > 1 &&
+        put.every((one) => one.id) &&
+        new Set(put.map((one) => one.id)).size === put.length &&
+        put.some((one) => canPay(one.id));
+      const payers = several ? fillPaid(amount, put) : undefined;
+      const payer =
+        put.length > 1 && !several
+          ? ""
+          : ((item.payer === null ? undefined : byKey(item.payer)) ?? "");
+      const payerId = payers
+        ? manager(
+            payers,
+            payer,
+            list.find((person) => person.me)?.id ?? null,
+            canPay,
+          )
+        : payer && canPay(payer)
+          ? payer
+          : "";
       const bank = cleanBank(item.bank);
       const files = [...new Set(item.files)]
         .filter((n) => sources.has(n))
@@ -1367,7 +1420,8 @@ function toReply(
         amount,
         currency: item.currency === "UNKNOWN" ? "" : item.currency,
         // PostgreSQL enforces this too; here it avoids a proposal that must fail.
-        payerId: known && !known.canPay ? "" : (payerId ?? ""),
+        payerId,
+        ...(payers ? { payers } : {}),
         ...(changes.length
           ? applyChanges(assign(item, resolve), draft, changes)
           : keepChosen(

@@ -534,3 +534,20 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Privacidad y seguridad:** los demás participantes ven el nombre y el lugar. Los datos del banco solo los reciben quien pagó y quien registró el gasto; ni el administrador ni quien lo mueve los leen, y nadie reemplaza lo que no puede leer. Lo decide PostgreSQL en cada respuesta. Al guardar, el borrador los olvida. Lo aprendido sale solo de los gastos propios de cada cuenta, se compara en la app y no se envía a DeepSeek.
 
 **Migración y rollback:** `20261231000004_expense_details.sql` agrega tres columnas y ajusta funciones. A los gastos cuyo nombre ya era un texto del banco se les copia ese texto como concepto; no cambia ningún nombre, importe ni saldo. Se aplica antes de publicar la app. La anterior funciona con ella y conserva estos datos al editar.
+
+## ADR051 — Varias personas pagan un gasto
+
+**Decisión del propietario:** cualquier gasto puede tener varios pagadores, cada uno con lo que puso. Solo lo edita quien lo registró, además del administrador del viaje y de quienes ya podían actuar por esa persona.
+
+**Reglas:**
+
+- Lo que puso cada uno suma exactamente el total. Un gasto con un solo pagador se guarda como siempre y no cambia.
+- `payer_id` sigue siendo quien administra el gasto y debe estar entre quienes pagaron. Así los permisos, los datos del banco y las reglas para mover no cambian.
+- Cada deuda sale de lo que puso cada uno menos su parte. Se cruzan primero los montos iguales y luego los mayores, para que haya la menor cantidad de pagos. El resultado no depende del orden de los datos y es el mismo en la app y en PostgreSQL.
+- El céntimo sobrante es de quien más puso.
+- Quien puso dinero no paga por otra persona en ese gasto ni otro paga por él. Pagar por alguien que le debe a varios traslada todas esas deudas juntas.
+- Para mover el gasto, todos los pagadores deben participar en el espacio de destino.
+- Los datos del banco son los de quien registró el gasto; los demás pagadores no los ven.
+- El asistente entiende cuánto puso cada uno. Si no cuadra o no conoce a alguien, lo pregunta. La plantilla Excel conserva un pagador por fila.
+
+**Migración y rollback:** `20261231000005_several_payers.sql` agrega una tabla y ajusta funciones; no cambia gastos ni saldos. Se aplica antes de publicar la app. La versión anterior funciona con ella: conserva los pagadores al editar y rechaza el cambio si el importe o el responsable ya no cuadran.

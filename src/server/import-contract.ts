@@ -1,5 +1,6 @@
 import type { ExpenseItem } from "../domain/expense-items.ts";
 import type { BankNote } from "../domain/expense-source.ts";
+import type { Paid } from "../domain/payers.ts";
 export type ImportSourceType = "manual" | "csv" | "excel";
 export type ImportRow = {
   id: string;
@@ -9,6 +10,8 @@ export type ImportRow = {
   currency: "PEN" | "USD" | "";
   payerId: string;
   splits: { participantId: string; amountMinor: string }[];
+  /** What each one put, when several paid. */
+  payers?: Paid[];
   items?: ExpenseItem[];
   place?: string;
   /** Nobody wrote the name: the app suggested it. */

@@ -427,6 +427,10 @@ export function paymentLedger(context: PaymentContext): PaymentLedger {
     participants: context.participants,
     expenses: context.expenses.map((e) => ({
       payerId: e.payerId,
+      payers: e.payers?.map((one) => ({
+        participantId: one.participantId,
+        amountMinor: BigInt(one.amountMinor),
+      })),
       currency: e.currency,
       amountMinor: BigInt(e.amountMinor),
       splits: e.splits.map((s) => ({

@@ -2,6 +2,8 @@
 import { CheckIcon, WarningIcon } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { decimal as money } from "@/domain/expense-chat";
+import { mainPayer, payersProblem, whoPaid } from "@/domain/payers";
+import { PayersPanel, WhoOwes, type PaidValue } from "./paid-by";
 import {
   draftTotal,
   each,
@@ -88,7 +90,14 @@ function missing(row: EditableRow, session: Session): Asked[] {
   if ((signed(row.amountText) ?? 0n) <= 0n) list.push("amount");
   if (!row.currency) list.push("currency");
   if (!realDate(row.spentOn)) list.push("spentOn");
-  if (!session.participants.some((person) => person.id === row.payerId))
+  if (
+    !session.participants.some((person) => person.id === row.payerId) ||
+    // What each one put is asked again when it stops adding up.
+    (!list.includes("amount") &&
+      payersProblem(row.payers, row.amountMinor, row.currency, (id) =>
+        canActFor(session, id),
+      ))
+  )
     list.push("payerId");
   return list;
 }
@@ -114,7 +123,11 @@ const signature = (row: EditableRow, session: Session) => {
       row.currency,
       row.draftItems.map(({ name, amount }) => [name, amount]),
     ]),
-    personas: JSON.stringify([row.payerId, amongIds(row, session)]),
+    personas: JSON.stringify([
+      row.payerId,
+      amongIds(row, session),
+      ...(row.payers ? [row.payers] : []),
+    ]),
     reparto: row.byItem
       ? JSON.stringify(
           row.draftItems.map((item) =>
@@ -396,8 +409,9 @@ export default function ExpenseGuide({
   );
   /** What everybody but the payer has to put in. */
   const share = (value: EditableRow, ids: string[]) => {
-    const parts = equalParts(ids, value.amountText, value.payerId);
-    const rest = parts.filter((part) => part.participantId !== value.payerId);
+    const payer = mainPayer(value);
+    const parts = equalParts(ids, value.amountText, payer);
+    const rest = parts.filter((part) => part.participantId !== payer);
     const [low = 0n, high = low] = [
       ...new Set((rest.length ? rest : parts).map((part) => part.amountMinor)),
     ]
@@ -424,7 +438,7 @@ export default function ExpenseGuide({
       );
     for (const { id, amount } of list) {
       const last = groups.at(-1);
-      const paid = id === value.payerId;
+      const paid = id === mainPayer(value);
       // The odd cent does not make them different, unless it is the payer's.
       if (
         last &&
@@ -442,7 +456,7 @@ export default function ExpenseGuide({
         )
       : undefined;
     const how = items
-      ? itemSplit(items, value.payerId).how
+      ? itemSplit(items, mainPayer(value)).how
       : !value.custom && groups.length > 1
         ? "payer"
         : "exact";
@@ -554,7 +568,7 @@ export default function ExpenseGuide({
           ]
         : [
             many(everyone.length, "persona", "personas"),
-            row.payerId === me ? "pagaste tú" : `pagó ${name(row.payerId)}`,
+            whoPaid(row, name, me),
           ];
     return (
       <p className={styles.done}>
@@ -829,7 +843,7 @@ export default function ExpenseGuide({
                 <>
                   <p>Según lo que me dijiste</p>
                   <h3>
-                    {`Fueron ${everyone.length} y ${row.payerId === me ? "pagaste tú" : `pagó ${name(row.payerId)}`}. ¿Correcto?`}
+                    {`Fueron ${everyone.length} y ${whoPaid(row, name, me)}. ¿Correcto?`}
                   </h3>
                   <PeopleTags ids={everyone} name={name} />
                   <button
@@ -878,17 +892,20 @@ export default function ExpenseGuide({
                     group={`${group}-pago`}
                     me={me}
                     others={others}
-                    value={row.payerId}
+                    value={row}
+                    several={{ session, row }}
                     name={name}
                     disabled={disabled}
-                    onChange={(payerId) =>
-                      onChange(recalculate({ ...row, payerId }, session))
+                    onChange={({ payerId, payers }) =>
+                      onChange(
+                        recalculate({ ...row, payerId, payers }, session),
+                      )
                     }
                   />
                   <button
                     type="button"
                     className={styles.primary}
-                    disabled={disabled || !row.payerId}
+                    disabled={disabled || asked.length > 0}
                     onClick={peopleDone}
                   >
                     Continuar
@@ -1147,11 +1164,7 @@ export default function ExpenseGuide({
                             )
                           : `${count} personas`}
                       </dt>
-                      <dd>
-                        {row.payerId === me
-                          ? "Pagaste tú"
-                          : `Pagó ${name(row.payerId)}`}
-                      </dd>
+                      <dd>{whoPaid(row, name, me).replace(/^p/, "P")}</dd>
                     </div>
                   </dl>
                   {guess(row.told.payer)}
@@ -1160,7 +1173,17 @@ export default function ExpenseGuide({
               {section(
                 "reparto",
                 <>
-                  {shares(row)}
+                  {row.payers && row.currency ? (
+                    <WhoOwes
+                      expense={row}
+                      currency={row.currency}
+                      me={me}
+                      name={name}
+                      order={session.participants.map((person) => person.id)}
+                    />
+                  ) : (
+                    shares(row)
+                  )}
                   {guess(
                     row.told.split || state.confirmed.reparto === now?.reparto,
                   )}
@@ -1254,9 +1277,7 @@ export default function ExpenseGuide({
           ...(personal
             ? []
             : [
-                value.payerId === me
-                  ? "pagaste tú"
-                  : `pagó ${name(value.payerId)}`,
+                whoPaid(value, name, me),
                 value.byItem
                   ? "por ítem"
                   : value.custom
@@ -1502,6 +1523,7 @@ export default function ExpenseGuide({
                   {
                     ...value,
                     payerId,
+                    payers: undefined,
                     told: { ...value.told, payer: !!payerId },
                   },
                   session,
@@ -1772,7 +1794,8 @@ function Payer({
   group,
   me,
   others,
-  value,
+  value: { payerId: value, payers },
+  several,
   name,
   disabled,
   onChange,
@@ -1780,12 +1803,37 @@ function Payer({
   group: string;
   me: string | null;
   others: People;
-  value: string;
+  value: PaidValue;
+  several: {
+    session: Session;
+    row: Pick<EditableRow, "amountMinor" | "currency">;
+  };
   name: (id: string) => string;
   disabled: boolean;
-  onChange: (id: string) => void;
+  onChange: (value: PaidValue) => void;
 }) {
   const [other, setOther] = useState(!me || (!!value && value !== me));
+  const [many, setMany] = useState(!!payers);
+  const { session, row } = several;
+  if (many)
+    return (
+      <PayersPanel
+        people={session.participants}
+        me={me}
+        canAct={(id) => canActFor(session, id)}
+        value={{ payerId: value, payers }}
+        total={row.amountMinor}
+        currency={row.currency}
+        disabled={disabled}
+        onChange={(next) => {
+          if (!next.payers) {
+            setMany(false);
+            setOther(!me || next.payerId !== me);
+          }
+          onChange(next);
+        }}
+      />
+    );
   return (
     <fieldset className={styles.question}>
       <legend>¿Quién pagó?</legend>
@@ -1798,7 +1846,7 @@ function Payer({
             disabled={disabled}
             onChange={() => {
               setOther(false);
-              onChange(me);
+              onChange({ payerId: me });
             }}
           >
             Yo
@@ -1811,23 +1859,38 @@ function Payer({
               disabled={disabled}
               onChange={() => {
                 setOther(true);
-                onChange(others.length === 1 ? others[0].id : "");
+                onChange({
+                  payerId: others.length === 1 ? others[0].id : "",
+                });
               }}
             >
               Otra persona
             </Chip>
           ) : null}
+          {session.participants.length > 1 ? (
+            <Chip
+              type="radio"
+              name={group}
+              checked={false}
+              disabled={disabled}
+              onChange={() => setMany(true)}
+            >
+              Varias personas
+            </Chip>
+          ) : null}
         </div>
       ) : null}
       {me && !others.length ? (
-        <p>Si pagó otra persona del espacio, ella debe registrar el gasto.</p>
+        <p>
+          Si pagó solo otra persona del espacio, ella debe registrar el gasto.
+        </p>
       ) : null}
       {other ? (
         <select
           aria-label="Persona que pagó"
           value={value}
           disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => onChange({ payerId: event.target.value })}
         >
           <option value="">Elige quién pagó</option>
           {others.map((person) => (
@@ -1841,6 +1904,10 @@ function Payer({
   );
 }
 
+const minorOf = (text: string) => {
+  const value = signed(text);
+  return value !== null && value > 0n ? value.toString() : "";
+};
 /** Only what is missing, without choosing anything beforehand. */
 function Missing({
   row,
@@ -1866,7 +1933,12 @@ function Missing({
   const [currency, setCurrency] = useState<Currency | "">("");
   const [day, setDay] = useState<"" | "today" | "yesterday" | "other">("");
   const [date, setDate] = useState("");
-  const [payerId, setPayerId] = useState("");
+  const [paid, setPaid] = useState<PaidValue>({
+    payerId: "",
+    ...(row.payers ? { payerId: row.payerId, payers: row.payers } : {}),
+  });
+  const { payerId, payers } = paid;
+  const total = asked.includes("amount") ? amount : row.amountText;
   const spentOn =
     day === "today"
       ? today()
@@ -1879,7 +1951,14 @@ function Missing({
     amount: (signed(amount) ?? 0n) > 0n ? amount.trim() : "",
     currency,
     spentOn: realDate(spentOn) ? spentOn : "",
-    payerId,
+    payerId: payersProblem(
+      payers,
+      minorOf(total),
+      row.currency || currency,
+      (id) => canActFor(session, id),
+    )
+      ? ""
+      : payerId,
   };
   const words: Record<Asked, [string, string]> = {
     amount: ["escribe", "el importe"],
@@ -1907,7 +1986,7 @@ function Missing({
           ...(asked.includes("currency") && currency ? { currency } : {}),
           ...(asked.includes("spentOn") ? { spentOn: values.spentOn } : {}),
           ...(asked.includes("payerId")
-            ? { payerId, told: { ...row.told, payer: true } }
+            ? { payerId, payers, told: { ...row.told, payer: true } }
             : {}),
         });
       }}
@@ -1989,10 +2068,17 @@ function Missing({
           group={`${id}-pago`}
           me={session.participantId}
           others={others}
-          value={payerId}
+          value={paid}
+          several={{
+            session,
+            row: {
+              amountMinor: minorOf(total),
+              currency: row.currency || currency,
+            },
+          }}
           name={name}
           disabled={disabled}
-          onChange={setPayerId}
+          onChange={setPaid}
         />
       ) : null}
       <button

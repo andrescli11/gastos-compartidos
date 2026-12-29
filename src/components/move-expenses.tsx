@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { formatMoney } from "@/domain/money";
+import { formatMoney, isIndividual } from "@/domain/money";
 import type { ExpenseRecord } from "@/server/expense-repository";
 import type { MovedBalance } from "@/server/move-preview";
 import { balance, listed } from "./pay-for";
@@ -284,9 +284,7 @@ export function MoveDialog({
         (space.balanceType === "group" ? " · consolidado" : "");
   const who = people(missing.map((one) => one.name));
   const affected = expenses.filter((e) => without.has(e.id) && !held.has(e.id));
-  const alone = going.every((e) =>
-    e.splits.every((part) => part.participantId === e.payerId),
-  );
+  const alone = going.every((e) => isIndividual(e));
   const current = found?.request === body ? found.people : undefined;
 
   return (

@@ -16,6 +16,7 @@ import {
   shareOf,
   type Currency,
 } from "@/domain/money";
+import { paidBy, payerNames } from "@/domain/payers";
 import type { ExpenseRecord } from "@/server/expense-repository";
 import { SavedItems } from "./expense-items";
 import { anyDate, DateRangeFields, inRange } from "./date-range";
@@ -118,14 +119,17 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
   }
   const all = expenses ?? [];
   const spaces = new Map(all.map((e) => [e.spaceId, e.spaceName]));
-  const payers = [...new Set(all.map((e) => e.names[e.payerId]))].sort((a, b) =>
-    a.localeCompare(b, "es"),
-  );
+  const payers = [
+    ...new Set(
+      all.flatMap((e) => paidBy(e).map((one) => e.names[one.participantId])),
+    ),
+  ].sort((a, b) => a.localeCompare(b, "es"));
   const shown = all.filter(
     (e) =>
       plain(searchable(e)).includes(plain(search.trim())) &&
       (!space || e.spaceId === space) &&
-      (!payer || e.names[e.payerId] === payer) &&
+      (!payer ||
+        paidBy(e).some((one) => e.names[one.participantId] === payer)) &&
       inRange(e.spentOn, dates) &&
       (!money || e.currency === money),
   );
@@ -430,7 +434,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                           <time dateTime={e.spentOn}>{day(e.spentOn)}</time>
                         </td>
                         <td>{e.spaceName}</td>
-                        <td>{e.names[e.payerId]}</td>
+                        <td>{payerNames(e, (id) => e.names[id])}</td>
                         <td className="expense-money">
                           <strong>{formatMoney(share(e), e.currency)}</strong>
                         </td>
@@ -465,7 +469,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                     <PlaceNote expense={e} />
                     <p>
                       <time dateTime={e.spentOn}>{day(e.spentOn)}</time> · Pagó{" "}
-                      {e.names[e.payerId]} · {e.spaceName}
+                      {payerNames(e, (id) => e.names[id])} · {e.spaceName}
                     </p>
                     <strong>
                       {isIndividual(e) ? "" : "Tu parte "}

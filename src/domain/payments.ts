@@ -113,7 +113,7 @@ function validateLedger(ledger: PaymentLedger) {
     if (
       !participant(ledger, expense.payerId) ||
       !positive(expense.amountMinor) ||
-      expense.splits.some(
+      [...expense.splits, ...(expense.payers ?? [])].some(
         (s) =>
           !participant(ledger, s.participantId) || !positive(s.amountMinor),
       )
