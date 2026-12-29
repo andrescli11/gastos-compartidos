@@ -262,6 +262,36 @@ for (const [where, url] of [
     expect(covers[1]).toMatchObject({ undo: true, parts: [{ version: 2 }] });
   });
 
+test("con la pantalla lenta, el foco también vuelve a «Pagar por otra persona»", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (run) =>
+      window.setTimeout(() => frame(run), 400);
+  });
+  await serve(page);
+  await page.goto(`/espacios/${space}`);
+  await row(page, "Cena").getByRole("button", { name: "Editar" }).click();
+  await page
+    .getByRole("dialog", { name: "Editar gasto" })
+    .getByRole("button", { name: /^Pagar por otra persona/ })
+    .click();
+  const picker = page.getByRole("dialog", { name: "¿Por quién pagas?" });
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  // Once everything that was waiting for a frame is done.
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  );
+  await expect(
+    row(page, "Cena").getByRole("button", { name: /^Pagar por otra persona/ }),
+  ).toBeFocused();
+});
 test("desde «Editar» se abre la misma ventana y se protege lo no guardado", async ({
   page,
 }) => {
