@@ -1,3 +1,4 @@
+import AppShell from "@/components/app-shell";
 import MonthExpenses from "@/components/month-expenses";
 export default async function MonthPage({
   searchParams,
@@ -6,12 +7,14 @@ export default async function MonthPage({
 }) {
   const { mes } = await searchParams;
   return (
-    <MonthExpenses
-      initial={
-        typeof mes === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(mes)
-          ? mes
-          : undefined
-      }
-    />
+    <AppShell wide>
+      <MonthExpenses
+        initial={
+          typeof mes === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(mes)
+            ? mes
+            : undefined
+        }
+      />
+    </AppShell>
   );
 }

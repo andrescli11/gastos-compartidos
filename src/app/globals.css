@@ -1424,7 +1424,8 @@ span.trip-logo {
   outline: 3px solid #345c46;
   outline-offset: 3px;
 }
-.trip-shell > main {
+.trip-shell > main,
+header + .expense-list-page {
   padding-top: 16px;
 }
 .trip-shell-error {

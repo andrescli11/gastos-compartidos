@@ -16,6 +16,7 @@ import MonthSelect from "./month-select";
 import { MovedNote, useMove } from "./move-expenses";
 import { PartNote, PayButton, PayingNote, usePayFor } from "./pay-for";
 import { currentMonth, spaceApi, SpaceError } from "./space-client";
+import { useTripNavigation } from "./trip-navigation";
 import styles from "./users.module.css";
 
 type MonthExpense = ExpenseRecord & {
@@ -45,6 +46,8 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
   const [date, setDate] = useState("");
   const [csrfToken, setCsrfToken] = useState("");
   const latest = useRef(month);
+  /** Changes when something is entered from the header. */
+  const revision = useTripNavigation()?.revision;
   const read = (value: string, signal?: AbortSignal) =>
     spaceApi<{ expenses: MonthExpense[]; csrfToken: string }>(
       "?detail=" + value,
@@ -89,7 +92,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
           );
       });
     return () => controller.abort();
-  }, [month]);
+  }, [month, revision]);
   function change(value: string) {
     setMonth(value);
     setExpenses(null);
