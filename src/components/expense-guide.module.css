@@ -1,11 +1,14 @@
 /* Repeated class names outrank the general rules of the entry window. */
 .guide {
-  /* The heading of the window stays above it. */
-  scroll-margin-top: 72px;
+  /* The heading of the page, or of the window, stays above it. */
+  scroll-margin-top: 176px;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+:global(.expense-window) .guide {
+  scroll-margin-top: 72px;
 }
 .guide.guide.guide h3,
 .payers.payers.payers h3 {
@@ -596,4 +599,69 @@ button.payerRow.payerRow.payerRow.payerRow:focus-visible {
 .payerItems li > span:last-child:not(:first-child) {
   color: #45584e;
   font-size: 14px;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.choices.choices label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid #839580;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 16px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.choices.choices label[data-on="true"] {
+  border-color: #345c46;
+  background: #e5ead9;
+  box-shadow: inset 0 0 0 1px #345c46;
+}
+.choices.choices input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  accent-color: #345c46;
+}
+.twins.twins.twins {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.twins.twins.twins li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.twins li > :first-child:not(strong) {
+  width: 96px;
+  margin-bottom: 4px;
+}
+.label {
+  color: #45584e;
+  font-size: 14px;
+}
+.label::first-letter {
+  text-transform: uppercase;
 }

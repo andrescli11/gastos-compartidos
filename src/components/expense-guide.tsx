@@ -18,6 +18,8 @@ import {
   validateCustomSplit,
   type Currency,
 } from "@/domain/money";
+import { lookAlike } from "@/domain/file-reading";
+import { fileLabel, Thumbnail, useAttached } from "./attached-files";
 import {
   Chip,
   ItemFields,
@@ -176,6 +178,20 @@ export default function ExpenseGuide({
   const [another, setAnother] = useState<"" | "choose" | "items" | "amounts">(
     "",
   );
+  /** Expenses for which it was chosen to answer one by one. */
+  const [single, setSingle] = useState<{ payer: string[]; split: string[] }>({
+    payer: [],
+    split: [],
+  });
+  /** Who paid, just answered for several: it can still be changed. */
+  const [payers, setPayers] = useState<{
+    ids: string[];
+    value: string;
+    back: boolean;
+  } | null>(null);
+  /** All the complete ones, not only the first. */
+  const [whole, setWhole] = useState(false);
+  const { files, tell } = useAttached();
   const box = useRef<HTMLDivElement>(null);
   const group = useId();
   const several = rows.length > 1;
@@ -202,16 +218,59 @@ export default function ExpenseGuide({
   function pendingStep(value: EditableRow): Step | undefined {
     const signed = signature(value, session);
     const { confirmed } = progress[value.id] ?? { confirmed: {} };
+    // Said for all of them at once: each can still be opened and changed.
+    if (
+      several &&
+      value.told.payer &&
+      value.told.split &&
+      (!loose || value.told.people) &&
+      !value.byItem &&
+      itemsGap(value) === 0n
+    )
+      return undefined;
     // Without items everything fits in one screen, except how many they were.
     const needed: Step[] = value.draftItems.length
       ? steps
-      : loose && !value.told.people
-        ? ["personas"]
-        : [];
+      : several && single.split.includes(value.id)
+        ? ["reparto"]
+        : loose && !value.told.people
+          ? ["personas"]
+          : [];
     return needed.find((step) => confirmed[step] !== signed[step]);
   }
   /** With several one-off expenses, how many they were is asked only once. */
   const ask = several && loose && !row && !rows.some((v) => v.told.people);
+  /** Bought twice, or the same receipt attached twice? */
+  const twins =
+    several && !row
+      ? lookAlike(
+          rows.map((value) => ({
+            ...value,
+            files: value.files ?? [],
+            amount: value.amountText,
+          })),
+        )
+          .flatMap((group) =>
+            group.flatMap((one, at) =>
+              group.slice(at + 1).map((other) => [one, other] as const),
+            ),
+          )
+          .find(([one, other]) => !one.apart?.includes(other.id))
+          ?.map((found) => rows.find((value) => value.id === found.id)!)
+      : undefined;
+  // What nobody said is asked once for all of them.
+  const unsaid = (what: "payer" | "split") =>
+    several && !row && !personal && !ask && !twins
+      ? rows.filter(
+          (value) => !value.told[what] && !single[what].includes(value.id),
+        )
+      : [];
+  const unpaid = payers?.back
+    ? rows.filter((value) => payers.ids.includes(value.id))
+    : unsaid("payer");
+  const unshared = unsaid("split");
+  const question =
+    unpaid.length > 1 ? "payer" : unshared.length > 1 ? "split" : "";
   const simple = !!row && !row.draftItems.length;
   const asked = row ? missing(row, session) : [];
   const confirmed = (step: Step) =>
@@ -240,7 +299,11 @@ export default function ExpenseGuide({
               (rowErrors(row, session).length ? "reparto" : "summary"))));
   const view = [
     row?.id ?? "",
-    ask ? "cuántos" : step,
+    twins
+      ? twins.map((value) => value.id).join()
+      : ask
+        ? "cuántos"
+        : question || step,
     step === "gasto" ? editing || gap === null : "",
     step === "gasto" && broken,
     step === "reparto" ? another : "",
@@ -251,15 +314,17 @@ export default function ExpenseGuide({
     if (row?.byItem && row.told.split) setAnother("");
   }
   const hint =
-    ask || (step === "personas" && loose)
-      ? "O escríbelo: «fuimos 8»"
-      : step === "missing"
-        ? "O escríbelo: «soles, hoy»"
-        : step === "reparto"
-          ? row?.draftItems.length
-            ? "«El postre es de Hugo»"
-            : "O explícalo con tus palabras"
-          : "O dime qué cambiar";
+    twins || question
+      ? "O escríbelo"
+      : ask || (step === "personas" && loose)
+        ? "O escríbelo: «fuimos 8»"
+        : step === "missing"
+          ? "O escríbelo: «soles, hoy»"
+          : step === "reparto"
+            ? row?.draftItems.length
+              ? "«El postre es de Hugo»"
+              : "O explícalo con tus palabras"
+            : "O dime qué cambiar";
   useEffect(() => {
     onHint(hint);
   }, [hint, onHint]);
@@ -518,12 +583,28 @@ export default function ExpenseGuide({
           session={session}
           name={name}
           others={others}
-          several={several ? rows.length : 0}
+          several={
+            several &&
+            !pendingStep({ ...row, told: { ...row.told, payer: true } })
+              ? rows.length
+              : 0
+          }
           disabled={disabled}
           onDone={(values) => {
-            onChange(recalculate({ ...row, ...values }, session));
+            const next = recalculate(
+              {
+                ...row,
+                ...values,
+                told: {
+                  ...row.told,
+                  payer: row.told.payer || !!values.payerId,
+                },
+              },
+              session,
+            );
+            onChange(next);
             // Back to the list, which says what else is missing.
-            if (several) leave();
+            if (several && !pendingStep(next)) leave();
           }}
         />
       );
@@ -1135,92 +1216,116 @@ export default function ExpenseGuide({
       </p>
     </div>
   );
+  const line = (value: EditableRow) => {
+    const ready = guideReady(value, session) && !pendingStep(value);
+    const ask = missing(value, session);
+    const what: Record<Asked, string> = {
+      description: "qué fue",
+      amount: "el importe",
+      currency: "la moneda",
+      spentOn: "la fecha",
+      payerId: "quién pagó",
+    };
+    const people = amongIds(value, session);
+    const status = !ready
+      ? ask.length
+        ? `Falta ${joinNames(ask.map((key) => what[key]))}`
+        : itemsGap(value) !== 0n
+          ? "Los ítems no suman el total"
+          : guideReady(value, session)
+            ? `Falta revisar sus ${many(value.draftItems.length, "ítem", "ítems")}`
+            : "Falta completar el reparto"
+      : [
+          shortDate(value.spentOn),
+          ...(personal
+            ? []
+            : [
+                value.payerId === me
+                  ? "pagaste tú"
+                  : `pagó ${name(value.payerId)}`,
+                value.byItem
+                  ? "por ítem"
+                  : value.custom
+                    ? "con montos distintos"
+                    : value.beneficiaries.length === people.length &&
+                        !value.among
+                      ? `entre los ${people.length}`
+                      : joinNames(value.beneficiaries.map(name)),
+              ]),
+        ].join(" · ");
+    return (
+      <li key={value.id}>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setOpened(value.id)}
+        >
+          <span className={styles.dot} data-done={ready}>
+            {ready ? (
+              <CheckIcon size={16} weight="bold" aria-hidden="true" />
+            ) : (
+              <WarningIcon size={16} weight="bold" aria-hidden="true" />
+            )}
+          </span>
+          <span>
+            <strong>{value.description || "Sin descripción"}</strong>
+            <span data-missing={!ready}>{status}</span>
+          </span>
+          <span>
+            {value.amountMinor && value.currency
+              ? formatMoney(BigInt(value.amountMinor), value.currency)
+              : value.amountText || "—"}
+          </span>
+        </button>
+        {ready && needsAcknowledgement(value) ? (
+          <Acknowledgement
+            row={value}
+            label={`gasto «${value.description}»`}
+            onChange={(values) => onChange({ ...value, ...values })}
+          />
+        ) : null}
+      </li>
+    );
+  };
   function list() {
     const lacking = rows.filter(
       (value) => !guideReady(value, session) || pendingStep(value),
     );
     const next = lacking[0];
+    // What needs attention goes first and is always in sight.
+    const first = rows.filter(
+      (value) => lacking.includes(value) || needsAcknowledgement(value),
+    );
+    const rest = rows.filter((value) => !first.includes(value));
+    const short = first.length ? 3 : 5;
+    const shown =
+      whole || rest.length <= short + 2 ? rest : rest.slice(0, short);
     return card(
       <>
         <h3>
           {rows.length} gastos
           {lacking.length
             ? `. ${lacking.length === 1 ? "A uno le falta" : `A ${lacking.length} les falta`} algo`
-            : ". ¿Están bien?"}
+            : " listos"}
         </h3>
-        <ul className={styles.expenses}>
-          {rows.map((value) => {
-            const ready = guideReady(value, session) && !pendingStep(value);
-            const ask = missing(value, session);
-            const what: Record<Asked, string> = {
-              description: "qué fue",
-              amount: "el importe",
-              currency: "la moneda",
-              spentOn: "la fecha",
-              payerId: "quién pagó",
-            };
-            const people = amongIds(value, session);
-            const status = !ready
-              ? ask.length
-                ? `Falta ${joinNames(ask.map((key) => what[key]))}`
-                : itemsGap(value) !== 0n
-                  ? "Los ítems no suman el total"
-                  : guideReady(value, session)
-                    ? `Falta revisar sus ${many(value.draftItems.length, "ítem", "ítems")}`
-                    : "Falta completar el reparto"
-              : [
-                  shortDate(value.spentOn),
-                  ...(personal
-                    ? []
-                    : [
-                        value.payerId === me
-                          ? "pagaste tú"
-                          : `pagó ${name(value.payerId)}`,
-                        value.byItem
-                          ? "por ítem"
-                          : value.custom
-                            ? "con montos distintos"
-                            : value.beneficiaries.length === people.length &&
-                                !value.among
-                              ? `entre los ${people.length}`
-                              : joinNames(value.beneficiaries.map(name)),
-                      ]),
-                ].join(" · ");
-            return (
-              <li key={value.id}>
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => setOpened(value.id)}
-                >
-                  <span className={styles.dot} data-done={ready}>
-                    {ready ? (
-                      <CheckIcon size={16} weight="bold" aria-hidden="true" />
-                    ) : (
-                      <WarningIcon size={16} weight="bold" aria-hidden="true" />
-                    )}
-                  </span>
-                  <span>
-                    <strong>{value.description || "Sin descripción"}</strong>
-                    <span data-missing={!ready}>{status}</span>
-                  </span>
-                  <span>
-                    {value.amountMinor && value.currency
-                      ? formatMoney(BigInt(value.amountMinor), value.currency)
-                      : value.amountText || "—"}
-                  </span>
-                </button>
-                {ready && needsAcknowledgement(value) ? (
-                  <Acknowledgement
-                    row={value}
-                    label={`gasto «${value.description}»`}
-                    onChange={(values) => onChange({ ...value, ...values })}
-                  />
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+        {first.length ? (
+          <ul className={styles.expenses}>{first.map(line)}</ul>
+        ) : null}
+        {first.length && rest.length ? (
+          <p>{many(rest.length, "completo", "completos")}</p>
+        ) : null}
+        {shown.length ? (
+          <ul className={styles.expenses}>{shown.map(line)}</ul>
+        ) : null}
+        {shown.length < rest.length ? (
+          <button
+            type="button"
+            className={styles.link}
+            onClick={() => setWhole(true)}
+          >
+            Ver los {rest.length - shown.length} restantes
+          </button>
+        ) : null}
         {next ? (
           <button
             type="button"
@@ -1235,6 +1340,74 @@ export default function ExpenseGuide({
         )}
         <p>Toca un gasto para cambiarlo.</p>
         {extras}
+      </>,
+    );
+  }
+  /** The same receipt attached twice, or two purchases that look alike. */
+  function twice([one, other]: EditableRow[]) {
+    const same =
+      one.description.trim().toLocaleLowerCase("es") ===
+      other.description.trim().toLocaleLowerCase("es");
+    const face = (value: EditableRow) => {
+      const file = files.find((item) => value.files?.includes(item.n));
+      return (
+        <li key={value.id}>
+          {file ? <Thumbnail file={file} /> : null}
+          <strong>{value.description || "Sin descripción"}</strong>
+          <span>
+            {shortDate(value.spentOn)} ·{" "}
+            {value.amountMinor && value.currency
+              ? formatMoney(BigInt(value.amountMinor), value.currency)
+              : value.amountText}
+          </span>
+          {file ? (
+            <span className={styles.label}>{fileLabel(file)}</span>
+          ) : null}
+        </li>
+      );
+    };
+    return card(
+      <>
+        <h3>¿Son el mismo gasto?</h3>
+        <ul className={styles.twins}>
+          {face(one)}
+          {face(other)}
+        </ul>
+        <p>
+          {same
+            ? "Tienen el mismo comercio, fecha e importe."
+            : "Tienen la misma fecha e importe."}
+        </p>
+        <button
+          type="button"
+          className={styles.primary}
+          disabled={disabled}
+          onClick={() => {
+            // The one that was read with more detail stays.
+            const [kept, left] =
+              other.draftItems.length > one.draftItems.length
+                ? [other, one]
+                : [one, other];
+            onChange({
+              ...kept,
+              files: [...(kept.files ?? []), ...(left.files ?? [])],
+            });
+            onRemove(left.id);
+          }}
+        >
+          Sí, dejar uno solo
+        </button>
+        <button
+          type="button"
+          className={styles.secondary}
+          disabled={disabled}
+          onClick={() => {
+            onChange({ ...one, apart: [...(one.apart ?? []), other.id] });
+            onChange({ ...other, apart: [...(other.apart ?? []), one.id] });
+          }}
+        >
+          No, son dos compras
+        </button>
       </>,
     );
   }
@@ -1293,24 +1466,111 @@ export default function ExpenseGuide({
           ))}
         </ul>
       ) : null}
-      {row
-        ? screen(row)
-        : ask
-          ? card(
-              <>
-                <h3>¿Cuántos fueron?</h3>
-                {people}
-                <button
-                  type="button"
-                  className={styles.primary}
-                  disabled={disabled}
-                  onClick={peopleDone}
-                >
-                  Continuar
-                </button>
-              </>,
-            )
-          : list()}
+      {row ? (
+        screen(row)
+      ) : twins ? (
+        twice(twins)
+      ) : question === "payer" ? (
+        <WhoPaid
+          key={unpaid.map((value) => value.id).join()}
+          count={unpaid.length}
+          total={rows.length}
+          me={me}
+          others={others}
+          name={name}
+          value={payers?.back ? payers.value : ""}
+          disabled={disabled}
+          onDone={(payerId) => {
+            const ids = unpaid.map((value) => value.id);
+            for (const value of unpaid)
+              onChange(
+                recalculate(
+                  {
+                    ...value,
+                    payerId,
+                    told: { ...value.told, payer: !!payerId },
+                  },
+                  session,
+                ),
+              );
+            setSingle((current) => ({
+              ...current,
+              payer: payerId
+                ? current.payer.filter((id) => !ids.includes(id))
+                : [...new Set([...current.payer, ...ids])],
+            }));
+            setPayers({ ids, value: payerId || "each", back: false });
+            tell(
+              payerId === me
+                ? "Los pagué yo"
+                : payerId
+                  ? `Los pagó ${name(payerId)}`
+                  : "Los pagaron distintas personas",
+            );
+          }}
+        />
+      ) : question === "split" ? (
+        <AmongWhom
+          key={unshared.map((value) => value.id).join()}
+          count={unshared.length}
+          total={rows.length}
+          everyone={session.participants.map((person) => person.id)}
+          fixed={loose}
+          name={name}
+          disabled={disabled}
+          onBack={
+            payers ? () => setPayers({ ...payers, back: true }) : undefined
+          }
+          onDone={(ids) => {
+            const each = unshared.map((value) => value.id);
+            if (ids)
+              for (const value of unshared)
+                onChange(
+                  narrow(
+                    {
+                      ...value,
+                      byItem: false,
+                      custom: false,
+                      parts: equally,
+                      told: { ...value.told, split: true },
+                    },
+                    session,
+                    ids,
+                  ),
+                );
+            else
+              setSingle((current) => ({
+                ...current,
+                split: [...current.split, ...each],
+              }));
+            setPayers(null);
+            tell(
+              !ids
+                ? "El reparto lo decido en cada gasto"
+                : ids.length === session.participants.length
+                  ? "Entre todos, en partes iguales"
+                  : `En partes iguales entre ${joinNames(ids.map((id) => (id === me ? "yo" : name(id))))}`,
+            );
+          }}
+        />
+      ) : ask ? (
+        card(
+          <>
+            <h3>¿Cuántos fueron?</h3>
+            {people}
+            <button
+              type="button"
+              className={styles.primary}
+              disabled={disabled}
+              onClick={peopleDone}
+            >
+              Continuar
+            </button>
+          </>,
+        )
+      ) : (
+        list()
+      )}
       {several && row && step !== "summary" ? (
         <button
           type="button"
@@ -1345,6 +1605,155 @@ function PeopleTags({
   );
 }
 type People = Session["participants"];
+const bulk = (count: number, total: number) =>
+  count === total ? `los ${count}` : `estos ${count}`;
+function WhoPaid({
+  count,
+  total,
+  me,
+  others,
+  name,
+  value,
+  disabled,
+  onDone,
+}: {
+  count: number;
+  total: number;
+  me: string | null;
+  others: People;
+  name: (id: string) => string;
+  /** What was answered before going back. */
+  value: string;
+  disabled: boolean;
+  /** Empty: each one is answered on its own. */
+  onDone: (id: string) => void;
+}) {
+  const [chosen, setChosen] = useState(value || me || "");
+  const group = useId();
+  const title = useId();
+  return (
+    <div className={styles.card}>
+      <h3 id={title}>
+        {count === total
+          ? `Encontré ${count} gastos. ¿Quién los pagó?`
+          : `¿Quién pagó ${count} de los ${total} gastos?`}
+      </h3>
+      <p>
+        No está dicho en ninguno. Tu respuesta vale para {bulk(count, total)} y
+        luego puedes cambiar cualquiera.
+      </p>
+      <div role="radiogroup" aria-labelledby={title} className={styles.choices}>
+        {[
+          ...(me ? [[me, "Yo"]] : []),
+          ...others.map((person) => [person.id, name(person.id)]),
+          ["each", "Los pagaron distintas personas"],
+        ].map(([id, text]) => (
+          <label key={id} data-on={chosen === id}>
+            <input
+              type="radio"
+              name={group}
+              checked={chosen === id}
+              disabled={disabled}
+              onChange={() => setChosen(id)}
+            />
+            {text}
+          </label>
+        ))}
+      </div>
+      <button
+        type="button"
+        className={styles.primary}
+        disabled={disabled || !chosen}
+        onClick={() => onDone(chosen === "each" ? "" : chosen)}
+      >
+        Continuar
+      </button>
+    </div>
+  );
+}
+function AmongWhom({
+  count,
+  total,
+  everyone,
+  fixed,
+  name,
+  disabled,
+  onBack,
+  onDone,
+}: {
+  count: number;
+  total: number;
+  everyone: string[];
+  /** Who took part was already answered. */
+  fixed: boolean;
+  name: (id: string) => string;
+  disabled: boolean;
+  onBack?: () => void;
+  /** Null: each one is answered on its own. */
+  onDone: (ids: string[] | null) => void;
+}) {
+  const [chosen, setChosen] = useState<"all" | "some" | "each">("all");
+  const [ids, setIds] = useState(everyone);
+  const group = useId();
+  const title = useId();
+  return (
+    <div className={styles.card}>
+      <h3 id={title}>¿Entre quiénes se reparten?</h3>
+      <p>Vale para {bulk(count, total)} gastos.</p>
+      <div role="radiogroup" aria-labelledby={title} className={styles.choices}>
+        {(
+          [
+            ["all", "Entre todos, en partes iguales"],
+            ["some", "Elegir a las personas"],
+            ["each", "Decidir en cada gasto"],
+          ] as const
+        )
+          .filter(([id]) => id !== "some" || !fixed)
+          .map(([id, text]) => (
+            <label key={id} data-on={chosen === id}>
+              <input
+                type="radio"
+                name={group}
+                checked={chosen === id}
+                disabled={disabled}
+                onChange={() => setChosen(id)}
+              />
+              {text}
+            </label>
+          ))}
+      </div>
+      {chosen === "some" ? (
+        <PeopleChips
+          everyone={everyone}
+          chosen={ids}
+          name={name}
+          disabled={disabled}
+          onChange={setIds}
+        />
+      ) : null}
+      <button
+        type="button"
+        className={styles.primary}
+        disabled={disabled || (chosen === "some" && !ids.length)}
+        onClick={() =>
+          onDone(chosen === "each" ? null : chosen === "all" ? everyone : ids)
+        }
+      >
+        Ver los {total} gastos
+      </button>
+      {onBack ? (
+        <button
+          type="button"
+          className={styles.link}
+          disabled={disabled}
+          onClick={onBack}
+        >
+          Volver
+        </button>
+      ) : null}
+    </div>
+  );
+}
 function Payer({
   group,
   me,

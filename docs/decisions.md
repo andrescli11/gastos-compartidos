@@ -278,7 +278,7 @@ Esta decisión reemplaza la separación visual de pagos/cobros/historial de ADR0
 
 **Privacidad:** DeepSeek declara que procesa y guarda datos en China. Antes del primer uso se muestra un aviso con lo que se envía: mensajes, adjuntos, borrador y nombres de las personas del espacio. No se envían identificadores internos. Las fotos se reducen en el dispositivo y pierden sus metadatos. Los PDF se suben con vencimiento de una hora y se borran al terminar cada respuesta. La app no guarda la conversación ni los adjuntos, y no registra su contenido ni los errores del proveedor. No se ha podido confirmar cuánto tiempo conserva DeepSeek las consultas de su API ni si las usa para entrenar.
 
-**Límites:** seis archivos y 3 MB por conversación, 60 gastos por borrador y 20 mensajes por minuto y sesión. El gasto máximo es el saldo prepagado de la cuenta de DeepSeek; no hay un presupuesto por persona.
+**Límites:** hasta 30 archivos por vez, leídos en grupos según ADR048, 60 gastos por borrador y 20 mensajes por minuto y sesión. El gasto máximo es el saldo prepagado de la cuenta de DeepSeek; no hay un presupuesto por persona.
 
 **Acceso único (reemplazado por ADR037):** el inicio y cada espacio usan la misma acción «+ Ingresar gastos», con el mismo aspecto. Desde el inicio se elige primero el espacio y se abre la misma ventana sobre él. `/nuevo` se conserva para enlaces directos.
 
@@ -481,3 +481,24 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Seguridad:** PostgreSQL usa la misma operación que registra y anula gastos, con sus permisos, y comprueba sesión, versión, participación y saldos entre personas; si algo no coincide, no guarda nada. La vista previa ejecuta la misma operación y la revierte. Es idempotente y queda en la auditoría.
 
 **Migración y rollback:** `20261231000001_move_expenses.sql` agrega una tabla y funciones; no cambia ningún gasto ni saldo. Se aplica después de `20261231000000_paid_for_others.sql` y antes de publicar la app. La anterior funciona con ella: muestra los gastos movidos como gastos normales.
+
+## ADR048 — Leer muchos archivos por grupos
+
+**Decisión del propietario:** se pueden adjuntar hasta 30 archivos por vez al asistente. La app los lee por grupos y presenta un solo resultado.
+
+**Por qué grupos:** una solicitud admite 3 MB y 60 segundos. Cada grupo lleva hasta 4 archivos seguidos y 3 MB, y se leen 3 grupos a la vez. Un PDF, Excel o texto sigue limitado a 3 MB; las fotos se reducen en el dispositivo. Con 4 archivos o menos se hace una sola solicitud, como antes.
+
+**Reglas:**
+
+- Nada entra al borrador hasta terminar, y nada se guarda hasta que la persona lo confirma. Al detener o cerrar se elige seguir, quedarse con lo encontrado o descartarlo.
+- Si un grupo falla, lo demás se conserva y solo se reintenta ese, en grupos más pequeños.
+- Cada gasto recuerda los archivos de donde salió. Si una boleta quedó partida entre dos grupos y una mitad está incompleta o no dio un gasto, esas fotos se leen juntas otra vez.
+- Un archivo leído no se vuelve a enviar: van su número y su nombre. El asistente puede pedir uno si necesita un dato que no está en el borrador.
+- Dos gastos de archivos distintos con la misma fecha, importe y moneda se comparan en la app, sin IA, y se pregunta si son el mismo. Decir que son dos compras también responde la advertencia de duplicados del borrador; las coincidencias con gastos ya guardados se siguen preguntando.
+- Con varios gastos, quién pagó y el reparto se preguntan una vez para los que no lo dicen. La respuesta los completa sin pasar por cada uno, siempre que sus ítems sumen el total. Los pendientes salen primero en la lista. Con un solo gasto el flujo no cambia.
+
+**Privacidad:** los archivos y miniaturas quedan en la memoria de la pantalla y no se guardan en el servidor. DeepSeek recibe cada archivo una vez, salvo reintentos o los casos anteriores.
+
+**Límites:** sigue el de 20 mensajes por minuto y sesión; 30 archivos usan 8, más los que se vuelvan a leer juntos. El asistente corrige hasta 60 gastos a la vez y un registro admite 200.
+
+**Migración y rollback:** no cambia la base de datos. Se revierte publicando la versión anterior.

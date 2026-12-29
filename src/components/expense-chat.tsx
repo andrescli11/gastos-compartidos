@@ -3,6 +3,7 @@ import {
   ArrowUpIcon,
   CameraIcon,
   PaperclipIcon,
+  WarningIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import {
@@ -12,16 +13,26 @@ import {
   useState,
   useSyncExternalStore,
   type ChangeEvent,
+  type ClipboardEvent,
   type ReactNode,
   type Ref,
 } from "react";
 import {
   CHAT_LIMITS,
+  type ChatExpense,
   type ChatFile,
   type ChatMessage,
   type ChatReply,
   type ChatRequest,
 } from "@/domain/expense-chat";
+import { groupFiles } from "@/domain/file-reading";
+import {
+  AttachedFiles,
+  fileBytes,
+  Thumbnails,
+  type ReadFile,
+} from "./attached-files";
+import { ReadingPanel, useFileReading } from "./file-reading";
 import styles from "./expense-chat.module.css";
 
 const noticeKey = "gastos-chat-aviso-1";
@@ -86,18 +97,25 @@ async function readFile(file: File): Promise<ChatFile> {
         ? "text"
         : "image";
   if (!file.size) throw new Error(`${name} está vacío.`);
-  if (kind !== "image" && file.size > CHAT_LIMITS.bytes)
-    throw new Error(`${name} supera el límite de 3 MB.`);
   return {
     name,
     kind,
     data: kind === "image" ? await photo(file) : await base64(file),
   };
 }
-const size = (files: ChatFile[]) =>
-  files.reduce((sum, file) => sum + Math.ceil((file.data.length * 3) / 4), 0);
-
-export type ChatHandle = { attach: (files: File[]) => void };
+type Notice = { title?: string; text: string };
+/** Tenths of a megabyte, rounded up. */
+function megabytes(bytes: number) {
+  const tenths = Math.ceil((bytes * 10) / (1024 * 1024));
+  return `${Math.floor(tenths / 10)}${tenths % 10 ? `.${tenths % 10}` : ""} MB`;
+}
+/** Files chosen but not read yet, or being read. */
+export type ChatStage = "" | "files" | "reading";
+export type ChatHandle = {
+  attach: (files: File[]) => void;
+  /** Asks what to do with what is being read, to leave. */
+  stop: () => void;
+};
 
 export default function ExpenseChat({
   ref,
@@ -107,6 +125,10 @@ export default function ExpenseChat({
   loose,
   placeholder,
   onSend,
+  onRead,
+  onFound,
+  onStage,
+  onClose,
   onTemplate,
   children,
 }: {
@@ -121,6 +143,17 @@ export default function ExpenseChat({
   placeholder: string;
   /** Sends the turn together with the current form and applies the drafts. */
   onSend: (turn: Omit<ChatRequest, "drafts">) => Promise<ChatReply>;
+  /** One of the requests that read many files: the form does not change. */
+  onRead: (turn: ChatRequest, signal: AbortSignal) => Promise<ChatReply>;
+  /** Adds what all those requests found. */
+  onFound: (
+    expenses: ChatExpense[],
+    group: ChatReply["group"],
+    text: string,
+  ) => Promise<void>;
+  onStage: (stage: ChatStage) => void;
+  /** Leaves after discarding what was being read. */
+  onClose: () => void;
   /** Reads the Excel template without AI; null when the file is something else. */
   onTemplate: (file: File) => Promise<string | null>;
   /** The guided steps, once there is something to complete. */
@@ -130,8 +163,12 @@ export default function ExpenseChat({
   const [dismissed, setDismissed] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [files, setFiles] = useState<ChatFile[]>([]);
-  /** Files already sent stay in the conversation so they can be asked about. */
-  const [sent, setSent] = useState(0);
+  /** Files already read: they are not sent again unless something is missing. */
+  const [library, setLibrary] = useState<ReadFile[]>([]);
+  const last = useRef(0);
+  /** All the files chosen, to remove some. */
+  const [all, setAll] = useState(false);
+  const [notices, setNotices] = useState<Notice[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<"" | "reading" | "thinking">("");
   const [error, setError] = useState("");
@@ -145,13 +182,22 @@ export default function ExpenseChat({
     log.current?.scrollTo({ top: log.current.scrollHeight });
   }, [messages, busy]);
 
+  const reading = useFileReading(onRead);
+  /** The window was closed while reading. */
+  const closing = useRef(false);
+  const many = files.length > 1;
+  const stage: ChatStage = reading.view ? "reading" : many ? "files" : "";
+  useEffect(() => onStage(stage), [stage, onStage]);
+
   async function attach(list: File[]) {
     if (!list.length || locked) return;
     setBusy("reading");
     setError("");
-    try {
-      const next = [...files];
-      for (const file of list) {
+    const found: Notice[] = [];
+    let count = files.length;
+    let left = 0;
+    for (const file of list) {
+      try {
         const read = /\.(xlsx|csv)$/i.test(file.name)
           ? await onTemplate(file)
           : null;
@@ -162,33 +208,107 @@ export default function ExpenseChat({
           ]);
           continue;
         }
-        if (next.length >= CHAT_LIMITS.files)
-          throw new Error(
-            `Puedes adjuntar hasta ${CHAT_LIMITS.files} archivos por conversación.`,
-          );
+        if (count >= CHAT_LIMITS.attached) {
+          left++;
+          continue;
+        }
+        const image = !/\.(pdf|xlsx|csv|txt)$/i.test(file.name);
+        if (!image && file.size > CHAT_LIMITS.bytes) {
+          found.push({
+            title: `«${file.name}» pesa ${megabytes(file.size)}.`,
+            text: "El máximo por archivo es 3 MB. Prueba con fotos de sus páginas.",
+          });
+          continue;
+        }
         const value = await readFile(file);
-        if (size([...next, value]) > CHAT_LIMITS.bytes)
-          throw new Error("Los archivos superan 3 MB en total.");
-        next.push(value);
-        setFiles([...next]);
+        count++;
+        setFiles((current) => [...current, value]);
+      } catch (cause) {
+        found.push({ text: (cause as Error).message });
       }
-    } catch (cause) {
-      setError((cause as Error).message);
-    } finally {
-      setBusy("");
     }
+    if (left)
+      found.unshift({
+        title:
+          left === 1
+            ? "Quedó fuera 1 archivo."
+            : `Quedaron fuera ${left} archivos.`,
+        text: `Se leen hasta ${CHAT_LIMITS.attached} por vez; puedes subir ${left === 1 ? "el otro" : "los otros"} después.`,
+      });
+    setNotices(found);
+    setBusy("");
   }
-  useImperativeHandle(ref, () => ({ attach: (list) => void attach(list) }));
+  useImperativeHandle(ref, () => ({
+    attach: (list) => void attach(list),
+    stop: () => {
+      closing.current = true;
+      reading.ask();
+    },
+  }));
   function picked(event: ChangeEvent<HTMLInputElement>) {
     const list = [...(event.target.files ?? [])];
     event.target.value = "";
     void attach(list);
   }
+  /** One request. A file read before is sent again only if it is needed. */
+  async function send(history: ChatMessage[], attached: ReadFile[]) {
+    const again: ReadFile[] = [];
+    for (let round = 0; round < 3; round++) {
+      const files = [...attached, ...again];
+      const earlier = library
+        .filter((file) => !again.includes(file))
+        .slice(-CHAT_LIMITS.earlier)
+        .map(({ n, name }) => ({ n, name }));
+      const { reply, readAgain } = await onSend({
+        messages: history.slice(-CHAT_LIMITS.messages),
+        files,
+        ...(earlier.length ? { earlier } : {}),
+      });
+      if (!readAgain?.length) return reply;
+      let bytes = files.reduce((sum, file) => sum + fileBytes(file), 0);
+      for (const file of library) {
+        if (!readAgain.includes(file.n) || again.includes(file)) continue;
+        bytes += fileBytes(file);
+        if (
+          attached.length + again.length >= CHAT_LIMITS.files ||
+          bytes > CHAT_LIMITS.bytes
+        )
+          break;
+        again.push(file);
+      }
+      if (attached.length + again.length === files.length) break;
+    }
+    throw new Error(
+      "No pude encontrar ese dato en los archivos. Escríbelo y lo completo.",
+    );
+  }
+  /** Many files are read in several requests and added together. */
+  async function readAll(history: ChatMessage[], attached: ReadFile[]) {
+    closing.current = false;
+    const result = await reading.start(
+      attached,
+      history.slice(-CHAT_LIMITS.messages),
+    );
+    if (!result) return null;
+    try {
+      await onFound(result.expenses, result.group, result.text);
+    } catch {
+      // What was read is not lost for one failed request.
+      await onFound(result.expenses, result.group, result.text);
+    }
+    return result;
+  }
   async function submit() {
-    const attached = files.slice(sent);
-    if (locked || waiting || (!text.trim() && !attached.length)) return;
+    if (locked || waiting || (!text.trim() && !files.length)) return;
+    const attached = files.map((file, index) => ({
+      ...file,
+      n: last.current + index + 1,
+    }));
     const typed = text.trim() || "Prepara los gastos de lo que adjunté.";
-    const names = attached.map((file) => file.name).join(", ");
+    const names =
+      files.length > CHAT_LIMITS.files
+        ? `${files.length} archivos`
+        : files.map((file) => file.name).join(", ");
     const message: ChatMessage = {
       role: "user",
       text: (names ? `${typed}\n(Adjunto: ${names})` : typed).slice(
@@ -197,29 +317,173 @@ export default function ExpenseChat({
       ),
     };
     const history = [...messages, message];
+    const inGroups =
+      groupFiles(
+        attached.map((file) => ({ bytes: fileBytes(file) })),
+        { files: CHAT_LIMITS.group, bytes: CHAT_LIMITS.bytes },
+      ).length > 1;
     setMessages(history);
     setText("");
     setError("");
+    setNotices([]);
+    setAll(false);
     setBusy("thinking");
+    let discarded = false;
     try {
-      const { reply } = await onSend({
-        messages: history.slice(-CHAT_LIMITS.messages),
-        files,
-      });
-      setMessages([...history, { role: "assistant", text: reply }]);
-      setSent(files.length);
+      let reply = "";
+      let read = attached;
+      if (inGroups) {
+        const result = await readAll(history, attached);
+        discarded = !result;
+        if (result) ({ text: reply, read } = result);
+      } else reply = await send(history, attached);
+      if (discarded) {
+        setMessages(messages);
+        setText(text);
+      } else {
+        setMessages([...history, { role: "assistant", text: reply }]);
+        last.current += attached.length;
+        setLibrary((current) => [...current, ...read]);
+        setFiles([]);
+      }
     } catch (cause) {
       // Nothing was applied: give the text back so it can be sent again.
       setMessages(messages);
       setText(text);
       setError((cause as Error).message);
     } finally {
+      reading.close();
       setBusy("");
       // On a phone this would open the keyboard over the next question.
-      if (window.matchMedia("(pointer: fine)").matches)
+      if (!inGroups && window.matchMedia("(pointer: fine)").matches)
         requestAnimationFrame(() => area.current?.focus());
     }
+    if (discarded && closing.current) onClose();
   }
+  const paste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const list = [...event.clipboardData.files];
+    if (!list.length) return;
+    event.preventDefault();
+    void attach(list);
+  };
+  const pick = () => input.current?.click();
+  const tray = () => {
+    const room = CHAT_LIMITS.attached - files.length;
+    if (all)
+      return (
+        <section className={styles.special}>
+          <div className={styles.head}>
+            <h3>{files.length} archivos</h3>
+            {room ? (
+              <button
+                type="button"
+                className={styles.link}
+                disabled={locked}
+                onClick={pick}
+              >
+                Agregar más
+              </button>
+            ) : null}
+          </div>
+          <p>
+            Si una boleta ocupa varias fotos, elígelas seguidas para que se lean
+            juntas.
+          </p>
+          <Thumbnails
+            files={files}
+            disabled={locked}
+            onRemove={(index) => {
+              setFiles(files.filter((_, at) => at !== index));
+              setNotices([]);
+              if (files.length === 2) setAll(false);
+            }}
+          />
+          <button
+            type="button"
+            className={styles.primary}
+            onClick={() => setAll(false)}
+          >
+            Listo
+          </button>
+        </section>
+      );
+    return (
+      <div className={styles.tray}>
+        <section className={styles.panel}>
+          <div className={styles.head}>
+            <h3>{files.length} archivos listos</h3>
+            <button
+              type="button"
+              className={styles.link}
+              disabled={locked}
+              onClick={() => setAll(true)}
+            >
+              Ver todos
+            </button>
+          </div>
+          <Thumbnails files={files} folded onAll={() => setAll(true)} />
+          <div className={styles.head}>
+            <span>
+              {room ? `Puedes sumar ${room} más` : "Llegaste al máximo"}
+            </span>
+            {room ? (
+              <button
+                type="button"
+                className={styles.link}
+                disabled={locked}
+                onClick={pick}
+              >
+                Agregar más
+              </button>
+            ) : null}
+          </div>
+        </section>
+        <form
+          className={styles.special}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          <button
+            type="button"
+            className={styles.drop}
+            disabled={locked}
+            onClick={pick}
+          >
+            <PaperclipIcon size={26} aria-hidden="true" />
+            <strong>Arrastra aquí tus archivos</strong>
+            <span>
+              Fotos, PDF, Excel, CSV o texto. Hasta {CHAT_LIMITS.attached} por
+              vez.
+            </span>
+          </button>
+          <label>
+            ¿Algo que deba saber? (opcional)
+            <textarea
+              rows={2}
+              placeholder={
+                personal
+                  ? "Por ejemplo: son de la semana pasada"
+                  : "Por ejemplo: pagué yo, entre todos"
+              }
+              maxLength={CHAT_LIMITS.message - 200}
+              value={text}
+              disabled={locked}
+              onChange={(event) => setText(event.target.value)}
+              onPaste={paste}
+            />
+          </label>
+          <button className={styles.primary} disabled={locked || waiting}>
+            {busy === "thinking"
+              ? `Leyendo los ${files.length} archivos…`
+              : `Leer los ${files.length} archivos`}
+          </button>
+          <p>Nada se guarda hasta que tú lo confirmes.</p>
+        </form>
+      </div>
+    );
+  };
   const guiding = !!children;
 
   return (
@@ -246,6 +510,19 @@ export default function ExpenseChat({
         <p role="alert" className="error">
           {error}
         </p>
+      ) : null}
+      {notices.length ? (
+        <div role="alert" className={styles.notices}>
+          {notices.map(({ title, text }, index) => (
+            <p key={index} className={styles.warning}>
+              <WarningIcon size={20} aria-hidden="true" />
+              <span>
+                {title ? <strong>{title} </strong> : null}
+                {text}
+              </span>
+            </p>
+          ))}
+        </div>
       ) : null}
       {!accepted && !dismissed ? (
         <div className={styles.notice}>
@@ -278,8 +555,50 @@ export default function ExpenseChat({
           </button>
         </div>
       ) : (
-        <>
-          <div className={styles.columns} data-guiding={guiding}>
+        <AttachedFiles
+          value={{
+            files: library,
+            tell: (text) =>
+              setMessages((current) => [...current, { role: "user", text }]),
+          }}
+        >
+          <input
+            ref={input}
+            type="file"
+            hidden
+            multiple
+            aria-label="Adjuntar fotos o archivos"
+            accept="image/*,.pdf,.xlsx,.csv,.txt"
+            onChange={picked}
+          />
+          <input
+            ref={camera}
+            type="file"
+            hidden
+            aria-label="Tomar una foto"
+            accept="image/*"
+            capture="environment"
+            onChange={picked}
+          />
+          {stage === "reading" ? (
+            <ReadingPanel
+              reading={{
+                ...reading,
+                ask: () => {
+                  closing.current = false;
+                  reading.ask();
+                },
+              }}
+              onDiscard={reading.discard}
+            />
+          ) : stage === "files" ? (
+            tray()
+          ) : null}
+          <div
+            className={styles.columns}
+            data-guiding={guiding}
+            hidden={stage !== ""}
+          >
             {guiding ? null : (
               <div className={styles.start}>
                 <h3>¿Qué gastaste?</h3>
@@ -300,7 +619,7 @@ export default function ExpenseChat({
                     type="button"
                     disabled={locked}
                     title="Fotos, PDF, Excel, CSV o texto"
-                    onClick={() => input.current?.click()}
+                    onClick={pick}
                   >
                     <PaperclipIcon size={20} aria-hidden="true" /> Adjuntar
                   </button>
@@ -347,14 +666,16 @@ export default function ExpenseChat({
           </div>
           <p role="status" className={styles.busy}>
             {busy === "thinking"
-              ? files.length > sent
-                ? "Leyendo lo que adjuntaste…"
-                : "Preparando…"
+              ? stage === "reading"
+                ? ""
+                : files.length
+                  ? "Leyendo lo que adjuntaste…"
+                  : "Preparando…"
               : busy === "reading"
-                ? "Abriendo el archivo…"
+                ? "Abriendo lo que adjuntaste…"
                 : ""}
           </p>
-          {files.length ? (
+          {files.length === 1 ? (
             <ul className={styles.files} aria-label="Archivos adjuntos">
               {files.map((file, index) => (
                 <li key={index}>
@@ -365,7 +686,6 @@ export default function ExpenseChat({
                     aria-label={`Quitar ${file.name}`}
                     onClick={() => {
                       setFiles(files.filter((_, at) => at !== index));
-                      if (index < sent) setSent(sent - 1);
                     }}
                   >
                     <XIcon size={16} aria-hidden="true" />
@@ -376,36 +696,19 @@ export default function ExpenseChat({
           ) : null}
           <form
             className={styles.form}
+            hidden={stage !== ""}
             onSubmit={(event) => {
               event.preventDefault();
               void submit();
             }}
           >
-            <input
-              ref={input}
-              type="file"
-              hidden
-              multiple
-              aria-label="Adjuntar fotos o archivos"
-              accept="image/*,.pdf,.xlsx,.csv,.txt"
-              onChange={picked}
-            />
-            <input
-              ref={camera}
-              type="file"
-              hidden
-              aria-label="Tomar una foto"
-              accept="image/*"
-              capture="environment"
-              onChange={picked}
-            />
             <button
               type="button"
               className={styles.clip}
               disabled={locked}
               aria-label="Adjuntar archivo"
               title="Fotos, PDF, Excel, CSV o texto"
-              onClick={() => input.current?.click()}
+              onClick={pick}
             >
               <PaperclipIcon size={22} aria-hidden="true" />
             </button>
@@ -417,12 +720,7 @@ export default function ExpenseChat({
               maxLength={CHAT_LIMITS.message - 200}
               value={text}
               onChange={(event) => setText(event.target.value)}
-              onPaste={(event) => {
-                const list = [...event.clipboardData.files];
-                if (!list.length) return;
-                event.preventDefault();
-                void attach(list);
-              }}
+              onPaste={paste}
               onKeyDown={(event) => {
                 // On phones Enter keeps adding lines.
                 if (
@@ -439,17 +737,15 @@ export default function ExpenseChat({
             <button
               aria-label="Enviar"
               title="Enviar"
-              disabled={
-                locked || waiting || (!text.trim() && files.length === sent)
-              }
+              disabled={locked || waiting || (!text.trim() && !files.length)}
             >
               <ArrowUpIcon size={22} weight="bold" aria-hidden="true" />
             </button>
           </form>
-          <p className={styles.hint}>
+          <p className={styles.hint} hidden={stage !== ""}>
             Puede equivocarse: revisa cada paso antes de agregar.
           </p>
-        </>
+        </AttachedFiles>
       )}
     </section>
   );

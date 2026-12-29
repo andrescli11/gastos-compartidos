@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { placePeople, planGroup, type ChatExpense } from "./expense-chat";
+import {
+  gatherGroup,
+  placePeople,
+  planGroup,
+  type ChatExpense,
+} from "./expense-chat";
 
 const expense: ChatExpense = {
   description: "Cena",
@@ -45,5 +50,36 @@ describe("personas de un gasto repartido", () => {
       payerId: "ines",
       parts: [{ people: ["y", "ines"] }],
     });
+  });
+
+  it("los mismos nombres en varios grupos de archivos son una sola persona", () => {
+    const all = {
+      total: null as number | null,
+      names: [] as string[],
+      removed: [] as string[],
+    };
+    const read = (names: string[], total: number | null) =>
+      gatherGroup(
+        [
+          {
+            ...expense,
+            payerId: "nuevo:0",
+            parts: [
+              { what: "", amount: null, who: "ONLY", people: ["nuevo:1", "x"] },
+            ],
+          },
+        ],
+        { names, total, removed: ["r"] },
+        all,
+      )[0];
+    read(["Inés", "Hugo"], null);
+    const second = read(["hugo", "Lía"], 4);
+    expect(all).toEqual({
+      total: 4,
+      names: ["Inés", "Hugo", "Lía"],
+      removed: ["r"],
+    });
+    expect(second.payerId).toBe("nuevo:1");
+    expect(second.parts[0].people).toEqual(["nuevo:2", "x"]);
   });
 });
