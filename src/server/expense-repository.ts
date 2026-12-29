@@ -61,6 +61,7 @@ type PersistenceCode =
   | "CONFLICT"
   | "UNAVAILABLE"
   | "RATE_LIMITED"
+  | "DAILY_LIMIT"
   | "STALE_VERSION";
 export class PersistenceError extends Error {
   readonly code: PersistenceCode;
@@ -74,6 +75,8 @@ export class PersistenceError extends Error {
           "Los datos cambiaron o la operación entra en conflicto. Recarga antes de continuar.",
         UNAVAILABLE: "No se pudo completar la operación.",
         RATE_LIMITED: "Demasiadas solicitudes. Inténtalo en un minuto.",
+        DAILY_LIMIT:
+          "Llegaste al máximo de registros por día en este espacio. No cierres esta ventana y vuelve a guardar más tarde.",
         STALE_VERSION:
           "Los datos cambiaron. Actualiza el libro y revisa la operación.",
       }[code],

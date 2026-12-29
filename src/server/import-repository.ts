@@ -12,7 +12,7 @@ function failure(e: unknown): never {
   if (code === "28000") throw new PersistenceError("UNAUTHORIZED");
   if (code === "42501") throw new PersistenceError("FORBIDDEN");
   if (code === "P0001" && object(e) && e.message === "rate_limited")
-    throw new PersistenceError("RATE_LIMITED");
+    throw new PersistenceError("DAILY_LIMIT");
   if (
     code === "40001" &&
     object(e) &&

@@ -502,3 +502,11 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Límites:** sigue el de 20 mensajes por minuto y sesión; 30 archivos usan 8, más los que se vuelvan a leer juntos. El asistente corrige hasta 60 gastos a la vez y un registro admite 200.
 
 **Migración y rollback:** no cambia la base de datos. Se revierte publicando la versión anterior.
+
+## ADR049 — Hasta 200 registros por día en cada espacio
+
+**Contexto:** el límite de 20 importaciones por persona, espacio y día se pensó para cargar archivos. Hoy todo gasto nuevo se guarda como un registro, así que se alcanzaba con el uso normal y el mensaje pedía esperar un minuto cuando la espera podía ser de horas.
+
+**Decisión:** 200 registros por persona y espacio en 24 horas. El mensaje dice que es un límite diario. Guardar no usa IA ni tiene costo; el asistente conserva su propio límite por minuto y siguen los de solicitudes por sesión y conexión.
+
+**Migración y rollback:** `20261231000002_daily_records.sql` solo cambia ese número en una función; no toca datos y funciona con la app anterior. Para volver atrás se repone 20.
