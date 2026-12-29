@@ -32,6 +32,8 @@ export type ChatExpense = {
   /** What the person said; the rest is a guess and is shown as such. */
   told: { payer: boolean; split: boolean };
   warnings: ("NON_EXPENSE_MOVEMENT" | "INCONSISTENT_TOTALS")[];
+  /** Attached files it comes from, by their number in the conversation. */
+  files?: number[];
 };
 /**
  * Who takes part in a one-off expense. They may not exist yet, so the expenses
@@ -44,6 +46,8 @@ export type ChatGroup = {
   removed: string[];
 };
 export type ChatFile = {
+  /** Its number in the conversation; by default, its place in the request. */
+  n?: number;
   name: string;
   kind: "image" | "pdf" | "excel" | "text";
   /** Base64 content. */
@@ -56,16 +60,31 @@ export type ChatRequest = {
   files: ChatFile[];
   /** Who takes part, when the ledger has more people than this expense. */
   people?: string[];
+  /** Files already read that are not sent again. */
+  earlier?: { n: number; name: string }[];
+  /**
+   * «part»: some of the files, the rest travel in other requests.
+   * «join»: photos that may be pieces of the same receipt.
+   */
+  reading?: "part" | "join";
 };
 export type ChatReply = {
   reply: string;
   expenses: ChatExpense[];
   group?: ChatGroup;
+  /** Files needed again to answer; nothing else of the reply applies. */
+  readAgain?: number[];
 };
 
 export const CHAT_LIMITS = {
+  /** In one request. */
   files: 6,
-  /** Total for the conversation; base64 must fit in Vercel's 4.5 MB request. */
+  /** Attached at once: they are read in groups. */
+  attached: 30,
+  /** Long receipts in larger groups take longer than a request may last. */
+  group: 4,
+  earlier: 200,
+  /** Total for one request; base64 must fit in Vercel's 4.5 MB. */
   bytes: 3 * 1024 * 1024,
   message: 2000,
   messages: 30,
@@ -220,18 +239,10 @@ export function planGroup(
     missing: missing - unnamed.length,
   };
 }
-/** Puts the real people where the assistant left a mark. */
-export function placePeople(
+function mapPeople(
   expense: ChatExpense,
-  created: string[],
-  unnamed: string[],
+  real: (id: string) => string,
 ): ChatExpense {
-  const real = (id: string) => {
-    const [, kind, number] = /^(nuevo|libre):(\d+)$/.exec(id) ?? [];
-    return !kind
-      ? id
-      : ((kind === "nuevo" ? created[+number] : unnamed[+number - 1]) ?? "");
-  };
   const place = <T extends { people: string[] }>(part: T): T => ({
     ...part,
     people: part.people.map(real).filter(Boolean),
@@ -242,4 +253,43 @@ export function placePeople(
     items: expense.items.map(place),
     parts: expense.parts.map(place),
   };
+}
+/**
+ * Files read in groups name the same new people again: they are gathered in
+ * one list and every expense points to its place there.
+ */
+export function gatherGroup(
+  expenses: ChatExpense[],
+  own: ChatGroup | undefined,
+  all: ChatGroup,
+): ChatExpense[] {
+  if (!own) return expenses;
+  const key = (name: string) => name.trim().toLocaleLowerCase("es");
+  all.total ??= own.total;
+  for (const id of own.removed)
+    if (!all.removed.includes(id)) all.removed.push(id);
+  for (const name of own.names)
+    if (!all.names.some((other) => key(other) === key(name)))
+      all.names.push(name);
+  return expenses.map((expense) =>
+    mapPeople(expense, (id) => {
+      const at = /^nuevo:(\d+)$/.exec(id)?.[1];
+      return at === undefined
+        ? id
+        : `nuevo:${all.names.findIndex((name) => key(name) === key(own.names[+at] ?? ""))}`;
+    }),
+  );
+}
+/** Puts the real people where the assistant left a mark. */
+export function placePeople(
+  expense: ChatExpense,
+  created: string[],
+  unnamed: string[],
+): ChatExpense {
+  return mapPeople(expense, (id) => {
+    const [, kind, number] = /^(nuevo|libre):(\d+)$/.exec(id) ?? [];
+    return !kind
+      ? id
+      : ((kind === "nuevo" ? created[+number] : unnamed[+number - 1]) ?? "");
+  });
 }

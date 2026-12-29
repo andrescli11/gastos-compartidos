@@ -53,6 +53,10 @@ export type EditableRow = ImportRow & {
   told: { payer: boolean; split: boolean; people: boolean };
   /** Who takes part, when it is not everyone in the space. */
   among?: string[];
+  /** Attached files it was read from, by their number in the conversation. */
+  files?: number[];
+  /** Look-alike expenses that the person said are other purchases. */
+  apart?: string[];
 };
 /** What the form cannot rebuild from the row that the server returns. */
 export const kept = (row: EditableRow | undefined) =>
@@ -63,6 +67,8 @@ export const kept = (row: EditableRow | undefined) =>
         parts: row.parts,
         told: row.told,
         among: row.among,
+        files: row.files,
+        apart: row.apart,
       }
     : {};
 const nothingSaid = { payer: false, split: false, people: false };
@@ -358,6 +364,7 @@ export function chatExpense(
       parts: item.byItem ? undefined : item.parts,
       evidence: chatEvidence,
       warnings: item.warnings,
+      files: item.files,
       told: { ...item.told, people: loose ? peopleTold : item.told.split },
     },
     session,
@@ -441,6 +448,7 @@ export function chatDraft(row: EditableRow, session: Session): ChatExpense {
     amount: row.amountText.slice(0, 20),
     currency: row.currency,
     payerId: row.payerId,
+    ...(row.files?.length ? { files: row.files } : {}),
     items: row.draftItems.map(wide),
     byItem: row.byItem,
     parts: row.byItem
@@ -488,6 +496,20 @@ export function needsAcknowledgement(row: ImportRow) {
   return row.warnings.length > 0 || row.duplicateExpenseIds.length > 0;
 }
 
+/** Every other expense of the same day and amount was said to be another one. */
+export function saidApart(row: EditableRow, rows: EditableRow[]) {
+  const same = rows.filter(
+    (other) =>
+      other.id !== row.id &&
+      other.selected &&
+      other.spentOn === row.spentOn &&
+      other.amountMinor === row.amountMinor &&
+      other.currency === row.currency,
+  );
+  return (
+    same.length > 0 && same.every((other) => row.apart?.includes(other.id))
+  );
+}
 /** Something the person wrote: the date alone comes filled in. */
 export const started = (row: EditableRow) =>
   !!(row.description || row.amountText);

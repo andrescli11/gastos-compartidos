@@ -674,6 +674,7 @@ export function usePayFor({
     part: string | null;
     expense: string;
   }>();
+  const opener = useRef<Element | null>(null);
   // The link that opened it was replaced by the opposite one.
   useEffect(() => {
     if (!changed) return;
@@ -695,10 +696,12 @@ export function usePayFor({
     setRequest(null);
     setPicking(null);
     // Opened from a form that is gone, it goes back to its expense.
-    setTimeout(() => {
-      if (document.activeElement === document.body)
+    // In the next frame: that form gives back the focus in an earlier one.
+    const from = opener.current;
+    requestAnimationFrame(() => {
+      if (!from?.isConnected || from === document.body)
         setChanged({ part: null, expense });
-    }, 50);
+    });
   }
   async function finish(text: string) {
     const expense = request?.expense.id ?? picking?.expense.id ?? "";
@@ -715,10 +718,12 @@ export function usePayFor({
   return {
     choose: (value: PayRequest) => {
       setMessage("");
+      opener.current = document.activeElement;
       setRequest(value);
     },
     pick: (expense: ExpenseRecord, me: string | null) => {
       setMessage("");
+      opener.current = document.activeElement;
       if (me) setPicking({ expense, me });
     },
     view: (

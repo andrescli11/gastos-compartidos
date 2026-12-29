@@ -48,6 +48,7 @@ export function errorResponse(error: unknown) {
       CONFLICT: 409,
       UNAVAILABLE: 503,
       RATE_LIMITED: 429,
+      DAILY_LIMIT: 429,
       STALE_VERSION: 409,
     }[error.code];
     return jsonResponse(

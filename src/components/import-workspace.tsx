@@ -10,7 +10,7 @@ import {
   PlusIcon,
   XIcon,
 } from "@phosphor-icons/react";
-import ExpenseChat, { type ChatHandle } from "./expense-chat";
+import ExpenseChat, { type ChatHandle, type ChatStage } from "./expense-chat";
 import ExpenseConfirmationModal from "./expense-confirmation-modal";
 import ExpenseRow, {
   chatDraft,
@@ -22,6 +22,7 @@ import ExpenseRow, {
   kept,
   manualExpense,
   needsAcknowledgement,
+  saidApart,
   partMoney,
   payload,
   recalculate,
@@ -175,6 +176,9 @@ export default function ImportWorkspace({
   const [count, setCount] = useState(2);
   const [settling, setSettling] = useState(0);
   const [wanted, setWanted] = useState(false);
+  /** Files being chosen or read: what was chosen before moves aside. */
+  const [stage, setStage] = useState<ChatStage>("");
+  const reading = stage === "reading";
   const adjusting =
     settling > 0 || (loose && count !== chosenPeople.length + 1);
   const [job, setJob] = useState<ImportJob | null>(null);
@@ -331,7 +335,7 @@ export default function ImportWorkspace({
   }, []);
   const hasUnsaved = dirty || job?.state === "preview";
   useEffect(() => {
-    if (!hasUnsaved && !busy && !uncertain && !review) return;
+    if (!hasUnsaved && !busy && !uncertain && !review && !reading) return;
     const handler = (event: BeforeUnloadEvent) => {
       if (leaving.current) return;
       event.preventDefault();
@@ -339,8 +343,12 @@ export default function ImportWorkspace({
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [hasUnsaved, busy, uncertain, review]);
+  }, [hasUnsaved, busy, uncertain, review, reading]);
   useTripNavigationGuard(() => {
+    if (reading) {
+      chatHandle.current?.stop();
+      return false;
+    }
     if (busy || uncertain || review) {
       setError(
         "Termina la revisión o comprueba la operación pendiente antes de salir.",
@@ -352,8 +360,13 @@ export default function ImportWorkspace({
       window.confirm("Hay gastos sin guardar. ¿Quieres descartarlos y salir?")
     );
   });
-  async function requestClose() {
+  async function requestClose(discarded = false) {
     if (busy || uncertain) return;
+    // It says what was read so far and what can be done with it.
+    if (reading && !discarded) {
+      chatHandle.current?.stop();
+      return;
+    }
     if (review) {
       setReview(false);
       return;
@@ -366,7 +379,11 @@ export default function ImportWorkspace({
     await cancel();
   }
   const locked =
-    busy || uncertain || review || (!!job && job.state !== "preview");
+    busy ||
+    reading ||
+    uncertain ||
+    review ||
+    (!!job && job.state !== "preview");
   const completed = new Set(
     job?.results.filter((r) => r.status === "persisted").map((r) => r.rowId) ??
       [],
@@ -678,6 +695,74 @@ export default function ImportWorkspace({
       expenses: expenses.map((expense) => placePeople(expense, created, free)),
     };
   }
+  /** One request to the assistant, without touching the form. */
+  async function askChat(turn: ChatRequest, signal?: AbortSignal) {
+    const limit = AbortSignal.timeout(62000);
+    try {
+      return await api<ChatReply>("/api/chat", {
+        method: "POST",
+        headers: requestHeaders(crypto.randomUUID()),
+        signal: signal ? AbortSignal.any([signal, limit]) : limit,
+        body: JSON.stringify({
+          ...turn,
+          ...(loose ? { people: chosenPeople } : {}),
+        } satisfies ChatRequest),
+      });
+    } catch (cause) {
+      if (cause instanceof ApiError) {
+        if (cause.status === 401) fail(cause);
+        throw cause;
+      }
+      throw new Error("No se pudo conectar. Inténtalo de nuevo.");
+    }
+  }
+  /** What was read from many files goes after what was already there. */
+  async function addFound(
+    found: ChatExpense[],
+    told: ChatReply["group"],
+    text: string,
+  ) {
+    if (!session) return;
+    let known = session;
+    let expenses = found;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      if (told && expenses.length)
+        ({ known, expenses } = await applyGroup(told, expenses));
+      setNote({ text });
+      if (!expenses.length) return;
+      const counted = !!told && (told.total !== null || told.names.length > 0);
+      setRows((current) => {
+        const before = current.filter(
+          (row) => completed.has(row.id) || started(row),
+        );
+        const start = Math.max(0, ...before.map((row) => row.sourceRow)) + 1;
+        return [
+          ...before,
+          ...expenses.map((item, index) =>
+            chatExpense(
+              known,
+              item,
+              start + index,
+              loose,
+              counted || before.some((row) => row.told.people),
+            ),
+          ),
+        ];
+      });
+      setSourceType(job?.sourceType ?? "manual");
+      setDirty(true);
+    } catch (cause) {
+      fail(cause);
+      throw cause instanceof ApiError
+        ? cause
+        : new Error("No se pudo conectar. Inténtalo de nuevo.");
+    } finally {
+      setBusy(false);
+    }
+  }
   /** The model only fills this form: saving still needs Agregar and Confirmar. */
   async function sendChat(turn: Omit<ChatRequest, "drafts">) {
     if (!session || locked || adjusting) throw new Error("Espera un momento.");
@@ -691,16 +776,11 @@ export default function ImportWorkspace({
     setError("");
     setMessage("");
     try {
-      const reply = await api<ChatReply>("/api/chat", {
-        method: "POST",
-        headers: requestHeaders(crypto.randomUUID()),
-        signal: AbortSignal.timeout(62000),
-        body: JSON.stringify({
-          ...turn,
-          ...(loose ? { people: chosenPeople } : {}),
-          drafts: drafts.map((row) => chatDraft(row, session)),
-        } satisfies ChatRequest),
+      const reply = await askChat({
+        ...turn,
+        drafts: drafts.map((row) => chatDraft(row, session)),
       });
+      if (reply.readAgain?.length) return reply;
       let known = session;
       let expenses = reply.expenses;
       if (reply.group && expenses.length)
@@ -711,6 +791,7 @@ export default function ImportWorkspace({
         const counted =
           !!reply.group &&
           (reply.group.total !== null || reply.group.names.length > 0);
+        const taken = new Set<string>();
         const next = expenses.map((item, index) => {
           const row = chatExpense(
             known,
@@ -719,13 +800,24 @@ export default function ImportWorkspace({
             loose,
             counted || drafts.some((draft) => draft.told.people),
           );
-          // The same expenses in the same order keep what was confirmed.
+          // The same expenses in the same order keep what was confirmed. If one
+          // was added or removed, the others are told by what they say.
           const old =
-            expenses.length === drafts.length ? drafts[index] : undefined;
+            expenses.length === drafts.length
+              ? drafts[index]
+              : drafts.find(
+                  (draft) =>
+                    !taken.has(draft.id) &&
+                    draft.description === row.description &&
+                    draft.spentOn === row.spentOn &&
+                    draft.amountMinor === row.amountMinor,
+                );
+          if (old) taken.add(old.id);
           return old
             ? {
                 ...row,
                 id: old.id,
+                apart: old.apart,
                 told: {
                   ...row.told,
                   payer:
@@ -751,11 +843,9 @@ export default function ImportWorkspace({
       }
       return reply;
     } catch (cause) {
-      if (cause instanceof ApiError) {
-        if (cause.status === 401) fail(cause);
-        throw cause;
-      }
-      throw new Error("No se pudo conectar. Inténtalo de nuevo.");
+      throw cause instanceof Error && !(cause instanceof TypeError)
+        ? cause
+        : new Error("No se pudo conectar. Inténtalo de nuevo.");
     } finally {
       setBusy(false);
     }
@@ -1004,6 +1094,11 @@ export default function ImportWorkspace({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    // They were asked about already: only the answer is sent.
+    const sendable = (row: EditableRow) => {
+      const value = payload(row, session);
+      return saidApart(row, rows) ? { ...value, keepBoth: true } : value;
+    };
     setBusy(true);
     setError("");
     setMessage("");
@@ -1014,7 +1109,7 @@ export default function ImportWorkspace({
             id: job.id,
             expectedVersion: job.version,
             rows: rows.map((row) => {
-              const value = payload(row, session);
+              const value = sendable(row);
               return !needsAcknowledgement(row) && row.selected
                 ? { ...value, reviewed: true }
                 : value;
@@ -1024,17 +1119,45 @@ export default function ImportWorkspace({
             operation: "create",
             sourceType,
             rows: rows.map((row) => {
-              const value = payload(row, session);
+              const value = sendable(row);
               return !needsAcknowledgement(row) && row.selected
                 ? { ...value, reviewed: true }
                 : value;
             }),
           };
-      const response = await api<{ job: ImportJob }>("/api/imports", {
-        method: "POST",
-        headers: requestHeaders(crypto.randomUUID()),
-        body: JSON.stringify(command),
-      });
+      const send = (body: object) =>
+        api<{ job: ImportJob }>("/api/imports", {
+          method: "POST",
+          headers: requestHeaders(crypto.randomUUID()),
+          body: JSON.stringify(body),
+        });
+      let response = await send(command);
+      // The draft notices the look-alikes that were already told apart.
+      const answered = (row: ImportJob["rows"][number]) =>
+        row.selected &&
+        !row.reviewed &&
+        row.keepBoth &&
+        !row.duplicateExpenseIds.length &&
+        row.warnings.includes("DUPLICATE_IN_BATCH") &&
+        !needsAcknowledgement({
+          ...row,
+          warnings: row.warnings.filter(
+            (code) => code !== "DUPLICATE_IN_BATCH",
+          ),
+        }) &&
+        rows.some((own) => own.id === row.id && saidApart(own, rows));
+      if (response.job.rows.some(answered)) {
+        // If the connection fails now, the draft already exists.
+        acceptJob(response.job);
+        response = await send({
+          operation: "save",
+          id: response.job.id,
+          expectedVersion: response.job.version,
+          rows: response.job.rows.map((row) =>
+            answered(row) ? { ...row, reviewed: true } : row,
+          ),
+        });
+      }
       acceptJob(response.job);
       const ready = response.job.rows.filter(
         (r) =>
@@ -1218,7 +1341,8 @@ export default function ImportWorkspace({
     </button>
   );
   /** The guided steps are under way: what was chosen before moves aside. */
-  const guiding = method === "ai" && open && drafts.length > 0;
+  const guiding =
+    method === "ai" && open && (drafts.length > 0 || stage !== "");
   const aside = !guiding || choosing;
   const counter = (question?: string) =>
     account ? (
@@ -1482,6 +1606,10 @@ export default function ImportWorkspace({
                   disabled={locked}
                   waiting={adjusting}
                   onSend={sendChat}
+                  onRead={askChat}
+                  onFound={addFound}
+                  onStage={setStage}
+                  onClose={() => void requestClose(true)}
                   onTemplate={readTemplate}
                 >
                   {drafts.length ? (

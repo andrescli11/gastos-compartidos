@@ -31,7 +31,7 @@ No se admiten inicialmente PDF, archivos protegidos, contenido activo ni integra
 
 En archivos tabulares se conservan coordenadas de hoja, fila y columna y el texto literal. Se permite elegir hoja, encabezado, separador, codificación y formatos cuando sean ambiguos. La previsualización informa hojas, filas, columnas o celdas omitidas y marca fórmulas que no tengan un valor almacenado. Si en el futuro se exporta CSV, se neutraliza la inyección de fórmulas.
 
-Límites iniciales: 10 archivos por importación, 15 MB por archivo, 25 megapíxeles por imagen, 2.000 filas por libro, 200 candidatos por importación, 20 importaciones por participante al día y 2 trabajos de IA concurrentes por participante. Son configurables, pero un cambio exige pruebas de carga y coste.
+Límites iniciales: 10 archivos por importación, 15 MB por archivo, 25 megapíxeles por imagen, 2.000 filas por libro, 200 candidatos por importación, 200 registros por participante y espacio al día (ADR049) y 2 trabajos de IA concurrentes por participante. Son configurables, pero un cambio exige pruebas de carga y coste.
 
 ## 5. Extracción
 

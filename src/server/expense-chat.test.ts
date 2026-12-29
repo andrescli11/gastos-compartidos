@@ -1122,4 +1122,78 @@ describe("chat de gastos", () => {
     ).toThrow(/3 MB/);
     expect(() => parseChatRequest({ ...turn(), extra: 1 })).toThrow();
   });
+
+  it("lee una parte de los archivos y dice de cuáles sale cada gasto", async () => {
+    const data = Buffer.from("Taxi;10").toString("base64");
+    const file = (n: number) => ({
+      n,
+      name: `n${n}.csv`,
+      kind: "text" as const,
+      data,
+    });
+    const { calls, options } = provider(() =>
+      answer({
+        reply: "Listo.",
+        left_out: "No registré un abono.",
+        expenses: [{ ...item, files: [7, 5, 7, 99] }, item],
+      }),
+    );
+    const result = await answerChat(
+      turn({ files: [file(5), file(7)], reading: "part" }),
+      context,
+      options,
+    );
+    expect(result.reply).toBe("No registré un abono.");
+    // A number that was not attached does not count.
+    expect(result.expenses.map((expense) => expense.files)).toEqual([
+      [5, 7],
+      undefined,
+    ]);
+    const body = String(calls[0].init.body);
+    expect(body).toContain('Archivo 7: \\"n7.csv\\"');
+    expect(body).toContain("left_out");
+    expect(body).not.toContain("read_again");
+  });
+
+  it("de los ya leídos solo envía el nombre y puede pedir uno otra vez", async () => {
+    const { calls, options } = provider(() =>
+      answer({ reply: "Lo reviso", read_again: [2, 9], expenses: [] }),
+    );
+    const drafts = [
+      {
+        description: "Cena",
+        spentOn: "2026-12-26",
+        amount: "96.50",
+        currency: "PEN" as const,
+        payerId: ana,
+        items: [],
+        byItem: false,
+        parts: [],
+        told: { payer: true, split: true },
+        warnings: [],
+        files: [2],
+      },
+    ];
+    const result = await answerChat(
+      turn({ drafts, earlier: [{ n: 2, name: "boleta.jpg" }] }),
+      context,
+      options,
+    );
+    expect(result.readAgain).toEqual([2]);
+    const body = String(calls[0].init.body);
+    expect(body).toContain("boleta.jpg");
+    expect(body).toContain("read_again");
+  });
+
+  it("limita los archivos ya leídos y la forma de leer", () => {
+    const earlier = Array.from({ length: 201 }, (_, n) => ({
+      n: n + 1,
+      name: "a",
+    }));
+    expect(() => parseChatRequest({ ...turn(), earlier })).toThrow();
+    expect(() => parseChatRequest({ ...turn(), reading: "otra" })).toThrow();
+    expect(
+      parseChatRequest({ ...turn(), earlier: earlier.slice(1) }).earlier,
+    ).toHaveLength(200);
+  });
 });

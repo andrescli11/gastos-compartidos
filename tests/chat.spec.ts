@@ -41,9 +41,13 @@ const lunch: ChatReply["expenses"][number] = {
 };
 const choose = (page: Page, name: "Manual" | "Asistente IA") =>
   page.getByRole("button", { name: new RegExp(`^${name}`) }).click();
+type Answer = ChatReply | { status: number; error: string };
 async function open(
   page: Page,
-  replies: (ChatReply | { status: number; error: string })[],
+  replies:
+    | Answer[]
+    /** For several requests at once, whose order does not matter. */
+    | ((turn: ChatRequest) => Answer | Promise<Answer>),
   enabled = true,
   members: object = session,
 ) {
@@ -51,10 +55,12 @@ async function open(
   const commands: Record<string, never>[] = [];
   let rows: { id: string }[] = [];
   await page.route("**/api/session", (r) => r.fulfill({ json: members }));
-  await page.route("**/api/chat", (r) => {
+  await page.route("**/api/chat", async (r) => {
     if (r.request().method() === "GET") return r.fulfill({ json: { enabled } });
-    turns.push(r.request().postDataJSON());
-    const reply = replies.shift()!;
+    const turn = r.request().postDataJSON() as ChatRequest;
+    turns.push(turn);
+    const reply =
+      typeof replies === "function" ? await replies(turn) : replies.shift()!;
     return "status" in reply
       ? r.fulfill({ status: reply.status, json: { error: reply.error } })
       : r.fulfill({ json: reply });
@@ -416,11 +422,12 @@ test("varios gastos: completa el que falta y agrega todos", async ({
   expect((commands[0] as unknown as { rows: unknown[] }).rows).toHaveLength(2);
 });
 
-test("adjunta una foto reducida y un archivo, y los conserva en la conversación", async ({
+test("adjunta una foto reducida y un archivo, y no los vuelve a enviar", async ({
   page,
 }) => {
   const { turns } = await open(page, [
-    { reply: "Uno", expenses: [taxi] },
+    { reply: "Uno", expenses: [{ ...taxi, files: [2] }] },
+    { reply: "", expenses: [], readAgain: [2] },
     { reply: "Dos", expenses: [taxi] },
   ]);
   await accept(page);
@@ -436,10 +443,10 @@ test("adjunta una foto reducida y un archivo, y los conserva en la conversación
       buffer: Buffer.from("Taxi;80"),
     },
   ]);
-  await expect(page.getByLabel("Archivos adjuntos")).toContainText(
-    "gastos.csv",
-  );
-  await page.getByRole("button", { name: "Enviar", exact: true }).click();
+  await expect(
+    page.getByLabel("Archivos adjuntos").getByRole("listitem"),
+  ).toHaveCount(2);
+  await press(page, "Leer los 2 archivos");
   await expect(page.getByText("Uno", { exact: false }).last()).toBeVisible();
   expect(turns[0].messages[0].text).toContain("yacolino.png, gastos.csv");
   const [photo, csv] = turns[0].files;
@@ -448,9 +455,20 @@ test("adjunta una foto reducida y un archivo, y los conserva en la conversación
   );
   expect(csv).toMatchObject({ kind: "text" });
   expect(Buffer.from(csv.data, "base64").toString()).toBe("Taxi;80");
-  await say(page, "Quita el segundo");
-  await expect.poll(() => turns.length).toBe(2);
-  expect(turns[1].files).toHaveLength(2);
+  await say(page, "¿Qué hora dice el archivo?");
+  await expect.poll(() => turns.length).toBe(3);
+  // Only names, until the assistant needs to see one again.
+  expect(turns[1].files).toHaveLength(0);
+  expect(turns[1].earlier).toEqual([
+    { n: 1, name: "yacolino.png" },
+    { n: 2, name: "gastos.csv" },
+  ]);
+  expect(turns[1].drafts[0].files).toEqual([2]);
+  expect(turns[2].files).toMatchObject([{ n: 2, name: "gastos.csv" }]);
+  expect(turns[2].earlier).toEqual([{ n: 1, name: "yacolino.png" }]);
+  await expect(
+    page.getByText(/(^|: )Dos$/).filter({ visible: true }),
+  ).toBeVisible();
   await page.getByLabel("Adjuntar fotos o archivos").setInputFiles({
     name: "malo.png",
     mimeType: "image/png",
