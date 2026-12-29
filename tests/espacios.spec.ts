@@ -243,6 +243,8 @@ test("crear un espacio incluye contactos y abre el libro nuevo", async ({
   await page.getByRole("button", { name: "+ Crear espacio" }).click();
   await page.getByLabel("Nombre", { exact: true }).fill("Oficina");
   await page.getByLabel("Zoé", { exact: true }).check();
+  // Between two people there is nothing to net.
+  await expect(page.getByLabel(/^Consolidado/)).toHaveCount(0);
   await page.getByRole("button", { name: "+ Nuevo contacto" }).click();
   await page.getByLabel("Nombre y apellido").fill("Íñigo Sol");
   await page.getByLabel("Celular (opcional)").fill("900000103");
@@ -1175,12 +1177,12 @@ test("el detalle del mes muestra cada gasto con su espacio, mi parte y su repart
         return { top: Math.round(top), bottom: Math.round(bottom) };
       }),
     );
-  expect(boxes).toHaveLength(5);
+  expect(boxes).toHaveLength(6);
   if (test.info().project.name === "desktop")
     for (const box of boxes) expect(box).toEqual(boxes[0]);
   else {
     expect(boxes[1]).toEqual(boxes[2]);
-    expect(boxes[3]).toEqual(boxes[4]);
+    expect(boxes[4]).toEqual(boxes[5]);
   }
   expect(
     await page.evaluate(

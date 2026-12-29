@@ -112,7 +112,7 @@ test("el encabezado reúne identidad y acciones accesibles según el rol", async
   }
 });
 
-test("los filtros del home usan una fecha exacta y permiten restaurar todos los gastos", async ({
+test("los filtros del home usan un rango de fechas y permiten restaurar todos los gastos", async ({
   page,
 }) => {
   await mockSession(page);
@@ -137,10 +137,9 @@ test("los filtros del home usan una fecha exacta y permiten restaurar todos los 
     "Buscar por descripción",
   );
   await expect(page.getByLabel("Pagador", { exact: true })).toBeVisible();
-  const date = page.getByLabel("Fecha", { exact: true });
+  const date = page.getByLabel("Desde", { exact: true });
+  const until = page.getByLabel("Hasta", { exact: true });
   await expect(date).toBeVisible();
-  for (const obsolete of ["Desde", "Hasta"])
-    await expect(page.getByLabel(obsolete, { exact: true })).toHaveCount(0);
   const money = page.getByLabel("Moneda", { exact: true });
   await money.selectOption("USD");
   await expect(
@@ -173,6 +172,22 @@ test("los filtros del home usan una fecha exacta y permiten restaurar todos los 
   await expect(
     page.getByRole("heading", { name: "Taxi fixture", exact: true }),
   ).toBeVisible();
+  // Both ends count as one filter and are included.
+  await until.fill("2026-01-02");
+  await expect(filterToggle).toContainText("Filtros activos: 1");
+  await expect(
+    page.getByRole("heading", { name: "Taxi fixture", exact: true }),
+  ).toBeVisible();
+  await date.fill("2026-01-01");
+  await expect(
+    page.getByRole("heading", { name: "Cena fixture", exact: true }),
+  ).toBeVisible();
+  await date.fill("");
+  await until.fill("2026-01-01");
+  await expect(
+    page.getByRole("heading", { name: "Taxi fixture", exact: true }),
+  ).toHaveCount(0);
+  await until.fill("");
   await date.fill("2026-01-03");
   await expect(
     page.getByText("No hay gastos con estos filtros.", { exact: true }),
@@ -841,7 +856,11 @@ test("editar permite escribir importes personalizados y exige un reparto exacto"
   const first = page.getByLabel("Parte de Fixture A", { exact: true });
   const second = page.getByLabel("Parte de Fixture B", { exact: true });
   const review = page.getByRole("button", { name: "Revisar antes de guardar" });
-  await expect(mode).toHaveValue("custom");
+  // Equal parts open as such, not as amounts somebody typed.
+  await expect(mode).toHaveValue("equal");
+  await expect(first).toHaveValue("5.00");
+  await expect(first).not.toBeEditable();
+  await mode.selectOption("custom");
   await expect(first).toBeEditable();
   const box = await first.boundingBox();
   expect(box!.width).toBeGreaterThanOrEqual(112);
@@ -950,6 +969,7 @@ test("siete importes personalizados caben y se editan en una pantalla de 320 px"
   );
   await page.goto("/gastos");
   await page.getByRole("button", { name: "Editar", exact: true }).click();
+  await page.getByLabel("Tipo de reparto").selectOption("custom");
   for (const person of participants) {
     const input = page.getByLabel(`Parte de ${person.displayName}`, {
       exact: true,
@@ -1041,4 +1061,29 @@ test("un gasto con ítems muestra quién paga cada uno y se corrige al editar", 
       { name: "Chicha", amountMinor: "600" },
     ],
   });
+});
+
+test("un reparto desigual se abre como personalizado, con sus importes", async ({
+  page,
+}) => {
+  await mockSession(page);
+  await page.route("**/api/expenses", (route) =>
+    route.fulfill({
+      json: {
+        expenses: [
+          {
+            ...expense,
+            splits: [
+              { participantId: a, amountMinor: "499" },
+              { participantId: b, amountMinor: "501" },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/gastos");
+  await page.getByRole("button", { name: "Editar", exact: true }).click();
+  await expect(page.getByLabel("Tipo de reparto")).toHaveValue("custom");
+  await expect(page.getByLabel("Parte de Fixture A")).toHaveValue("4.99");
 });

@@ -826,3 +826,57 @@ test("los saldos personales quedan al final por moneda y omiten monedas sin pend
     .click();
   await expect(footer).toHaveCount(0);
 });
+
+test("la consolidación aparece en un espacio desde la tercera persona", async ({
+  page,
+}) => {
+  const id = "20000000-0000-4000-8000-000000000071";
+  let count = 2;
+  await page.route("**/api/spaces?**", (route) =>
+    route.fulfill({
+      json: {
+        dashboard: {
+          account: { name: "Ana", isAdmin: false },
+          spaces: [
+            {
+              id,
+              name: "Casa",
+              kind: "shared",
+              role: "creator",
+              balanceType: "pair",
+            },
+          ],
+          balances: [],
+        },
+        csrfToken: csrf,
+      },
+    }),
+  );
+  await page.route("**/api/session**", (route) =>
+    route.fulfill({
+      json: { ...session, participants: participants.slice(0, count) },
+    }),
+  );
+  await page.route("**/api/payments**", (route) => {
+    const value = snapshot();
+    value.context.participants = value.context.participants.slice(0, count);
+    return route.fulfill({ json: value });
+  });
+  // Not even by its address.
+  await page.goto(`/espacios/${id}/pagos?vista=consolidado&moneda=PEN`);
+  await expect(page.locator(".settlement-pair-list")).toBeVisible();
+  const views = page.getByRole("navigation", { name: "Vistas de saldos" });
+  const type = page.getByRole("button", {
+    name: "Cambiar tipo de liquidación",
+  });
+  await expect(views).toHaveCount(0);
+  await expect(type).toHaveCount(0);
+  await expect(page.getByText("Consolidado")).toHaveCount(0);
+  count = 3;
+  await page.goto(`/espacios/${id}/pagos`);
+  await expect(
+    views.getByRole("button", { name: "Consolidado" }),
+  ).toBeVisible();
+  await type.click();
+  await expect(page.getByLabel(/^Consolidado/)).toBeVisible();
+});

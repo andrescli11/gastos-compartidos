@@ -446,6 +446,8 @@ export default function SpacesHome() {
   const [contacts, setContacts] = useState<Choice[] | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
   const [type, setType] = useState<BalanceType>("pair");
+  /** With the creator, more than two: only then there is something to net. */
+  const canNet = chosen.length > 1;
   const guards = useNavigationGuards();
   const { canLeave } = guards;
 
@@ -582,7 +584,7 @@ export default function SpacesHome() {
         operation: "create",
         name: fields.get("name"),
         people: chosen,
-        type,
+        type: canNet ? type : "pair",
       });
       if (data)
         try {
@@ -826,14 +828,16 @@ export default function SpacesHome() {
                 ) : error ? null : (
                   <p role="status">Cargando contactos…</p>
                 )}
-                <BalanceTypeChoice
-                  value={type}
-                  disabled={busy}
-                  onChange={(value) => {
-                    requestKey.current = null;
-                    setType(value);
-                  }}
-                />
+                {canNet ? (
+                  <BalanceTypeChoice
+                    value={type}
+                    disabled={busy}
+                    onChange={(value) => {
+                      requestKey.current = null;
+                      setType(value);
+                    }}
+                  />
+                ) : null}
                 <button className={styles.primary} disabled={busy}>
                   Crear espacio
                 </button>

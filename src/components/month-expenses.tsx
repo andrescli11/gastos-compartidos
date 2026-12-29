@@ -12,6 +12,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { formatMoney, shareOf, type Currency } from "@/domain/money";
 import type { ExpenseRecord } from "@/server/expense-repository";
 import { SavedItems } from "./expense-items";
+import { anyDate, DateRangeFields, inRange } from "./date-range";
 import MonthSelect from "./month-select";
 import { MovedNote, useMove } from "./move-expenses";
 import { PartNote, PayButton, PayingNote, usePayFor } from "./pay-for";
@@ -34,6 +35,11 @@ const plain = (text: string) =>
 const day = (value: string) => value.split("-").reverse().join("/");
 const share = (e: MonthExpense) => shareOf(e, e.me);
 
+function monthEnd(month: string) {
+  const [year, number] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, number, 0)).toISOString().slice(0, 10);
+}
+
 /** Everything the user took part in during a month, whatever its space. */
 export default function MonthExpenses({ initial }: { initial?: string }) {
   const [month, setMonth] = useState(initial ?? currentMonth);
@@ -43,7 +49,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
   const [search, setSearch] = useState("");
   const [space, setSpace] = useState("");
   const [payer, setPayer] = useState("");
-  const [date, setDate] = useState("");
+  const [dates, setDates] = useState(anyDate);
   const [money, setMoney] = useState("");
   const [csrfToken, setCsrfToken] = useState("");
   const latest = useRef(month);
@@ -100,7 +106,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
     setError("");
     setSpace("");
     setPayer("");
-    setDate("");
+    setDates(anyDate);
     setMoney("");
     window.history.replaceState(null, "", `/detalle?mes=${value}`);
   }
@@ -114,10 +120,12 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
       plain(e.description).includes(plain(search.trim())) &&
       (!space || e.spaceId === space) &&
       (!payer || e.names[e.payerId] === payer) &&
-      (!date || e.spentOn === date) &&
+      inRange(e.spentOn, dates) &&
       (!money || e.currency === money),
   );
-  const filters = [search, space, payer, date, money].filter(Boolean).length;
+  const filters = [search, space, payer, dates.from || dates.to, money].filter(
+    Boolean,
+  ).length;
   const allOpen = shown.length > 0 && shown.every((e) => open.has(e.id));
   function toggle(list: MonthExpense[], show: boolean) {
     setOpen((current) => {
@@ -339,14 +347,12 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                 <option value="USD">Dólares (US$)</option>
               </select>
             </label>
-            <label>
-              Fecha
-              <input
-                type="date"
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-              />
-            </label>
+            <DateRangeFields
+              value={dates}
+              min={`${month}-01`}
+              max={monthEnd(month)}
+              onChange={setDates}
+            />
           </div>
         </details>
         <div className="month-choice">

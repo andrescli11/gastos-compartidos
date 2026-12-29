@@ -67,6 +67,7 @@ psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261231000000_paid_for_others.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261231000001_move_expenses.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261231000002_daily_records.sql"
+psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261231000003_netting_from_three.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/spaces.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/guests.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/review-fixes.sql"

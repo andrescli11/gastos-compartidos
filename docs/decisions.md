@@ -402,6 +402,8 @@ Se llama «Organizador» para no confundirlo con la cuenta «Administrador», qu
 
 **Decisión del propietario:** cada espacio compartido se liquida «Por persona» (predeterminado) o «Consolidado». Se elige al crearlo; después lo cambia solo su creador. Adiós Yacolino usa Consolidado, porque el grupo se pagó así.
 
+**Desde 3 participantes (decisión del propietario):** entre dos personas no hay con quién compensar y ambos tipos dan el mismo resultado. Con dos, no se ofrece elegir el tipo ni la vista «Consolidado», al crear el espacio ni en Saldos; aparecen al sumar a la tercera persona. Se cuentan participantes, no accesos. PostgreSQL lo exige (`20261231000003_netting_from_three.sql`). La app anterior funciona con esa migración, pero mostraría un error al elegir Consolidado con dos.
+
 **Inicio:** de un espacio consolidado aparecen solo las transferencias que resultan de compensar todo, las mismas que propone su vista «Consolidado», y llevan a ella. Si el neto de alguien es cero, no aparece nada. No se suman con lo que se debe por persona en otros espacios, ni entran en la liquidación conjunta de ADR033: ahí se cobraría una deuda ya compensada.
 
 **Dentro del espacio:** se abre en la vista de su tipo. «Por persona» sigue disponible para ver de qué gastos viene cada monto.

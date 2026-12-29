@@ -1,4 +1,5 @@
 "use client";
+import { anyDate, DateRangeFields, inRange } from "./date-range";
 import { unnamed } from "./loose-people";
 import ExpenseWindow from "./expense-window";
 import styles from "./expense-entry.module.css";
@@ -104,14 +105,36 @@ const decimal = (value: string) => {
   return `${n / 100n}.${(n % 100n).toString().padStart(2, "0")}`;
 };
 type SplitMode = "equal" | "custom" | "items";
+function sharedEqually({
+  amountMinor,
+  payerId,
+  splits,
+}: Pick<ExpenseRecord, "splits" | "amountMinor" | "payerId">) {
+  try {
+    const equal = new Map(
+      equalSplit(
+        BigInt(amountMinor),
+        splits.map((part) => part.participantId),
+        payerId,
+      ).map((part) => [part.participantId, part.amountMinor]),
+    );
+    return splits.every(
+      (part) => equal.get(part.participantId) === BigInt(part.amountMinor),
+    );
+  } catch {
+    return false;
+  }
+}
 /** How a saved expense was shared, as its form shows it. */
 function modeOf(
-  expense: Pick<ExpenseRecord, "items" | "splits">,
+  expense: Pick<ExpenseRecord, "items" | "splits" | "amountMinor" | "payerId">,
   alone: boolean,
 ): SplitMode {
   if (alone) return "equal";
   const own = expense.items?.filter((item) => item.participantIds.length);
-  if (!own?.length) return "custom";
+  // Only the amounts are saved. Equal ones open as equal when that keeps them
+  // to the cent; older roundings stay as they were typed.
+  if (!own?.length) return sharedEqually(expense) ? "equal" : "custom";
   return own.some((item) => item.participantIds.length < expense.splits.length)
     ? "items"
     : "equal";
@@ -177,7 +200,7 @@ export default function ExpenseWorkspace({
   const [keepDuplicate, setKeepDuplicate] = useState(false);
   const [search, setSearch] = useState(""),
     [filterPayer, setFilterPayer] = useState(""),
-    [filterDate, setFilterDate] = useState(""),
+    [filterDates, setFilterDates] = useState(anyDate),
     [filterMoney, setFilterMoney] = useState("");
   const [expandedExpenses, setExpandedExpenses] = useState<Set<string>>(
     () => new Set(),
@@ -684,6 +707,12 @@ export default function ExpenseWorkspace({
             normalized(e.description) === normalized(review.description),
         )
       : [];
+  const activeFilters = [
+    search,
+    filterPayer,
+    filterDates.from || filterDates.to,
+    filterMoney,
+  ].filter(Boolean).length;
   const filtered = expenses.filter(
     (e) =>
       (!search ||
@@ -691,7 +720,7 @@ export default function ExpenseWorkspace({
           .toLocaleLowerCase("es")
           .includes(search.toLocaleLowerCase("es"))) &&
       (!filterPayer || e.payerId === filterPayer) &&
-      (!filterDate || e.spentOn === filterDate) &&
+      inRange(e.spentOn, filterDates) &&
       (!filterMoney || e.currency === filterMoney),
   );
   const allRepartosOpen =
@@ -1413,13 +1442,10 @@ export default function ExpenseWorkspace({
         <details className="home-filter-panel">
           <summary aria-label="Buscar y filtrar" title="Buscar y filtrar">
             <FunnelIcon size={21} aria-hidden="true" />
-            {search || filterPayer || filterDate || filterMoney ? (
+            {activeFilters ? (
               <span className="home-filter-count">
                 <span className="sr-only">Filtros activos: </span>
-                {
-                  [search, filterPayer, filterDate, filterMoney].filter(Boolean)
-                    .length
-                }
+                {activeFilters}
               </span>
             ) : null}
           </summary>
@@ -1459,14 +1485,7 @@ export default function ExpenseWorkspace({
                 <option value="USD">Dólares (US$)</option>
               </select>
             </label>
-            <label>
-              Fecha
-              <input
-                type="date"
-                value={filterDate}
-                onChange={(e) => setFilterDate(e.target.value)}
-              />
-            </label>
+            <DateRangeFields value={filterDates} onChange={setFilterDates} />
           </div>
         </details>
         {!expenses.length ? (
