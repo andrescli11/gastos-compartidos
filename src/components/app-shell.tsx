@@ -21,6 +21,8 @@ type Account = {
 export default function AppShell(props: {
   /** As wide as the tables of expenses. */
   wide?: boolean;
+  /** Only where expenses are seen: the other pages have their own action. */
+  canAdd?: boolean;
   children: ReactNode;
 }) {
   const guards = useNavigationGuards();
@@ -44,6 +46,7 @@ export function AppFrame({
   guards,
   home = false,
   wide = false,
+  canAdd = false,
   onOpen,
   onSaved,
   children,
@@ -52,6 +55,7 @@ export function AppFrame({
   guards: ReturnType<typeof useNavigationGuards>;
   home?: boolean;
   wide?: boolean;
+  canAdd?: boolean;
   onOpen?: () => void;
   /** Tells that it was saved, instead of the notice under the header. */
   onSaved?: () => void;
@@ -76,7 +80,7 @@ export function AppFrame({
     [revision, register],
   );
   useEffect(() => {
-    if (!account) return;
+    if (!account || !canAdd) return;
     let active = true;
     // A confirmation interrupted here is checked again after reloading.
     void (async () => {
@@ -95,7 +99,7 @@ export function AppFrame({
     return () => {
       active = false;
     };
-  }, [account]);
+  }, [account, canAdd]);
   function close() {
     setEntry(null);
     requestAnimationFrame(() => trigger.current?.focus());
@@ -152,27 +156,29 @@ export function AppFrame({
                 canLeave={canLeave}
                 onLogout={() => void logout()}
               />
-              <button
-                ref={trigger}
-                className={`${styles.primary} ${styles.addExpense}`}
-                disabled={!data.spaces.length || leaving}
-                onClick={() => {
-                  if (!canLeave()) return;
-                  setMessage("");
-                  setError("");
-                  onOpen?.();
-                  // Pinning a shared space does not change where it starts.
-                  setEntry({
-                    space: (
-                      data.spaces.find((item) => item.kind === "personal") ??
-                      data.spaces[0]
-                    ).id,
-                  });
-                }}
-              >
-                <PlusIcon size={19} weight="bold" aria-hidden="true" /> Ingresar
-                gasto
-              </button>
+              {canAdd ? (
+                <button
+                  ref={trigger}
+                  className={`${styles.primary} ${styles.addExpense}`}
+                  disabled={!data.spaces.length || leaving}
+                  onClick={() => {
+                    if (!canLeave()) return;
+                    setMessage("");
+                    setError("");
+                    onOpen?.();
+                    // Pinning a shared space does not change where it starts.
+                    setEntry({
+                      space: (
+                        data.spaces.find((item) => item.kind === "personal") ??
+                        data.spaces[0]
+                      ).id,
+                    });
+                  }}
+                >
+                  <PlusIcon size={19} weight="bold" aria-hidden="true" />{" "}
+                  Ingresar gasto
+                </button>
+              ) : null}
             </div>
           )}
         </div>

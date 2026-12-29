@@ -142,6 +142,9 @@ for (const [path, title] of [
       ),
     ).toBe(true);
     const add = header.getByRole("button", { name: "Ingresar gasto" });
+    // Only where expenses are seen; the others keep their own main action.
+    if (path !== "/" && !path.startsWith("/detalle"))
+      return void (await expect(add).toHaveCount(0));
     await add.click();
     const entry = page.getByRole("dialog", { name: "Ingresar gasto" });
     await expect(entry).toBeVisible();
@@ -174,8 +177,6 @@ test("el header no saca de una configuración en revisión", async ({ page }) =>
   await page.getByRole("button", { name: "Revisar configuración" }).click();
   const header = page.getByRole("banner");
   await header.getByRole("link", { name: "Gastos compartidos" }).click();
-  await header.getByRole("button", { name: "Ingresar gasto" }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("main").getByRole("alert")).toContainText(
     "Termina la revisión",
   );

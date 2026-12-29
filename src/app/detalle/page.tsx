@@ -7,7 +7,7 @@ export default async function MonthPage({
 }) {
   const { mes } = await searchParams;
   return (
-    <AppShell wide>
+    <AppShell wide canAdd>
       <MonthExpenses
         initial={
           typeof mes === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(mes)

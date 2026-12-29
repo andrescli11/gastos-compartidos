@@ -656,6 +656,7 @@ export default function SpacesHome() {
   return (
     <AppFrame
       home
+      canAdd
       account={state}
       guards={guards}
       onOpen={() => {
