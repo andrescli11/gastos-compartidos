@@ -19,6 +19,7 @@ import ExpenseRow, {
   editable,
   equalParts,
   guided,
+  itemsGap,
   kept,
   manualExpense,
   needsAcknowledgement,
@@ -27,15 +28,18 @@ import ExpenseRow, {
   payload,
   recalculate,
   rowErrors,
+  savedItems,
   splitText,
   started,
   type EditableRow,
   type Session,
 } from "./expense-row";
+import { nameOf, useHints } from "./expense-details";
 import ExpenseGuide from "./expense-guide";
 import LoosePeople, { unnamed } from "./loose-people";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import { parseCsv, CSV_LIMITS, CsvError, type CsvTable } from "@/domain/csv";
+import { mainPayer, payerNames, payersProblem, whoPaid } from "@/domain/payers";
 import {
   CHAT_LIMITS,
   placePeople,
@@ -52,7 +56,11 @@ import {
   rememberPending,
   type PendingOperation,
 } from "@/domain/pending-operation";
+import type { InviteMode } from "@/domain/invite";
 import type { ImportJob } from "@/server/import-contract";
+import InviteOptions, { InviteOffer } from "./invite-options";
+import { usersApi } from "./users-client";
+import split from "./reparto.module.css";
 import styles from "./expense-entry.module.css";
 
 type Method = "manual" | "ai";
@@ -62,6 +70,11 @@ export type EntryCarry = {
   rows: Pick<
     EditableRow,
     | "description"
+    | "what"
+    | "place"
+    | "placeFound"
+    | "noPlace"
+    | "bank"
     | "spentOn"
     | "amountText"
     | "amountMinor"
@@ -69,6 +82,16 @@ export type EntryCarry = {
     | "draftItems"
   >[];
 };
+/** Place and bank data after another message about the same expense. */
+function keepSource(row: EditableRow, old: EditableRow, item: ChatExpense) {
+  const bank = row.bank ?? old.bank;
+  return item.place
+    ? { bank, placeFound: !!old.placeFound && item.place === old.place }
+    : old.place || old.noPlace
+      ? // It was removed: it is not suggested again.
+        { bank, place: undefined, placeFound: false, noPlace: true }
+      : { bank };
+}
 type ConfirmCommand = {
   operation: "confirm";
   id: string;
@@ -164,10 +187,12 @@ export default function ImportWorkspace({
   const personal = home && !shared;
   const loose = home && shared;
   const chosenPeople = picked.filter((id) => id !== account?.participantId);
-  const session = useMemo(
-    () => (account && home ? taking(account, shared ? picked : []) : account),
-    [account, home, shared, picked],
-  );
+  const hints = useHints();
+  const session = useMemo(() => {
+    const people =
+      account && home ? taking(account, shared ? picked : []) : account;
+    return people && { ...people, hints };
+  }, [account, home, shared, picked, hints]);
   /** The latest group, for changes that wait for the previous one. */
   const group = useRef<string[]>([]);
   const ledger = useRef<Session | null>(null);
@@ -191,6 +216,11 @@ export default function ImportWorkspace({
   const [error, setError] = useState(""),
     [message, setMessage] = useState("");
   const [review, setReview] = useState(false);
+  /** Choosing how the others will say their share. */
+  const [inviting, setInviting] = useState(false);
+  /** Saved, but the invitation was not created yet. */
+  const [keptAsMine, setKeptAsMine] = useState(false);
+  const created = useRef<{ body: string; key: string } | null>(null);
   /** Null until known. */
   const [chat, setChat] = useState<boolean | null>(null);
   const [chosen, setChosen] = useState<Method | null>(carry?.method ?? null);
@@ -247,6 +277,7 @@ export default function ImportWorkspace({
         ...group.current,
         ...value.rows.flatMap((row) => [
           row.payerId,
+          ...(row.payers ?? []).map((one) => one.participantId),
           ...row.splits.map((part) => part.participantId),
         ]),
       ]);
@@ -337,13 +368,13 @@ export default function ImportWorkspace({
   useEffect(() => {
     if (!hasUnsaved && !busy && !uncertain && !review && !reading) return;
     const handler = (event: BeforeUnloadEvent) => {
-      if (leaving.current) return;
+      if (leaving.current || keptAsMine) return;
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [hasUnsaved, busy, uncertain, review, reading]);
+  }, [hasUnsaved, busy, uncertain, review, reading, keptAsMine]);
   useTripNavigationGuard(() => {
     if (reading) {
       chatHandle.current?.stop();
@@ -467,11 +498,21 @@ export default function ImportWorkspace({
           people: part.people.map(now).filter((id) => next.includes(id)),
         });
         const payerId = now(row.payerId);
+        // Without one of them, who paid is asked again.
+        const payers = row.payers?.map((one) => ({
+          ...one,
+          participantId: now(one.participantId),
+        }));
+        const paid = payers?.every((one) => next.includes(one.participantId))
+          ? payers
+          : undefined;
         const changed = {
           ...row,
           draftItems: row.draftItems.map(moved),
           parts: row.parts?.map(moved),
           beneficiaries,
+          payers: paid,
+          told: { ...row.told, payer: row.told.payer && !!paid === !!payers },
           payerId:
             !payerId || next.includes(payerId)
               ? payerId
@@ -493,7 +534,7 @@ export default function ImportWorkspace({
                 beneficiaries,
                 row.amountText,
                 !payerId || next.includes(payerId)
-                  ? payerId
+                  ? mainPayer({ payerId, payers: paid })
                   : (known.participantId ?? ""),
               ),
           reviewed: false,
@@ -529,6 +570,7 @@ export default function ImportWorkspace({
             : {
                 ...row,
                 payerId: me,
+                payers: undefined,
                 beneficiaries: [me],
                 custom: false,
                 customAmounts: {},
@@ -723,7 +765,7 @@ export default function ImportWorkspace({
     text: string,
   ) {
     if (!session) return;
-    let known = session;
+    let known: Session = session;
     let expenses = found;
     setBusy(true);
     setError("");
@@ -731,6 +773,7 @@ export default function ImportWorkspace({
     try {
       if (told && expenses.length)
         ({ known, expenses } = await applyGroup(told, expenses));
+      known = { ...known, hints };
       setNote({ text });
       if (!expenses.length) return;
       const counted = !!told && (told.total !== null || told.names.length > 0);
@@ -781,10 +824,11 @@ export default function ImportWorkspace({
         drafts: drafts.map((row) => chatDraft(row, session)),
       });
       if (reply.readAgain?.length) return reply;
-      let known = session;
+      let known: Session = session;
       let expenses = reply.expenses;
       if (reply.group && expenses.length)
         ({ known, expenses } = await applyGroup(reply.group, expenses));
+      known = { ...known, hints };
       setNote({ text: reply.reply });
       if (drafts.length || expenses.length) {
         const start = Math.max(0, ...saved.map((row) => row.sourceRow)) + 1;
@@ -809,6 +853,7 @@ export default function ImportWorkspace({
                   (draft) =>
                     !taken.has(draft.id) &&
                     draft.description === row.description &&
+                    draft.what === row.what &&
                     draft.spentOn === row.spentOn &&
                     draft.amountMinor === row.amountMinor,
                 );
@@ -817,12 +862,16 @@ export default function ImportWorkspace({
             ? {
                 ...row,
                 id: old.id,
+                ...keepSource(row, old, item),
                 apart: old.apart,
                 told: {
                   ...row.told,
                   payer:
                     row.told.payer ||
-                    (old.told.payer && old.payerId === row.payerId),
+                    (old.told.payer &&
+                      old.payerId === row.payerId &&
+                      JSON.stringify(old.payers) ===
+                        JSON.stringify(row.payers)),
                   split:
                     row.told.split ||
                     (old.told.split &&
@@ -993,6 +1042,11 @@ export default function ImportWorkspace({
         .map(
           ({
             description,
+            what,
+            place,
+            placeFound,
+            noPlace,
+            bank,
             spentOn,
             amountText,
             amountMinor,
@@ -1000,6 +1054,11 @@ export default function ImportWorkspace({
             draftItems,
           }) => ({
             description,
+            what,
+            place,
+            placeFound,
+            noPlace,
+            bank,
             spentOn,
             amountText,
             amountMinor,
@@ -1026,7 +1085,7 @@ export default function ImportWorkspace({
     const without = mine.find(({ part }) => !part);
     if (without) {
       setError(
-        `No tienes una parte en «${without.row.description}». Quítalo o guárdalo completo.`,
+        `No tienes una parte en «${nameOf(without.row, hints)}». Quítalo o guárdalo completo.`,
       );
       return;
     }
@@ -1041,7 +1100,9 @@ export default function ImportWorkspace({
         const next = manualExpense(only, index + 1);
         return {
           ...next,
-          description: `${row.description.trim().slice(0, 229)} (mi parte)`,
+          description: `${nameOf(row, hints).slice(0, 229)} (mi parte)`,
+          place: row.place,
+          bank: row.bank,
           spentOn: row.spentOn,
           amountText: decimal(part!),
           amountMinor: part!,
@@ -1060,7 +1121,7 @@ export default function ImportWorkspace({
     const text = drafts
       .map((row) =>
         [
-          `${row.description} (${row.spentOn}): ${partMoney(row.amountMinor, row.currency)}, pagó ${name(row.payerId)}`,
+          `${nameOf(row, hints)} (${row.spentOn}): ${partMoney(row.amountMinor, row.currency)}, ${whoPaid(row, (id) => name(id) ?? "")}`,
           ...row.splits.map(
             (part) =>
               `${name(part.participantId)}: ${partMoney(part.amountMinor, row.currency)}`,
@@ -1330,6 +1391,118 @@ export default function ImportWorkspace({
     return () => clearTimeout(timer);
   });
   useEffect(() => () => clearTimeout(waiting.current), []);
+  /** The same expense, all mine until each one says their share. */
+  const candidate =
+    session?.participantId &&
+    selected.length === 1 &&
+    drafts.length === 1 &&
+    selected[0].payerId === session.participantId
+      ? selected[0]
+      : null;
+  const alsoPaid = (candidate?.payers ?? []).filter(
+    (one) => one.participantId !== candidate?.payerId,
+  );
+  const whole = candidate
+    ? {
+        ...candidate,
+        payers: undefined,
+        beneficiaries: [candidate.payerId],
+        among: undefined,
+        custom: false,
+        customAmounts: {},
+        byItem: false,
+        parts: undefined,
+        splits: equalParts(
+          [candidate.payerId],
+          candidate.amountText,
+          candidate.payerId,
+        ),
+      }
+    : null;
+  const canInvite =
+    !!whole &&
+    !!session &&
+    !rowErrors(whole, session).length &&
+    itemsGap(whole) === 0n &&
+    (!needsAcknowledgement(whole) || whole.reviewed) &&
+    !payersProblem(
+      candidate!.payers,
+      candidate!.amountMinor,
+      candidate!.currency,
+      () => true,
+    );
+  const offer = whole ? (
+    <InviteOffer
+      disabled={locked || adjusting || !canInvite}
+      onClick={() => {
+        setError("");
+        setMessage("");
+        setInviting(true);
+      }}
+    />
+  ) : null;
+  async function invite(mode: InviteMode, people: number | null) {
+    if (!whole || !session || locked) return;
+    const row = payload(whole, session);
+    const body = JSON.stringify({
+      operation: "create",
+      description: row.description,
+      nameAuto: !!row.nameAuto,
+      place: row.place ?? null,
+      bank: row.bank ?? null,
+      spentOn: row.spentOn,
+      amountMinor: row.amountMinor,
+      currency: row.currency,
+      payerId: row.payerId,
+      splits: row.splits,
+      ...(row.items ? { items: row.items } : {}),
+    });
+    // Tried again after losing the answer, it is the same expense.
+    if (created.current?.body !== body)
+      created.current = { body, key: crypto.randomUUID() };
+    if (job && !(await discardJob())) return;
+    setJob(null);
+    setBusy(true);
+    setError("");
+    try {
+      const { expense } = await api<{ expense: { id: string } }>(
+        "/api/expenses",
+        {
+          method: "POST",
+          headers: requestHeaders(created.current.key),
+          body,
+        },
+      );
+      try {
+        await usersApi(
+          "/api/repartos",
+          {
+            operation: "open",
+            expense: expense.id,
+            mode,
+            people,
+            ...(alsoPaid.length ? { payers: alsoPaid } : {}),
+          },
+          session.csrfToken,
+        );
+      } catch {
+        if (alsoPaid.length) {
+          setKeptAsMine(true);
+          setError(
+            "El gasto ya quedó guardado como tuyo. Inténtalo de nuevo para crear la invitación.",
+          );
+          setBusy(false);
+          return;
+        }
+        // It is saved as mine: the next page offers to invite again.
+      }
+      leaving.current = true;
+      router.push("/reparto?gasto=" + expense.id);
+    } catch (cause) {
+      fail(cause);
+      setBusy(false);
+    }
+  }
   const submit = (
     <button
       type="button"
@@ -1384,16 +1557,18 @@ export default function ImportWorkspace({
           <ul className={styles.summary}>
             {selected.map((row) => (
               <li key={row.id}>
-                <strong>{row.description}</strong>
+                <strong>{nameOf(row, hints)}</strong>
                 <span>
                   {partMoney(row.amountMinor, row.currency)} · {row.spentOn}
                 </span>
                 <span>
                   Pagado por{" "}
-                  {
-                    session.participants.find((p) => p.id === row.payerId)
-                      ?.displayName
-                  }
+                  {payerNames(
+                    row,
+                    (id) =>
+                      session.participants.find((p) => p.id === id)
+                        ?.displayName ?? "",
+                  )}
                 </span>
                 {!personal ? (
                   <span>Reparto: {splitText(row, session)}</span>
@@ -1428,7 +1603,7 @@ export default function ImportWorkspace({
     </>
   );
   // Inside the window the confirmation takes the place of the form.
-  const replaced = !!onClose && confirming;
+  const replaced = (!!onClose && confirming) || !!inviting;
   const wasReplaced = useRef(false);
   useEffect(() => {
     if (replaced) title.current?.focus();
@@ -1443,7 +1618,11 @@ export default function ImportWorkspace({
     >
       <div className={styles.head}>
         <h2 id="expense-entry-title" ref={title} tabIndex={-1}>
-          {replaced ? confirmTitle : "Ingresar gasto"}
+          {inviting
+            ? "Invitar a unirse"
+            : replaced
+              ? confirmTitle
+              : "Ingresar gasto"}
         </h2>
         <button
           type="button"
@@ -1501,6 +1680,27 @@ export default function ImportWorkspace({
           >
             Ver gastos
           </Link>
+        </div>
+      ) : null}
+      {inviting && whole ? (
+        <div className={`${split.sheet} ${split.plain}`}>
+          <div className={split.head}>
+            <p>
+              {nameOf(whole, hints)} ·{" "}
+              {partMoney(whole.amountMinor, whole.currency)}
+            </p>
+          </div>
+          <InviteOptions
+            hasItems={
+              !!savedItems(whole, [whole.payerId])?.some(
+                (item) => item.participantIds.length,
+              )
+            }
+            least={Math.max(2, alsoPaid.length + 1)}
+            busy={busy}
+            onBack={keptAsMine ? undefined : () => setInviting(false)}
+            onCreate={(mode, people) => void invite(mode, people)}
+          />
         </div>
       ) : null}
       <div
@@ -1625,6 +1825,7 @@ export default function ImportWorkspace({
                       adding={busy}
                       invalid={invalid}
                       extras={extras}
+                      invite={offer}
                       onHint={setHint}
                       onChange={(next) => {
                         setRows((current) =>
@@ -1658,7 +1859,7 @@ export default function ImportWorkspace({
                   {rows.map((row, index) => {
                     const number = index + 1;
                     const done = completed.has(row.id);
-                    const text = `${row.description || "Sin descripción"} · ${row.spentOn || "Sin fecha"} · ${partMoney(row.amountMinor, row.currency)}`;
+                    const text = `${nameOf(row, hints)} · ${row.spentOn || "Sin fecha"} · ${partMoney(row.amountMinor, row.currency)}`;
                     const fields = (
                       <ExpenseRow
                         row={row}
@@ -1739,6 +1940,7 @@ export default function ImportWorkspace({
                           .join(" · ")}
                       </p>
                     ) : null}
+                    {offer}
                     <div className={styles.actions}>
                       <button
                         type="button"

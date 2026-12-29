@@ -28,11 +28,19 @@ Hash del token opaco de sesión, enlace de origen, expiración, última activida
 
 ### `expenses`
 
-Pagador, descripción, fecha, importe menor, moneda, fuente, creador, versión optimista, estado y timestamps. El borrado funcional es una anulación auditable, no una pérdida silenciosa del historial.
+Pagador, nombre, lugar opcional, datos privados del banco (ADR050), fecha, importe menor, moneda, fuente, creador, versión optimista, estado y timestamps. El borrado funcional es una anulación auditable, no una pérdida silenciosa del historial.
 
 ### `expense_splits`
 
 Gasto, beneficiario e importe menor. Debe existir al menos una parte y la suma debe coincidir exactamente con el gasto.
+
+### `expense_payers`
+
+Solo existe cuando pagaron varias personas: gasto, pagador e importe menor. La suma coincide exactamente con el gasto e incluye a su responsable (ADR051).
+
+### `expense_invites` y `expense_invite_people`
+
+Invitación a repartir un gasto y quienes se unieron: forma de reparto, huella del enlace, vencimiento, lo que eligió cada uno y lo que puso. No son saldos ni reparto hasta guardarse. Se borran 30 días después de cerrarse o vencer (ADR052).
 
 ### `imports` e `import_items`
 

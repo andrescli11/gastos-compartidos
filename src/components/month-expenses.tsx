@@ -1,4 +1,5 @@
 "use client";
+import { PlaceNote, searchable } from "./expense-details";
 import {
   CaretDoubleDownIcon,
   CaretDoubleUpIcon,
@@ -15,12 +16,14 @@ import {
   shareOf,
   type Currency,
 } from "@/domain/money";
+import { paidBy, payerNames } from "@/domain/payers";
 import type { ExpenseRecord } from "@/server/expense-repository";
 import { SavedItems } from "./expense-items";
 import { anyDate, DateRangeFields, inRange } from "./date-range";
 import MonthSelect from "./month-select";
 import { MovedNote, useMove } from "./move-expenses";
 import { PartNote, PayButton, PayingNote, usePayFor } from "./pay-for";
+import SplitLink, { invitable, useOpenSplits } from "./split-link";
 import { currentMonth, spaceApi, SpaceError } from "./space-client";
 import { useTripNavigation } from "./trip-navigation";
 import styles from "./users.module.css";
@@ -65,6 +68,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
       "?detail=" + value,
       { signal },
     );
+  const openSplits = useOpenSplits(expenses);
   const router = useRouter();
   const shared = {
     csrfToken,
@@ -117,14 +121,17 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
   }
   const all = expenses ?? [];
   const spaces = new Map(all.map((e) => [e.spaceId, e.spaceName]));
-  const payers = [...new Set(all.map((e) => e.names[e.payerId]))].sort((a, b) =>
-    a.localeCompare(b, "es"),
-  );
+  const payers = [
+    ...new Set(
+      all.flatMap((e) => paidBy(e).map((one) => e.names[one.participantId])),
+    ),
+  ].sort((a, b) => a.localeCompare(b, "es"));
   const shown = all.filter(
     (e) =>
-      plain(e.description).includes(plain(search.trim())) &&
+      plain(searchable(e)).includes(plain(search.trim())) &&
       (!space || e.spaceId === space) &&
-      (!payer || e.names[e.payerId] === payer) &&
+      (!payer ||
+        paidBy(e).some((one) => e.names[one.participantId] === payer)) &&
       inRange(e.spentOn, dates) &&
       (!money || e.currency === money),
   );
@@ -226,7 +233,9 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
   // The space keeps its own rules, so it is changed there.
   const actions = (e: MonthExpense) => (
     <div className="actions">
-      {e.canEdit ? (
+      {openSplits[e.id] && e.payerId === e.me ? (
+        <SplitLink expense={e} split={openSplits[e.id]} />
+      ) : e.canEdit ? (
         <>
           <Link
             href={`/espacios/${e.spaceId}?editar=${e.id}`}
@@ -253,6 +262,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
           >
             Mover
           </button>
+          {invitable(e, e.me) ? <SplitLink expense={e} /> : null}
         </>
       ) : null}
       <Link
@@ -316,7 +326,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
             <label>
               <span className="sr-only">Buscar</span>
               <input
-                placeholder="Buscar por descripción"
+                placeholder="Buscar por nombre o lugar"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -396,7 +406,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                         Reparto
                       </th>
                     ) : null}
-                    <th scope="col">Descripción</th>
+                    <th scope="col">Nombre</th>
                     <th scope="col">Fecha</th>
                     <th scope="col">Espacio</th>
                     <th scope="col">Pagado por</th>
@@ -420,6 +430,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                         ) : null}
                         <th scope="row">
                           <h3>{e.description}</h3>
+                          <PlaceNote expense={e} />
                           <MovedNote expense={e} />
                           {paying(e)}
                           {ownItems(e)}
@@ -428,7 +439,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                           <time dateTime={e.spentOn}>{day(e.spentOn)}</time>
                         </td>
                         <td>{e.spaceName}</td>
-                        <td>{e.names[e.payerId]}</td>
+                        <td>{payerNames(e, (id) => e.names[id])}</td>
                         <td className="expense-money">
                           <strong>{formatMoney(share(e), e.currency)}</strong>
                         </td>
@@ -460,9 +471,11 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                 <article className="expense-card" key={e.id}>
                   <div>
                     <h3>{e.description}</h3>
+                    <PlaceNote expense={e} />
                     <p>
-                      <time dateTime={e.spentOn}>{day(e.spentOn)}</time> · Pagó{" "}
-                      {e.names[e.payerId]} · {e.spaceName}
+                      <time dateTime={e.spentOn}>{day(e.spentOn)}</time> ·{" "}
+                      {e.payers?.length ? "Pagaron" : "Pagó"}{" "}
+                      {payerNames(e, (id) => e.names[id])} · {e.spaceName}
                     </p>
                     <strong>
                       {isIndividual(e) ? "" : "Tu parte "}

@@ -592,3 +592,52 @@ label.person {
   border: 0;
   padding: 0;
 }
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.panel.panel :is(.detail, .bank) > p {
+  font-size: 13px;
+  line-height: 1.4;
+  color: #45584e;
+}
+.panel.panel .detail > p:empty {
+  display: none;
+}
+.ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.panel.panel .ask button {
+  min-height: 44px;
+}
+.panel.panel .bank[open] > * + * {
+  margin-top: 12px;
+}
+.bank dl {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+  font-size: 15px;
+}
+.bank dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+}
+.bank dt {
+  flex: none;
+  color: #45584e;
+}
+.bank dd {
+  margin: 0;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}

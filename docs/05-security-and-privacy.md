@@ -10,6 +10,7 @@
 - PIN de acceso: solo se guardan verificadores; un PIN no se puede consultar ni exportar (ADR042). Quedan copias AES-256-GCM anteriores sin uso.
 - Celulares de usuarios y contactos: el de un contacto solo lo ve quien lo anotó.
 - Enlaces de invitación y de PIN: se guarda su hash, sirven una vez y vencen.
+- Enlace de un gasto compartido: se guarda su hash y vence en 7 días o al cerrar el reparto. Permite ver e indicar una parte de ese gasto sin usuario; no crea usuarios ni da acceso al espacio, sus saldos ni los datos del banco (ADR052).
 
 ## 2. Amenazas prioritarias
 

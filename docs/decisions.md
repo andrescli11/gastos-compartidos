@@ -516,3 +516,57 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Decisión:** 200 registros por persona y espacio en 24 horas. El mensaje dice que es un límite diario. Guardar no usa IA ni tiene costo; el asistente conserva su propio límite por minuto y siguen los de solicitudes por sesión y conexión.
 
 **Migración y rollback:** `20261231000002_daily_records.sql` solo cambia ese número en una función; no toca datos y funciona con la app anterior. Para volver atrás se repone 20.
+
+## ADR050 — Nombre, lugar y datos del banco por separado
+
+**Contexto:** el concepto que escribe el banco, el nombre que la persona le da al gasto y el local donde se hizo compartían un solo campo, y se perdían el destinatario, el mensaje, la hora, el medio y el número de operación de las constancias.
+
+**Decisión del propietario:** se guardan por separado. El concepto no se modifica, salvo para corregir una lectura. El gasto siempre tiene un nombre aunque nadie lo escriba. El lugar es opcional y nunca impide registrar.
+
+**Reglas:**
+
+- **Nombre:** si nadie lo escribe, la app propone uno con lo que se compró y el lugar («Almuerzo en La Caleta»), el lugar, el destinatario, el concepto o la fecha, en ese orden. Si la cuenta ya usó dos veces el mismo nombre para ese concepto, propone ese. El gasto recuerda si el nombre fue sugerido.
+- **Lugar:** se completa, marcado como sugerido, cuando el concepto coincide con el de gastos anteriores de la misma cuenta. Si solo se parece o es nuevo, se pregunta «¿Fue en…?» y se puede ignorar. Quitarlo impide que se vuelva a proponer en ese gasto.
+- **Datos del banco:** concepto, destinatario, mensaje, hora, medio y número de operación. Nunca números de tarjeta o cuenta: la app los oculta y PostgreSQL los rechaza.
+- El mismo número de operación, importe y moneda avisa de un posible duplicado aunque cambie la fecha.
+- Mover un gasto lleva todo. Cambiar quién pagó quita los datos del banco, que quedan solo en el historial.
+
+**Privacidad y seguridad:** los demás participantes ven el nombre y el lugar. Los datos del banco solo los reciben quien pagó y quien registró el gasto; ni el administrador ni quien lo mueve los leen, y nadie reemplaza lo que no puede leer. Lo decide PostgreSQL en cada respuesta. Al guardar, el borrador los olvida. Lo aprendido sale solo de los gastos propios de cada cuenta, se compara en la app y no se envía a DeepSeek.
+
+**Migración y rollback:** `20261231000004_expense_details.sql` agrega tres columnas y ajusta funciones. A los gastos cuyo nombre ya era un texto del banco se les copia ese texto como concepto; no cambia ningún nombre, importe ni saldo. Se aplica antes de publicar la app. La anterior funciona con ella y conserva estos datos al editar.
+
+## ADR051 — Varias personas pagan un gasto
+
+**Decisión del propietario:** cualquier gasto puede tener varios pagadores, cada uno con lo que puso. Solo lo edita quien lo registró, además del administrador del viaje y de quienes ya podían actuar por esa persona.
+
+**Reglas:**
+
+- Lo que puso cada uno suma exactamente el total. Un gasto con un solo pagador se guarda como siempre y no cambia.
+- `payer_id` sigue siendo quien administra el gasto y debe estar entre quienes pagaron. Así los permisos, los datos del banco y las reglas para mover no cambian.
+- Cada deuda sale de lo que puso cada uno menos su parte. Se cruzan primero los montos iguales y luego los mayores, para que haya la menor cantidad de pagos. El resultado no depende del orden de los datos y es el mismo en la app y en PostgreSQL.
+- El céntimo sobrante es de quien más puso.
+- Quien puso dinero no paga por otra persona en ese gasto ni otro paga por él. Pagar por alguien que le debe a varios traslada todas esas deudas juntas.
+- Para mover el gasto, todos los pagadores deben participar en el espacio de destino.
+- Los datos del banco son los de quien registró el gasto; los demás pagadores no los ven.
+- El asistente entiende cuánto puso cada uno. Si no cuadra o no conoce a alguien, lo pregunta. La plantilla Excel conserva un pagador por fila.
+
+**Migración y rollback:** `20261231000005_several_payers.sql` agrega una tabla y ajusta funciones; no cambia gastos ni saldos. Se aplica antes de publicar la app. La versión anterior funciona con ella: conserva los pagadores al editar y rechaza el cambio si el importe o el responsable ya no cuadran.
+
+## ADR052 — Invitar a unirse a un gasto
+
+**Decisión del propietario:** quien registró un gasto puede invitar a otras personas con un enlace o un código QR para que cada una indique su parte: por ítem, por monto o en partes iguales. Nadie está obligado a crear una cuenta. Al guardar, si alguien no está en el espacio, se pregunta si agregarlo, crear un espacio nuevo o guardar el gasto en Personal; ninguna opción viene marcada.
+
+**Reglas:**
+
+- Solo se invita a un gasto propio que aún no está repartido. Mientras el reparto está abierto, el gasto sigue entero a nombre de quien lo registró, no cambia saldos y no se puede editar, anular ni mover.
+- La cantidad de personas es opcional y se puede cambiar. Nunca baja de las que ya se unieron.
+- Quien tiene la sesión abierta puede unirse con su usuario. Los demás escriben un nombre, y su teléfono los reconoce al volver al enlace.
+- Lo que alguien dice que puso cuenta solo cuando quien registró el gasto lo confirma.
+- Nada se guarda sin revisión: quien invitó asigna lo que falta, ve el resultado y elige dónde guardarlo. Si alguien cambia algo entre tanto, debe revisarlo de nuevo.
+- Si un nombre coincide con un contacto, se pregunta si es la misma persona.
+- «Agregar al espacio» solo aparece si quien invitó puede agregar personas. En Personal, los demás ven solo ese gasto.
+- Quien no tiene cuenta queda como participante sin acceso. El enlace no crea usuarios: para eso sigue siendo necesaria la invitación personal (ADR042).
+
+**Privacidad y seguridad:** el enlace lleva un código imposible de adivinar en la parte de la dirección que el navegador no envía al servidor. PostgreSQL guarda solo su huella. Vence en 7 días o al guardar o cancelar. Quien lo abre ve únicamente ese gasto, sin datos del banco ni del espacio, y solo su propio aporte y su resultado. Después de guardar, lo siguen viendo solo quienes participaron. Los permisos, límites y totales se validan en PostgreSQL. Las invitaciones se borran 30 días después de cerrarse o vencer.
+
+**Migración y rollback:** `20261231000006_expense_invites.sql` agrega dos tablas, funciones y una protección para los gastos con reparto abierto; no cambia gastos ni saldos. Se aplica antes de publicar la app. La versión anterior funciona con ella, pero no puede cerrar un reparto abierto: esos gastos se vuelven a editar cuando vence la invitación.

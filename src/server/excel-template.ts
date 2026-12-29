@@ -84,7 +84,7 @@ export function createExcelTemplate(): Buffer {
   const instructions = [
     "Cómo completar la plantilla",
     "Completa una fila por gasto en la hoja Gastos. Puedes añadir más filas; máximo 200 candidatos por importación.",
-    "descripción: escribe qué se pagó. No añadas números de cuenta, tarjeta, documentos ni otros datos innecesarios.",
+    "descripción: escribe qué se pagó. Si la dejas vacía, la app pone un nombre. No añadas números de cuenta, tarjeta, documentos ni otros datos innecesarios.",
     "fecha: usa AAAA-MM-DD o DD/MM/AAAA. Las celdas están configuradas como texto para conservar lo escrito.",
     "importe: escribe un número positivo con punto decimal y hasta dos decimales, sin símbolos de moneda ni separador de miles. Conserva el formato Texto.",
     "moneda: escribe PEN o USD. No mezcles monedas ni conviertas importes durante la carga.",

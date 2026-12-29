@@ -70,8 +70,10 @@ export function validateCustomSplit(
 /** Whoever paid also takes all of it: there is no split to show. */
 export const isIndividual = (expense: {
   payerId: string;
+  payers?: readonly unknown[] | null;
   splits: readonly { participantId: string }[];
 }) =>
+  !expense.payers?.length &&
   expense.splits.length === 1 &&
   expense.splits[0].participantId === expense.payerId;
 
@@ -80,6 +82,8 @@ export type Expense = {
   currency: Currency;
   amountMinor: bigint;
   splits: readonly Split[];
+  /** What each one put, when several paid. */
+  payers?: readonly Split[];
   covers?: readonly Cover[];
 };
 /** Somebody who pays another person's part: lent, or as an invitation. */
@@ -117,10 +121,15 @@ export function calculateBalances(expenses: readonly Expense[]) {
       throw new Error("Gasto inválido.");
     validateCustomSplit(expense.amountMinor, expense.splits);
     const book = books[expense.currency];
-    book.set(
-      expense.payerId,
-      (book.get(expense.payerId) ?? 0n) + expense.amountMinor,
-    );
+    if (expense.payers)
+      validateCustomSplit(expense.amountMinor, expense.payers);
+    for (const paid of expense.payers ?? [
+      { participantId: expense.payerId, amountMinor: expense.amountMinor },
+    ])
+      book.set(
+        paid.participantId,
+        (book.get(paid.participantId) ?? 0n) + paid.amountMinor,
+      );
     // Lending changes who each one owes, not anybody's net amount.
     for (const split of expense.splits) {
       const id = bearer(expense.covers, split.participantId);

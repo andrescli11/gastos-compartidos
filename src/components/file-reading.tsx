@@ -1,4 +1,5 @@
 "use client";
+import { suggestName } from "@/domain/expense-source";
 import { CheckIcon, WarningIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -412,7 +413,12 @@ export function ReadingPanel({
                     <CheckIcon size={16} weight="bold" aria-hidden="true" />
                   </span>
                   <span>
-                    <strong>{expense.description || "Sin descripción"}</strong>
+                    <strong>
+                      {suggestName(
+                        { ...expense, what: expense.description },
+                        [],
+                      )}
+                    </strong>
                     <span>
                       {[
                         expense.spentOn

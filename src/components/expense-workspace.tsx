@@ -1,7 +1,26 @@
 "use client";
 import { anyDate, DateRangeFields, inRange } from "./date-range";
 import { unnamed } from "./loose-people";
+import {
+  BankData,
+  DetailsFields,
+  nameOf,
+  PlaceNote,
+  searchable,
+  useHints,
+  type Details,
+} from "./expense-details";
 import ExpenseWindow from "./expense-window";
+import { boughtIn, cleanBank, placeBeyond } from "@/domain/expense-source";
+import {
+  isPayer,
+  mainPayer,
+  payerNames,
+  payersProblem,
+  whoPaid,
+  type Paid,
+} from "@/domain/payers";
+import PaidBy, { WhoOwes } from "./paid-by";
 import styles from "./expense-entry.module.css";
 import guide from "./expense-guide.module.css";
 import {
@@ -11,6 +30,7 @@ import {
   itemsProblem,
   SavedItems,
 } from "./expense-items";
+import SplitLink, { invitable, useOpenSplits } from "./split-link";
 import { canActFor, useSpaceApi } from "./space-client";
 import Link from "next/link";
 import {
@@ -109,14 +129,15 @@ type SplitMode = "equal" | "custom" | "items";
 function sharedEqually({
   amountMinor,
   payerId,
+  payers,
   splits,
-}: Pick<ExpenseRecord, "splits" | "amountMinor" | "payerId">) {
+}: Pick<ExpenseRecord, "splits" | "amountMinor" | "payerId" | "payers">) {
   try {
     const equal = new Map(
       equalSplit(
         BigInt(amountMinor),
         splits.map((part) => part.participantId),
-        payerId,
+        mainPayer({ payerId, payers }),
       ).map((part) => [part.participantId, part.amountMinor]),
     );
     return splits.every(
@@ -128,7 +149,10 @@ function sharedEqually({
 }
 /** How a saved expense was shared, as its form shows it. */
 function modeOf(
-  expense: Pick<ExpenseRecord, "items" | "splits" | "amountMinor" | "payerId">,
+  expense: Pick<
+    ExpenseRecord,
+    "items" | "splits" | "amountMinor" | "payerId" | "payers"
+  >,
   alone: boolean,
 ): SplitMode {
   if (alone) return "equal";
@@ -140,6 +164,26 @@ function modeOf(
     ? "items"
     : "equal";
 }
+type Source = Omit<Details, "spentOn">;
+const nothing: Source = { description: "", what: "" };
+/** Name, place and bank data of a saved expense, as its form shows them. */
+const sourceOf = (
+  expense: Pick<
+    ExpenseRecord,
+    "description" | "nameAuto" | "place" | "bank" | "spentOn"
+  >,
+): Source => ({
+  description: expense.nameAuto ? "" : expense.description,
+  what: expense.nameAuto
+    ? boughtIn(
+        expense.description,
+        { ...expense, bank: expense.bank ?? undefined },
+        [],
+      )
+    : "",
+  place: expense.place ?? undefined,
+  bank: expense.bank ?? undefined,
+});
 const itemsOf = (expense: Pick<ExpenseRecord, "items" | "splits">) =>
   draftItems(
     expense.items ?? [],
@@ -180,11 +224,12 @@ export default function ExpenseWorkspace({
     [message, setMessage] = useState(""),
     [fatal, setFatal] = useState("");
   const [unauthorized, setUnauthorized] = useState(false);
-  const [description, setDescription] = useState(""),
+  const [source, setSource] = useState(nothing),
     [date, setDate] = useState(""),
     [amount, setAmount] = useState(""),
     [currency, setCurrency] = useState<Currency>("PEN");
   const [payer, setPayer] = useState(""),
+    [payers, setPayers] = useState<Paid[]>(),
     [selected, setSelected] = useState<string[]>([]),
     [mode, setMode] = useState<SplitMode>("equal"),
     [items, setItems] = useState<DraftItem[]>([]),
@@ -208,6 +253,7 @@ export default function ExpenseWorkspace({
   );
   /** Expenses marked to move together, or null outside that choice. */
   const [marked, setMarked] = useState<string[] | null>(null);
+  const hints = useHints(editing?.id);
   const operationKey = useRef<string | null>(null);
   /** There is nobody to share it with. */
   const alone =
@@ -217,10 +263,14 @@ export default function ExpenseWorkspace({
   const showForm = !!editing || !!review;
   const hasDraft =
     !!editing &&
-    (description !== editing.description ||
+    (source.description !== sourceOf(editing).description ||
+      (source.place ?? "") !== (editing.place ?? "") ||
+      JSON.stringify(source.bank) !== JSON.stringify(sourceOf(editing).bank) ||
       date !== editing.spentOn ||
       currency !== editing.currency ||
       payer !== editing.payerId ||
+      JSON.stringify(payers ?? null) !==
+        JSON.stringify(editing.payers ?? null) ||
       amount !== decimal(editing.amountMinor) ||
       mode !== modeOf(editing, !!alone) ||
       JSON.stringify(items) !== JSON.stringify(itemsOf(editing)) ||
@@ -298,10 +348,11 @@ export default function ExpenseWorkspace({
           );
           if (pending.command.operation !== "void") {
             const command = pending.command;
-            setDescription(command.description);
+            setSource(sourceOf(command));
             setDate(command.spentOn);
             setCurrency(command.currency);
             setPayer(command.payerId);
+            setPayers(command.payers ?? undefined);
             setAmount(decimal(command.amountMinor));
             setSelected(command.splits.map((s) => s.participantId));
             setItems(itemsOf(command));
@@ -369,7 +420,7 @@ export default function ExpenseWorkspace({
     loose
       ? everyone.filter(
           (p) =>
-            p.id === expense.payerId ||
+            isPayer(expense, p.id) ||
             expense.splits.some((part) => part.participantId === p.id),
         )
       : everyone;
@@ -378,7 +429,7 @@ export default function ExpenseWorkspace({
     ? everyone.filter(
         (p) =>
           p.id === context?.participantId ||
-          p.id === payer ||
+          isPayer({ payerId: payer, payers }, p.id) ||
           selected.includes(p.id) ||
           added.includes(p.id) ||
           (editing && taking(editing).includes(p)),
@@ -387,14 +438,17 @@ export default function ExpenseWorkspace({
   const others = loose
     ? everyone.filter((p) => !formPeople.includes(p) && !unnamed(p.displayName))
     : [];
-  const payers = loose
-    ? everyone.filter((p) => expenses.some((e) => e.payerId === p.id))
+  const everyPayer = loose
+    ? everyone.filter((p) => expenses.some((e) => isPayer(e, p.id)))
     : everyone;
   let splits: Split[] = [];
   let splitError = "";
+  let totalMinor = "";
+  const cents = mainPayer({ payerId: payer, payers });
   let itemized: ExpenseItem[] | null = null;
   try {
     const total = parseMoney(amount);
+    totalMinor = total.toString();
     if (items.length) {
       const problem = itemsProblem(items, amount, (minor) =>
         formatMoney(minor, currency),
@@ -420,7 +474,7 @@ export default function ExpenseWorkspace({
     }
     splits =
       mode === "items" && itemized
-        ? validateCustomSplit(total, itemShares(itemized, payer))
+        ? validateCustomSplit(total, itemShares(itemized, cents))
         : custom
           ? validateCustomSplit(
               total,
@@ -429,7 +483,7 @@ export default function ExpenseWorkspace({
                 amountMinor: parseMoney(parts[id] ?? ""),
               })),
             )
-          : equalSplit(total, selected, payer);
+          : equalSplit(total, selected, cents);
   } catch (error) {
     splitError = error instanceof Error ? error.message : "Revisa el reparto.";
   }
@@ -481,7 +535,7 @@ export default function ExpenseWorkspace({
   }
   function resetForm() {
     setEditing(null);
-    setDescription("");
+    setSource(nothing);
     setAmount("");
     setSelected([]);
     setAdded([]);
@@ -505,13 +559,30 @@ export default function ExpenseWorkspace({
     setAsking(false);
     setMessage("");
     setKeepDuplicate(false);
-    if (splitError || !description.trim() || !date || !payer) {
-      setMessage(splitError || "Completa todos los campos.");
+    const unpaid = alone
+      ? ""
+      : payersProblem(
+          payers,
+          totalMinor,
+          currency,
+          (id) => !!context && canActFor(context, id),
+        );
+    if (splitError || unpaid || !date || !payer) {
+      setMessage(splitError || unpaid || "Completa todos los campos.");
       return;
     }
+    const place = source.place?.trim();
+    const auto = !source.description.trim();
     const fields = {
       payerId: payer,
-      description: description.trim(),
+      ...(payers || editing?.payers ? { payers: payers ?? null } : {}),
+      description: nameOf({ ...source, spentOn: date }, hints),
+      ...(auto || editing?.nameAuto ? { nameAuto: auto } : {}),
+      ...(place || editing?.place ? { place: place || null } : {}),
+      // Whoever cannot read the bank data does not touch it.
+      ...(source.bank || editing?.bank
+        ? { bank: cleanBank(source.bank) ?? null }
+        : {}),
       spentOn: date,
       amountMinor: parseMoney(amount).toString(),
       currency,
@@ -566,10 +637,11 @@ export default function ExpenseWorkspace({
     if (review) return;
     setEditing(expense);
     setAdded([]);
-    setDescription(expense.description);
+    setSource(sourceOf(expense));
     setDate(expense.spentOn);
     setCurrency(expense.currency);
     setPayer(expense.payerId);
+    setPayers(expense.payers ?? undefined);
     setAmount(decimal(expense.amountMinor));
     setSelected(expense.splits.map((s) => s.participantId));
     setMode(
@@ -717,10 +789,10 @@ export default function ExpenseWorkspace({
   const filtered = expenses.filter(
     (e) =>
       (!search ||
-        e.description
+        searchable(e)
           .toLocaleLowerCase("es")
           .includes(search.toLocaleLowerCase("es"))) &&
-      (!filterPayer || e.payerId === filterPayer) &&
+      (!filterPayer || isPayer(e, filterPayer)) &&
       inRange(e.spentOn, filterDates) &&
       (!filterMoney || e.currency === filterMoney),
   );
@@ -766,6 +838,7 @@ export default function ExpenseWorkspace({
   };
   const payFor = usePayFor(shared);
   const me = context?.participantId ?? null;
+  const openSplits = useOpenSplits(expenses);
   /** The saved expense may no longer allow what was asked in its form. */
   function startPaying(expense: ExpenseRecord, undo: string | null) {
     if (undo === null) {
@@ -914,7 +987,11 @@ export default function ExpenseWorkspace({
     );
   };
   const expenseActions = (e: ExpenseRecord) =>
-    canManage(e) || e.ledgerId || payable(e, me).length ? (
+    openSplits[e.id] && e.payerId === me ? (
+      <div className="actions">
+        <SplitLink expense={e} split={openSplits[e.id]} />
+      </div>
+    ) : canManage(e) || e.ledgerId || payable(e, me).length ? (
       <div className="actions">
         {canManage(e) ? (
           <>
@@ -929,6 +1006,7 @@ export default function ExpenseWorkspace({
                 Mover
               </button>
             ) : null}
+            {invitable(e, me) ? <SplitLink expense={e} /> : null}
           </>
         ) : null}
         {e.ledgerId ? (
@@ -1052,11 +1130,22 @@ export default function ExpenseWorkspace({
                         </strong>
                         <span>
                           {review.spentOn.split("-").reverse().join("/")} ·
-                          Pagado por {name(review.payerId)}
+                          Pagado por {payerNames(review, name)}
+                          {placeBeyond(review.description, review.place)
+                            ? ` · ${review.place}`
+                            : ""}
                         </span>
                       </li>
                     </ul>
-                    {alone ? null : (
+                    {review.payers && !alone ? (
+                      <WhoOwes
+                        expense={review}
+                        currency={review.currency}
+                        me={context.participantId}
+                        name={name}
+                        order={everyone.map((p) => p.id)}
+                      />
+                    ) : alone ? null : (
                       <ul className={styles.shares}>
                         {everyone
                           .flatMap((p) =>
@@ -1088,7 +1177,7 @@ export default function ExpenseWorkspace({
                       onChange={(e) => setKeepDuplicate(e.target.checked)}
                     />
                     Hay {duplicates.length} gasto(s) con la misma fecha,
-                    importe, moneda y descripción. He revisado la coincidencia y
+                    importe, moneda y nombre. He revisado la coincidencia y
                     quiero conservar ambos.
                   </label>
                 ) : null}
@@ -1121,16 +1210,14 @@ export default function ExpenseWorkspace({
             ) : (
               <form className={styles.main} onSubmit={prepare}>
                 <div className={styles.fields}>
-                  <label className={styles.wide}>
-                    Descripción
-                    <input
-                      id="expense-description"
-                      value={description}
-                      maxLength={240}
-                      required
-                      onChange={(e) => setDescription(e.target.value)}
-                    />
-                  </label>
+                  <DetailsFields
+                    details={{ ...source, spentOn: date }}
+                    hints={hints}
+                    nameId="expense-description"
+                    onChange={(values) =>
+                      setSource((current) => ({ ...current, ...values }))
+                    }
+                  />
                   <label>
                     Importe
                     <input
@@ -1165,28 +1252,20 @@ export default function ExpenseWorkspace({
                       onChange={(e) => setDate(e.target.value)}
                     />
                   </label>
-                  <label hidden={alone}>
-                    Pagado por
-                    <select
-                      aria-label="Pagado por"
-                      value={payer}
-                      disabled={
-                        formPeople.filter((p) => canActFor(context, p.id))
-                          .length < 2
-                      }
-                      onChange={(e) => setPayer(e.target.value)}
-                    >
-                      {formPeople.map((p) => (
-                        <option
-                          key={p.id}
-                          value={p.id}
-                          disabled={!canActFor(context, p.id)}
-                        >
-                          {p.displayName}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  {alone ? null : (
+                    <PaidBy
+                      people={formPeople}
+                      me={context.participantId}
+                      canAct={(id) => canActFor(context, id)}
+                      value={{ payerId: payer, payers }}
+                      total={totalMinor}
+                      currency={currency}
+                      onChange={(next) => {
+                        setPayer(next.payerId);
+                        setPayers(next.payers);
+                      }}
+                    />
+                  )}
                   <label hidden={alone} className={styles.wide}>
                     Tipo de reparto
                     <select
@@ -1204,6 +1283,12 @@ export default function ExpenseWorkspace({
                     </select>
                   </label>
                 </div>
+                <BankData
+                  bank={source.bank}
+                  onChange={(bank) =>
+                    setSource((current) => ({ ...current, bank }))
+                  }
+                />
                 {alone ? null : (
                   <fieldset className={styles.shareList}>
                     <legend>Repartir entre</legend>
@@ -1460,7 +1545,7 @@ export default function ExpenseWorkspace({
             <label>
               <span className="sr-only">Buscar</span>
               <input
-                placeholder="Buscar por descripción"
+                placeholder="Buscar por nombre o lugar"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -1473,7 +1558,7 @@ export default function ExpenseWorkspace({
                 onChange={(e) => setFilterPayer(e.target.value)}
               >
                 <option value="">Todos</option>
-                {payers.map((p) => (
+                {everyPayer.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.displayName}
                   </option>
@@ -1515,7 +1600,7 @@ export default function ExpenseWorkspace({
                         {marked ? "Elegir" : "Reparto"}
                       </th>
                     ) : null}
-                    <th scope="col">Descripción</th>
+                    <th scope="col">Nombre</th>
                     <th scope="col">Fecha</th>
                     <th scope="col">Pagado por</th>
                     <th scope="col" className="expense-money">
@@ -1539,6 +1624,7 @@ export default function ExpenseWorkspace({
                         ) : null}
                         <th scope="row">
                           <h3>{e.description}</h3>
+                          <PlaceNote expense={e} />
                           <MovedNote expense={e} />
                           {marked ? null : payingNote(e)}
                           {ownItems(e)}
@@ -1548,7 +1634,7 @@ export default function ExpenseWorkspace({
                             {e.spentOn.split("-").reverse().join("/")}
                           </time>
                         </td>
-                        <td>{name(e.payerId)}</td>
+                        <td>{payerNames(e, name)}</td>
                         <td className="expense-money">
                           <strong>
                             {formatMoney(BigInt(e.amountMinor), e.currency)}
@@ -1630,11 +1716,12 @@ export default function ExpenseWorkspace({
                   {marked ? marker(e) : null}
                   <div>
                     <h3>{e.description}</h3>
+                    <PlaceNote expense={e} />
                     <p>
                       <time dateTime={e.spentOn}>
                         {e.spentOn.split("-").reverse().join("/")}
                       </time>{" "}
-                      · Pagó {name(e.payerId)}
+                      · {whoPaid(e, name).replace(/^p/, "P")}
                     </p>
                     <strong>
                       {formatMoney(BigInt(e.amountMinor), e.currency)}

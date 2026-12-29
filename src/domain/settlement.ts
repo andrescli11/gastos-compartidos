@@ -28,11 +28,27 @@ export function convertExpense(
   const product = expense.amountMinor * rate.numerator;
   const total = (2n * product + rate.denominator) / (2n * rate.denominator);
   if (total === 0n) return null;
-  const ranked = expense.splits
+  return {
+    ...expense,
+    currency: "PEN",
+    amountMinor: total,
+    splits: convertParts(expense.splits, expense.amountMinor, total),
+    ...(expense.payers
+      ? { payers: convertParts(expense.payers, expense.amountMinor, total) }
+      : {}),
+  };
+}
+/** The parts of an amount in another currency, adding up to its total. */
+function convertParts(
+  parts: readonly Split[],
+  amount: bigint,
+  total: bigint,
+): Split[] {
+  const ranked = parts
     .map((split) => ({
       ...split,
-      amountMinor: (total * split.amountMinor) / expense.amountMinor,
-      remainder: (total * split.amountMinor) % expense.amountMinor,
+      amountMinor: (total * split.amountMinor) / amount,
+      remainder: (total * split.amountMinor) % amount,
     }))
     .sort((a, b) =>
       a.remainder === b.remainder
@@ -47,11 +63,10 @@ export function convertExpense(
     split.amountMinor += 1n;
     remaining -= 1n;
   }
-  const splits: Split[] = ranked
+  return ranked
     .filter((s) => s.amountMinor > 0n)
     .map(({ participantId, amountMinor }) => ({ participantId, amountMinor }))
     .sort((a, b) => compareId(a.participantId, b.participantId));
-  return { ...expense, currency: "PEN", amountMinor: total, splits };
 }
 function compareId(a: string, b: string) {
   return a < b ? -1 : a > b ? 1 : 0;

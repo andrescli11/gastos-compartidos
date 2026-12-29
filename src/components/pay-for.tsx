@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatMoney, type Currency } from "@/domain/money";
+import { isPayer, paidBy, payerNames } from "@/domain/payers";
 import type { ExpenseRecord } from "@/server/expense-repository";
 import { spaceApi, spaceCommand, SpaceError } from "./space-client";
 import SpaceModal from "./space-modal";
@@ -47,7 +48,7 @@ export function payable(e: ExpenseRecord, me: string | null) {
   const covers = e.covers ?? [];
   if (
     !me ||
-    me === e.payerId ||
+    isPayer(e, me) ||
     !e.settled ||
     covers.some((one) => one.participantId === me)
   )
@@ -56,7 +57,7 @@ export function payable(e: ExpenseRecord, me: string | null) {
     .filter(
       ({ participantId: id, amountMinor }) =>
         id !== me &&
-        id !== e.payerId &&
+        !isPayer(e, id) &&
         amountMinor !== "0" &&
         !e.settled?.includes(id) &&
         !covers.some((one) => one.participantId === id || one.byId === id),
@@ -156,10 +157,18 @@ export function PartNote({
   disabled?: boolean;
   onChoose: (request: PayRequest) => void;
 }) {
-  const others = e.splits.some((part) => part.participantId !== e.payerId);
+  const others = e.splits.some((part) => !isPayer(e, part.participantId));
   if (!others) return null;
-  if (person === e.payerId)
-    return <span className="expense-part">Pagó la cuenta</span>;
+  if (isPayer(e, person)) {
+    const put = e.payers?.find((one) => one.participantId === person);
+    return (
+      <span className="expense-part">
+        {put
+          ? `Puso ${formatMoney(BigInt(put.amountMinor), e.currency)}`
+          : "Pagó la cuenta"}
+      </span>
+    );
+  }
   if (!e.splits.some((part) => part.participantId === person)) return null;
   const covers = e.covers ?? [];
   const cover = covers.find((one) => one.participantId === person);
@@ -403,7 +412,14 @@ export function PayForDialog({
 }) {
   const [gift, setGift] = useState(false);
   const who = name(person),
-    payer = name(expense.payerId);
+    payer = payerNames(expense, name);
+  // Whoever manages the expense comes first, as in the answer.
+  const receivers = [
+    expense.payerId,
+    ...paidBy(expense)
+      .map((one) => one.participantId)
+      .filter((id) => id !== expense.payerId),
+  ];
   const invited =
     expense.covers?.find((cover) => cover.participantId === person)?.gift ??
     false;
@@ -463,7 +479,7 @@ export function PayForDialog({
         )}
         <Balances
           preview={coverage.preview}
-          names={[payer, who]}
+          names={[...receivers.map(name), who]}
           ready={coverage.ready}
         />
         <p className={styles.caption}>
@@ -731,7 +747,7 @@ export function usePayFor({
         <PayForStatus message={message} />
         {picking ? (
           <PayForPicker
-            person={name(picking.expense.payerId)}
+            person={payerNames(picking.expense, name)}
             expense={picking.expense.description}
             currency={picking.expense.currency}
             options={payable(picking.expense, picking.me)

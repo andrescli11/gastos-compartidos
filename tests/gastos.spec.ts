@@ -134,7 +134,7 @@ test("los filtros del home usan un rango de fechas y permiten restaurar todos lo
   await expect(page.getByLabel("Buscar", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Buscar", { exact: true })).toHaveAttribute(
     "placeholder",
-    "Buscar por descripción",
+    "Buscar por nombre o lugar",
   );
   await expect(page.getByLabel("Pagador", { exact: true })).toBeVisible();
   const date = page.getByLabel("Desde", { exact: true });
@@ -221,7 +221,7 @@ test("edición revisada, guardado explícito y búsqueda", async ({ page }) => {
   });
   await page.goto("/gastos");
   await page.getByRole("button", { name: "Editar", exact: true }).click();
-  await page.getByLabel("Descripción", { exact: true }).fill("Cena corregida");
+  await page.getByLabel("Nombre", { exact: true }).fill("Cena corregida");
   await page.getByRole("button", { name: "Revisar antes de guardar" }).click();
   expect(writes).toBe(0);
   await expect(
@@ -381,7 +381,7 @@ test("home lleva directamente al gasto inicial y no muestra la lista total en el
     page.getByRole("heading", { name: "Ingresar gasto", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
+    page.getByLabel("Nombre gasto 1", { exact: true }),
   ).toBeVisible();
   const entryModal = page.getByRole("region", {
     name: "Ingresar gasto",
@@ -424,10 +424,10 @@ test("dashboard permite editar y anular con revisión explícita", async ({
   });
   await page.goto("/gastos");
   await page.getByRole("button", { name: "Editar", exact: true }).click();
-  await expect(page.getByLabel("Descripción", { exact: true })).toHaveValue(
+  await expect(page.getByLabel("Nombre", { exact: true })).toHaveValue(
     expense.description,
   );
-  await expect(page.getByLabel("Descripción", { exact: true })).toBeFocused();
+  await expect(page.getByLabel("Nombre", { exact: true })).toBeFocused();
   const editor = page.getByRole("dialog", { name: "Editar gasto" });
   await expect(editor).toBeVisible();
   // Nothing changed: Escape closes it and returns to where it was opened.
@@ -436,15 +436,13 @@ test("dashboard permite editar y anular con revisión explícita", async ({
   const trigger = page.getByRole("button", { name: "Editar", exact: true });
   await expect(trigger).toBeFocused();
   await trigger.click();
-  await page.getByLabel("Descripción", { exact: true }).fill("Otra");
+  await page.getByLabel("Nombre", { exact: true }).fill("Otra");
   page.once("dialog", (dialog) => dialog.dismiss());
   await editor.getByRole("button", { name: "Cerrar", exact: true }).click();
-  await expect(page.getByLabel("Descripción", { exact: true })).toHaveValue(
-    "Otra",
-  );
+  await expect(page.getByLabel("Nombre", { exact: true })).toHaveValue("Otra");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Cancelar edición" }).click();
-  await expect(page.getByLabel("Descripción", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Nombre", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Anular", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Confirmar anulación" }),
@@ -467,15 +465,15 @@ test("salir del ingreso protege los gastos sin guardar", async ({ page }) => {
   );
   await page.goto("/gastos/nuevo");
   await page
-    .getByLabel("Descripción gasto 1", { exact: true })
+    .getByLabel("Nombre gasto 1", { exact: true })
     .fill("Borrador local");
   page.once("dialog", (dialog) => dialog.dismiss());
   await page
     .getByRole("button", { name: "Cerrar registro de gastos", exact: true })
     .click();
-  await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
-  ).toHaveValue("Borrador local");
+  await expect(page.getByLabel("Nombre gasto 1", { exact: true })).toHaveValue(
+    "Borrador local",
+  );
   page.once("dialog", (dialog) => dialog.accept());
   await page
     .getByRole("button", { name: "Cerrar registro de gastos", exact: true })
@@ -496,7 +494,7 @@ test("enlaces anteriores llevan al ingreso unificado", async ({ page }) => {
     await page.goto(path);
     await expect(page).toHaveURL(/\/gastos\/nuevo$/);
     await expect(
-      page.getByLabel("Descripción gasto 1", { exact: true }),
+      page.getByLabel("Nombre gasto 1", { exact: true }),
     ).toBeVisible();
   }
 });
@@ -520,7 +518,7 @@ test("tabla en escritorio y tarjetas en móvil conservan reparto y acciones", as
     await expect(cards).not.toBeVisible();
     await expect(table.getByRole("columnheader")).toHaveText([
       "Reparto",
-      "Descripción",
+      "Nombre",
       "Fecha",
       "Pagado por",
       "Importe",
@@ -537,13 +535,13 @@ test("tabla en escritorio y tarjetas en móvil conservan reparto y acciones", as
     .click();
   await expect(visible.getByText("Fixture B", { exact: true })).toBeVisible();
   await visible.getByRole("button", { name: "Editar", exact: true }).click();
-  await expect(page.getByLabel("Descripción", { exact: true })).toHaveValue(
+  await expect(page.getByLabel("Nombre", { exact: true })).toHaveValue(
     "Cena fixture",
   );
   await page
     .getByRole("button", { name: "Cancelar edición", exact: true })
     .click();
-  await expect(page.getByLabel("Descripción", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Nombre", { exact: true })).toHaveCount(0);
 });
 
 test("repartos individuales y generales conservan importes, moneda y selección al filtrar", async ({

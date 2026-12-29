@@ -1,0 +1,159 @@
+/* Doubled class names outrank the general rules of each page. */
+.panel.panel,
+.block.block,
+.single.single,
+.result.result {
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  color: #243d35;
+}
+.panel.panel,
+.block.block {
+  grid-column: 1 / -1;
+  padding: 12px 14px;
+  border: 1px solid #cdd6c6;
+  border-radius: 8px;
+  background: #fff;
+}
+.panel.panel legend,
+.head.head > span {
+  padding: 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.head.head > span {
+  padding: 0;
+}
+.panel.panel p,
+.block.block p,
+.result.result p {
+  margin: 6px 0;
+  font-size: 14px;
+  font-weight: 400;
+}
+.person.person,
+.head.head,
+.block.block.block.block li,
+.result.result.result.result li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+}
+.person.person.person.person label {
+  display: flex;
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.person.person.person.person input[type="checkbox"] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.amount.amount {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+.amount.amount.amount.amount input {
+  box-sizing: border-box;
+  width: 112px;
+  height: 44px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid #a8b8a4;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 16px;
+  text-align: right;
+}
+.actions.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
+.panel.panel .link,
+.block.block .link,
+.single.single .link {
+  align-self: flex-start;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #234b35;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.panel.panel .done {
+  min-height: 44px;
+  margin: 0;
+  padding: 0 20px;
+  border: 1px solid #345c46;
+  border-radius: 7px;
+  background: #345c46;
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+}
+.wrong.wrong.wrong {
+  color: #8a2d1f;
+  font-weight: 700;
+}
+.head.head {
+  min-height: 44px;
+}
+.block.block.block.block ul,
+.result.result.result.result ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.block.block.block.block li,
+.result.result.result.result li {
+  min-height: 36px;
+  padding: 6px 0;
+  border-top: 1px solid #e2e7dc;
+}
+.block.block.block.block li > :first-child,
+.result.result.result.result li > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.block.block.block.block li > :last-child,
+.result.result.result.result li > :last-child {
+  flex: none;
+  white-space: nowrap;
+}
+.single.single {
+  display: flex;
+  flex-direction: column;
+}
+.result.result small {
+  display: block;
+  font-size: 13px;
+  color: #56675c;
+}
+.result.result h4 {
+  margin: 14px 0 4px;
+  font-size: 14px;
+}

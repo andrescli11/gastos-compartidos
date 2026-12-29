@@ -4,12 +4,12 @@ App privada para registrar, repartir y liquidar los gastos del único viaje a Cu
 
 **MVP operativo:** [abrir la app](https://gastos-compartidos-preview.vercel.app). Se entra con usuario o celular y un PIN de 6 dígitos. Un espacio abre en Saldos. El encabezado compartido permite alternar Saldos y Gastos, y «Ingresar gastos» abre un modal para registro individual, por lote y desde Excel/CSV. Las URLs `/pagos` y `/gastos` conservan la vista al refrescar; `/gastos/nuevo` sigue disponible como acceso directo al formulario. El simulador independiente sigue disponible en `/simulador` y no guarda movimientos.
 
-La versión multi-espacio incorpora un inicio con Gastos, Espacios y Saldos, espacios personales y compartidos y un saldo por persona y moneda. Adiós Yacolino conserva su libro y las liquidaciones bilaterales y de grupo. Cada usuario tiene sus contactos, puede agregarlos a sus espacios e invitarlos a crear su usuario. Cada espacio se liquida por persona o consolidado.
+La versión multi-espacio incorpora un inicio con Gastos, Espacios y Saldos, espacios personales y compartidos y un saldo por persona y moneda. Adiós Yacolino conserva su libro y las liquidaciones bilaterales y de grupo. Cada usuario tiene sus contactos, puede agregarlos a sus espacios e invitarlos a crear su usuario. Cada espacio se liquida por persona o consolidado. Un gasto puede tener varios pagadores (ADR051) y se puede invitar a otras personas, con o sin usuario, a indicar su parte desde un enlace o un código QR (ADR052).
 
 ## Funciones disponibles
 
 - Gastos PEN/USD con reparto igual o personalizado, revisión, edición y anulación autorizadas.
-- Tabla de gastos con reparto desplegable debajo de cada fila y control «Mostrar repartos / Ocultar repartos». En móvil se conservan las tarjetas; los filtros actúan sobre descripción, pagador, moneda y rango de fechas. Los totales del viaje aparecen al pie, sin saldos personales en esta vista.
+- Tabla de gastos con reparto desplegable debajo de cada fila y control «Mostrar repartos / Ocultar repartos». En móvil se conservan las tarjetas; los filtros actúan sobre nombre, lugar, pagador, moneda y rango de fechas. Los totales del viaje aparecen al pie, sin saldos personales en esta vista.
 - Saldos con selector Por persona / Consolidado y moneda conservados en la URL. El consolidado explica los importes por cobrar y pagar, propone menos transferencias y permite registrar solo operaciones propias (o cualquiera al administrador). Los pagos nacen confirmados y el receptor puede indicar que no los recibió.
 - Consolidación explícita de ciclos sin efectivo, historial y atribución a gastos versionados; no se inventan transferencias de importe cero. Los saldos personales se totalizan al pie de Por persona.
 - Registro individual o por lote, pegado tabular, CSV y Excel, con «Agregar» y «Cancelar» y confirmación mediante modal.

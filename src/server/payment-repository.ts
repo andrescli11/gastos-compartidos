@@ -427,6 +427,10 @@ export function paymentLedger(context: PaymentContext): PaymentLedger {
     participants: context.participants,
     expenses: context.expenses.map((e) => ({
       payerId: e.payerId,
+      payers: e.payers?.map((one) => ({
+        participantId: one.participantId,
+        amountMinor: BigInt(one.amountMinor),
+      })),
       currency: e.currency,
       amountMinor: BigInt(e.amountMinor),
       splits: e.splits.map((s) => ({
@@ -628,7 +632,7 @@ export function parsePaymentContext(value: unknown): PaymentContext {
     context.positions = value.positions as PaymentPosition[];
     const seen = new Set<string>();
     for (const part of context.positions) {
-      const key = `${part.expenseId}:${part.senderId}`;
+      const key = `${part.expenseId}:${part.senderId}:${part.receiverId}`;
       const expected =
         BigInt(part.amountMinor) > BigInt(part.confirmedMinor)
           ? BigInt(part.amountMinor) - BigInt(part.confirmedMinor)

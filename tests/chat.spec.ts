@@ -485,7 +485,7 @@ test("un fallo devuelve el mensaje y conserva el formulario", async ({
   await open(page, [{ status: 503, error: "El asistente no tiene saldo." }]);
   await accept(page);
   await choose(page, "Manual");
-  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Cena");
+  await page.getByLabel("Nombre gasto 1", { exact: true }).fill("Cena");
   await choose(page, "Asistente IA");
   await expect(
     page.getByRole("heading", { name: "Me falta un dato" }),
@@ -497,9 +497,9 @@ test("un fallo devuelve el mensaje y conserva el formulario", async ({
   );
   await press(page, /^Cambiar método/);
   await choose(page, "Manual");
-  await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
-  ).toHaveValue("Cena");
+  await expect(page.getByLabel("Nombre gasto 1", { exact: true })).toHaveValue(
+    "Cena",
+  );
 });
 
 test("muestra las instrucciones de un archivo como texto y cabe en pantalla", async ({
@@ -534,7 +534,7 @@ test("sin configurar, el chat no aparece y el formulario funciona", async ({
 }) => {
   await open(page, [], false);
   await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
+    page.getByLabel("Nombre gasto 1", { exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Asistente IA")).toHaveCount(0);
 });
@@ -570,7 +570,7 @@ test("ambos métodos se ofrecen por igual y ninguno viene elegido", async ({
   await expect(ai).toContainText("Conversa y adjunta");
   for (const option of [manual, ai])
     await expect(option).toHaveAttribute("aria-pressed", "false");
-  await expect(page.getByLabel("Descripción gasto 1")).toHaveCount(0);
+  await expect(page.getByLabel("Nombre gasto 1")).toHaveCount(0);
   await expect(page.getByLabel("Asistente IA")).toHaveCount(0);
   const [a, b] = [(await manual.boundingBox())!, (await ai.boundingBox())!];
   expect([b.width, b.height, b.y]).toEqual([a.width, a.height, a.y]);
@@ -586,7 +586,7 @@ test("ambos métodos se ofrecen por igual y ninguno viene elegido", async ({
   await expect(
     page.getByRole("button", { name: "Adjuntar", exact: true }),
   ).toBeVisible();
-  await expect(page.getByLabel("Descripción gasto 1")).toHaveCount(0);
+  await expect(page.getByLabel("Nombre gasto 1")).toHaveCount(0);
 });
 
 test("la plantilla adjunta no pasa por la IA; otro archivo se le puede pasar", async ({
@@ -729,7 +729,7 @@ test("la diferencia de céntimos sigue a quien pagó", async ({ page }) => {
     participants: table.participants.slice(0, 3),
   });
   await choose(page, "Manual");
-  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Cena");
+  await page.getByLabel("Nombre gasto 1", { exact: true }).fill("Cena");
   await page.getByLabel("Importe gasto 1", { exact: true }).fill("100");
   await page.getByLabel("Pagado por gasto 1").selectOption({ label: "Carla" });
   await press(page, "Revisar y agregar");

@@ -125,7 +125,9 @@ async function rpc(query: string, values: unknown[]) {
         409,
         reason === "move_settled"
           ? "Ya se liquidó una parte: ese gasto no se puede mover."
-          : "Esa parte ya se liquidó: no se puede cambiar quién la paga.",
+          : reason === "split_open"
+            ? "Ese gasto tiene una invitación abierta. Termina o cancela su reparto primero."
+            : "Esa parte ya se liquidó: no se puede cambiar quién la paga.",
       );
     if (reason === "move_people_missing")
       throw new HttpError(
@@ -200,6 +202,13 @@ export async function spacesApi(request: Request) {
           },
         });
       }
+      // What this account knows of its own expenses, to recognize new ones.
+      if (query.has("hints"))
+        return jsonResponse({
+          hints: await rpc("select app_api.expense_hints($1) as result", [
+            hash,
+          ]),
+        });
       if (query.has("detail"))
         return jsonResponse({
           expenses: await rpc(

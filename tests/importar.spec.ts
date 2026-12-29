@@ -24,7 +24,7 @@ function draft(rows: ImportRow[], version = 1): ImportJob {
 }
 async function fillRow(page: Page, index = 1) {
   await page
-    .getByLabel(`Descripción gasto ${index}`, { exact: true })
+    .getByLabel(`Nombre gasto ${index}`, { exact: true })
     .fill(index === 1 ? "Cena" : "Taxi");
   await page
     .getByLabel(`Fecha gasto ${index}`, { exact: true })
@@ -87,7 +87,7 @@ test("Agregar abre el modal y solo Confirmar registra gastos; cancelar conserva 
     modal.getByRole("heading", { name: "Confirmar gasto", exact: true }),
   ).toBeFocused();
   await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
+    page.getByLabel("Nombre gasto 1", { exact: true }),
   ).toBeDisabled();
   await expect(modal).toContainText("Cena");
   await expect(modal).toContainText("10.01");
@@ -97,9 +97,9 @@ test("Agregar abre el modal y solo Confirmar registra gastos; cancelar conserva 
   await expect(
     page.getByRole("button", { name: "Revisar y agregar", exact: true }),
   ).toBeFocused();
-  await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
-  ).toHaveValue("Cena");
+  await expect(page.getByLabel("Nombre gasto 1", { exact: true })).toHaveValue(
+    "Cena",
+  );
   expect(commands.map((c) => c.operation)).toEqual(["create"]);
   expect(current.rows[0]).toMatchObject({
     payerId: "a",
@@ -296,9 +296,9 @@ test("un mismo flujo permite añadir, quitar y confirmar dos gastos", async ({
   await page
     .getByRole("button", { name: "Quitar gasto 2", exact: true })
     .click();
-  await expect(
-    page.getByLabel("Descripción gasto 2", { exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByLabel("Nombre gasto 2", { exact: true })).toHaveCount(
+    0,
+  );
   await page
     .getByRole("button", { name: "Agregar otro gasto", exact: true })
     .click();
@@ -485,7 +485,7 @@ test("editing a duplicate row invalidates review and the keep-both decision", as
     page.getByRole("button", { name: "Revisar y agregar", exact: true }),
   ).toBeEnabled();
   await page
-    .getByLabel("Descripción gasto 1", { exact: true })
+    .getByLabel("Nombre gasto 1", { exact: true })
     .fill("Cena corregida");
   await expect(
     page.getByLabel("Mantener ambos en gasto 1", { exact: true }),
@@ -531,9 +531,7 @@ test("la plantilla se lee sin IA, señala lo dudoso y nunca guarda sola", async 
     page.getByText(/Leí la plantilla: 2 gastos\. Hay 1/),
   ).toBeVisible();
   await expect(page.getByText(/No encontré a «Brumo»/)).toBeVisible();
-  await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
-  ).toBeHidden();
+  await expect(page.getByLabel("Nombre gasto 1", { exact: true })).toBeHidden();
   const review = page.getByRole("button", { name: "Revisar y agregar" });
   await expect(review).toBeDisabled();
   // The corrected file replaces what the first one had brought.
@@ -562,16 +560,16 @@ test("un archivo que no es la plantilla no cambia el formulario", async ({
 }) => {
   await page.route("**/api/session", (r) => r.fulfill({ json: session }));
   await page.goto("/gastos/nuevo");
-  await page.getByLabel("Descripción gasto 1", { exact: true }).fill("Cena");
+  await page.getByLabel("Nombre gasto 1", { exact: true }).fill("Cena");
   await page.getByLabel("Subir plantilla Excel").setInputFiles({
     name: "banco.csv",
     mimeType: "text/csv",
     buffer: Buffer.from("Fecha,Cargo\n2026-10-30,12"),
   });
   await expect(page.getByText(/no es la plantilla/)).toBeVisible();
-  await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
-  ).toHaveValue("Cena");
+  await expect(page.getByLabel("Nombre gasto 1", { exact: true })).toHaveValue(
+    "Cena",
+  );
 });
 
 test("cancelar el registro cancela el snapshot preparado y vuelve al dashboard", async ({
@@ -688,11 +686,11 @@ test("un resultado parcial permite corregir y confirmar únicamente el gasto fal
     page.getByRole("button", { name: "Revisar y agregar", exact: true }),
   ).toBeFocused();
   await page
-    .getByLabel("Descripción gasto 2", { exact: true })
+    .getByLabel("Nombre gasto 2", { exact: true })
     .fill("Taxi corregido");
-  await expect(
-    page.getByLabel("Descripción gasto 2", { exact: true }),
-  ).toHaveValue("Taxi corregido");
+  await expect(page.getByLabel("Nombre gasto 2", { exact: true })).toHaveValue(
+    "Taxi corregido",
+  );
   await page
     .getByRole("button", { name: "Revisar y agregar", exact: true })
     .click();

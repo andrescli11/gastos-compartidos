@@ -1,5 +1,6 @@
 import { PersistenceError, type SqlExecutor } from "./expense-repository";
 import { validItems } from "../domain/expense-items.ts";
+import { validBank, validPlace } from "../domain/expense-source.ts";
 import { hashToken } from "./tokens";
 import type { ImportCommand, ImportJob, ImportRow } from "./import-contract";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -36,6 +37,17 @@ function failure(e: unknown): never {
     throw new PersistenceError("INVALID_INPUT");
   throw new PersistenceError("UNAVAILABLE");
 }
+const parts = (v: unknown) =>
+  Array.isArray(v) &&
+  v.length <= 200 &&
+  v.every(
+    (s) =>
+      object(s) &&
+      typeof s.participantId === "string" &&
+      s.participantId.length <= 36 &&
+      typeof s.amountMinor === "string" &&
+      s.amountMinor.length <= 20,
+  );
 function rows(v: unknown): v is ImportRow[] {
   if (!Array.isArray(v) || v.length < 1 || v.length > 200) return false;
   const ids = new Set<string>();
@@ -58,18 +70,13 @@ function rows(v: unknown): v is ImportRow[] {
       ["", "PEN", "USD"].includes(String(r.currency)) &&
       typeof r.payerId === "string" &&
       r.payerId.length <= 36 &&
-      Array.isArray(r.splits) &&
-      r.splits.length <= 200 &&
-      r.splits.every(
-        (s) =>
-          object(s) &&
-          typeof s.participantId === "string" &&
-          s.participantId.length <= 36 &&
-          typeof s.amountMinor === "string" &&
-          s.amountMinor.length <= 20,
-      ) &&
+      parts(r.splits) &&
+      (r.payers === undefined || parts(r.payers)) &&
       (r.items === undefined ||
         validItems(r.items, r.amountMinor, r.splits as ImportRow["splits"])) &&
+      (r.place === undefined || validPlace(r.place)) &&
+      ["undefined", "boolean"].includes(typeof r.nameAuto) &&
+      (r.bank === undefined || validBank(r.bank)) &&
       typeof r.selected === "boolean" &&
       typeof r.reviewed === "boolean" &&
       typeof r.keepBoth === "boolean" &&

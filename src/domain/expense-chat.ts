@@ -7,6 +7,8 @@ import {
   signed,
   type DraftItem,
 } from "./expense-items.ts";
+import type { BankNote } from "./expense-source.ts";
+import type { Paid } from "./payers.ts";
 
 /** Part of an expense that is shared by amounts and not by items. */
 export type ChatPart = {
@@ -18,12 +20,20 @@ export type ChatPart = {
 };
 /** Shared by the browser and the server. Nothing here is a saved expense. */
 export type ChatExpense = {
+  /** The name the person gave it or, if none, what was bought. */
   description: string;
+  /** The person said the name. */
+  named?: boolean;
+  /** Said by the person or printed in a receipt, never taken from the bank. */
+  place?: string;
+  bank?: BankNote;
   /** Empty when unknown: the person completes it, it is never guessed. */
   spentOn: string;
   amount: string;
   currency: Currency | "";
   payerId: string;
+  /** What each one put, when several paid. */
+  payers?: Paid[];
   /** What the document lists, if there is one. */
   items: DraftItem[];
   /** Each item is paid by its own people; otherwise `parts` says who pays. */
@@ -213,6 +223,7 @@ export function planGroup(
   const free = kept.filter((person) => person.unnamed);
   const used = expenses.flatMap((expense) => [
     expense.payerId,
+    ...(expense.payers ?? []).map((one) => one.participantId),
     ...[...expense.items, ...expense.parts].flatMap((part) => part.people),
   ]);
   // The assistant may speak of the third unnamed person before there are three.
@@ -247,9 +258,15 @@ function mapPeople(
     ...part,
     people: part.people.map(real).filter(Boolean),
   });
+  const { payers, ...rest } = expense;
+  const paid = payers?.map((one) => ({
+    ...one,
+    participantId: real(one.participantId),
+  }));
   return {
-    ...expense,
+    ...rest,
     payerId: real(expense.payerId),
+    ...(paid?.every((one) => one.participantId) ? { payers: paid } : {}),
     items: expense.items.map(place),
     parts: expense.parts.map(place),
   };

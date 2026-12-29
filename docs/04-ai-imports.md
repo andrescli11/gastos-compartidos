@@ -47,7 +47,7 @@ Cada candidato incluye:
 
 - Referencia localizable a la fuente.
 - Fecha literal y fecha normalizada o `null`.
-- Comercio y descripción.
+- Qué se compró, lugar y, por separado, los datos del banco: concepto literal, destinatario, mensaje, hora, medio y número de operación (ADR050).
 - Importe literal y decimal normalizado o `null`.
 - Moneda literal y `PEN`, `USD` o `null`.
 - Tipo: gasto, devolución, transferencia o desconocido.

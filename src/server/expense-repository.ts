@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import type { Cover } from "../domain/money.ts";
+import { PAYER_LIMIT, type Paid } from "../domain/payers.ts";
 import { validItems, type ExpenseItem } from "../domain/expense-items.ts";
+import {
+  validBank,
+  validPlace,
+  type BankNote,
+} from "../domain/expense-source.ts";
 if (typeof window !== "undefined")
   throw new Error("Módulo exclusivo del servidor.");
 
@@ -16,8 +22,16 @@ export type ExpenseRecord = {
   state: "active" | "voided";
   version: number;
   splits: ExpenseSplitRecord[];
+  /** What each one put, when several paid. Null only in a command. */
+  payers?: Paid[] | null;
   /** What was bought and who pays each thing; editing without them drops them. */
   items?: ExpenseItem[];
+  /** Where it was. Null only in a command, to remove it. */
+  place?: string | null;
+  /** The app suggested the name. */
+  nameAuto?: boolean;
+  /** Only whoever paid or recorded it receives it; without it, it stays. */
+  bank?: BankNote | null;
   /** In Personal, where the balances of a shared expense are kept. */
   ledgerId?: string;
   /** Who pays the part of somebody else. */
@@ -36,6 +50,10 @@ type ExpenseFields = Pick<
   | "currency"
   | "splits"
   | "items"
+  | "place"
+  | "nameAuto"
+  | "bank"
+  | "payers"
 >;
 export type ExpenseCommand =
   | ({ operation: "create" } & ExpenseFields)
@@ -125,6 +143,27 @@ function realDate(value: unknown): value is string {
     Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
   );
 }
+/** One amount per person, adding up to the total. */
+function addUp(parts: unknown[], amountMinor: string): boolean {
+  const ids = new Set<string>();
+  let total = 0n;
+  for (const part of parts) {
+    if (
+      !object(part) ||
+      Object.keys(part).some(
+        (k) => !["participantId", "amountMinor"].includes(k),
+      ) ||
+      !isUuid(part.participantId) ||
+      !minor(part.amountMinor)
+    )
+      return false;
+    const id = part.participantId.toLowerCase();
+    if (ids.has(id)) return false;
+    ids.add(id);
+    total += BigInt(part.amountMinor);
+  }
+  return total === BigInt(amountMinor);
+}
 function validFields(value: Record<string, unknown>): boolean {
   if (
     !isUuid(value.payerId) ||
@@ -139,25 +178,23 @@ function validFields(value: Record<string, unknown>): boolean {
     value.splits.length > 200
   )
     return false;
-  const ids = new Set<string>();
-  let total = 0n;
-  for (const split of value.splits) {
-    if (
-      !object(split) ||
-      Object.keys(split).some(
-        (k) => !["participantId", "amountMinor"].includes(k),
-      ) ||
-      !isUuid(split.participantId) ||
-      !minor(split.amountMinor)
-    )
-      return false;
-    const id = split.participantId.toLowerCase();
-    if (ids.has(id)) return false;
-    ids.add(id);
-    total += BigInt(split.amountMinor);
-  }
+  const { payers } = value;
   return (
-    total === BigInt(value.amountMinor) &&
+    addUp(value.splits, value.amountMinor) &&
+    (payers === undefined ||
+      payers === null ||
+      (Array.isArray(payers) &&
+        payers.length > 1 &&
+        payers.length <= PAYER_LIMIT &&
+        addUp(payers, value.amountMinor) &&
+        payers.some((one) => one.participantId === value.payerId))) &&
+    (value.place === undefined ||
+      value.place === null ||
+      validPlace(value.place)) &&
+    ["undefined", "boolean"].includes(typeof value.nameAuto) &&
+    (value.bank === undefined ||
+      value.bank === null ||
+      validBank(value.bank)) &&
     (value.items === undefined ||
       validItems(
         value.items,
@@ -182,6 +219,10 @@ export function validateExpenseCommand(
     "currency",
     "splits",
     "items",
+    "place",
+    "nameAuto",
+    "bank",
+    "payers",
   ];
   const allowed =
     value.operation === "create"
@@ -250,7 +291,11 @@ function record(value: unknown): ExpenseRecord {
       participantId: s.participantId,
       amountMinor: s.amountMinor,
     })),
+    ...(clean.payers ? { payers: clean.payers } : {}),
     ...(clean.items ? { items: clean.items } : {}),
+    ...(clean.place ? { place: clean.place } : {}),
+    ...(clean.nameAuto ? { nameAuto: true } : {}),
+    ...(clean.bank ? { bank: clean.bank } : {}),
     ...(isUuid(clean.ledgerId) ? { ledgerId: clean.ledgerId } : {}),
     ...(clean.covers
       ? {
@@ -286,7 +331,8 @@ function safeFailure(error: unknown): never {
     error.message === "expense_version_conflict"
   )
     throw new PersistenceError("STALE_VERSION");
-  if (["23505", "40001", "40P01"].includes(code))
+  // 55000: while an invitation is open the expense does not change.
+  if (["23505", "40001", "40P01", "55000"].includes(code))
     throw new PersistenceError("CONFLICT");
   if (
     [

@@ -65,13 +65,13 @@ async function open(page: Page) {
   });
   await expect(dialog).toBeVisible();
   await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
+    page.getByLabel("Nombre gasto 1", { exact: true }),
   ).toBeVisible();
   return dialog;
 }
 async function fill(page: Page) {
   await page
-    .getByLabel("Descripción gasto 1", { exact: true })
+    .getByLabel("Nombre gasto 1", { exact: true })
     .fill("Cena compartida");
   await page.getByLabel("Fecha gasto 1", { exact: true }).fill("2026-10-30");
   await page.getByLabel("Importe gasto 1", { exact: true }).fill("10.00");
@@ -178,15 +178,13 @@ test("el ingreso se abre en la página, conserva filtros, protege cambios y devu
     page.getByRole("heading", { name: "Ingresar gasto", exact: true }),
   ).toBeFocused();
   await expect(page.getByLabel("Buscar", { exact: true })).toBeVisible();
-  await page
-    .getByLabel("Descripción gasto 1", { exact: true })
-    .fill("Sin guardar");
+  await page.getByLabel("Nombre gasto 1", { exact: true }).fill("Sin guardar");
   page.once("dialog", (d) => d.dismiss());
   await page.getByRole("button", { name: "Cerrar registro de gastos" }).click();
   await expect(dialog).toBeVisible();
-  await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
-  ).toHaveValue("Sin guardar");
+  await expect(page.getByLabel("Nombre gasto 1", { exact: true })).toHaveValue(
+    "Sin guardar",
+  );
   page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Cerrar registro de gastos" }).click();
   await expect(dialog).toHaveCount(0);
@@ -213,7 +211,7 @@ test("revisión y confirmación comparten un solo modal; guardar actualiza la vi
     .getByRole("button", { name: "Agregar otro gasto", exact: true })
     .click();
   await expect(
-    page.getByLabel("Descripción gasto 2", { exact: true }),
+    page.getByLabel("Nombre gasto 2", { exact: true }),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Quitar gasto 2", exact: true })
@@ -231,9 +229,9 @@ test("revisión y confirmación comparten un solo modal; guardar actualiza la vi
   await confirmation
     .getByRole("button", { name: "Volver", exact: true })
     .click();
-  await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
-  ).toHaveValue("Cena compartida");
+  await expect(page.getByLabel("Nombre gasto 1", { exact: true })).toHaveValue(
+    "Cena compartida",
+  );
   // Escape in the confirmation only goes back to the form.
   await page
     .getByRole("button", { name: "Revisar y agregar", exact: true })
@@ -241,7 +239,7 @@ test("revisión y confirmación comparten un solo modal; guardar actualiza la vi
   await expect(confirmation).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(
-    page.getByLabel("Descripción gasto 1", { exact: true }),
+    page.getByLabel("Nombre gasto 1", { exact: true }),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Revisar y agregar", exact: true })
@@ -404,7 +402,7 @@ test("descartar una edición para ingresar gastos limpia el editor anterior", as
   );
   await page.goto("/gastos");
   await page.getByRole("button", { name: "Editar", exact: true }).click();
-  await page.getByLabel("Descripción", { exact: true }).fill("Otra");
+  await page.getByLabel("Nombre", { exact: true }).fill("Otra");
   page.once("dialog", (d) => d.dismiss());
   await page
     .getByRole("button", { name: "Ingresar gasto", exact: true })
