@@ -30,6 +30,7 @@ import {
   itemsProblem,
   SavedItems,
 } from "./expense-items";
+import SplitLink, { invitable, useOpenSplits } from "./split-link";
 import { canActFor, useSpaceApi } from "./space-client";
 import Link from "next/link";
 import {
@@ -837,6 +838,7 @@ export default function ExpenseWorkspace({
   };
   const payFor = usePayFor(shared);
   const me = context?.participantId ?? null;
+  const openSplits = useOpenSplits(expenses);
   /** The saved expense may no longer allow what was asked in its form. */
   function startPaying(expense: ExpenseRecord, undo: string | null) {
     if (undo === null) {
@@ -985,7 +987,11 @@ export default function ExpenseWorkspace({
     );
   };
   const expenseActions = (e: ExpenseRecord) =>
-    canManage(e) || e.ledgerId || payable(e, me).length ? (
+    openSplits[e.id] && e.payerId === me ? (
+      <div className="actions">
+        <SplitLink expense={e} split={openSplits[e.id]} />
+      </div>
+    ) : canManage(e) || e.ledgerId || payable(e, me).length ? (
       <div className="actions">
         {canManage(e) ? (
           <>
@@ -1000,6 +1006,7 @@ export default function ExpenseWorkspace({
                 Mover
               </button>
             ) : null}
+            {invitable(e, me) ? <SplitLink expense={e} /> : null}
           </>
         ) : null}
         {e.ledgerId ? (

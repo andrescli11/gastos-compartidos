@@ -19,6 +19,7 @@ import ExpenseRow, {
   editable,
   equalParts,
   guided,
+  itemsGap,
   kept,
   manualExpense,
   needsAcknowledgement,
@@ -27,6 +28,7 @@ import ExpenseRow, {
   payload,
   recalculate,
   rowErrors,
+  savedItems,
   splitText,
   started,
   type EditableRow,
@@ -37,7 +39,7 @@ import ExpenseGuide from "./expense-guide";
 import LoosePeople, { unnamed } from "./loose-people";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import { parseCsv, CSV_LIMITS, CsvError, type CsvTable } from "@/domain/csv";
-import { mainPayer, payerNames, whoPaid } from "@/domain/payers";
+import { mainPayer, payerNames, payersProblem, whoPaid } from "@/domain/payers";
 import {
   CHAT_LIMITS,
   placePeople,
@@ -54,7 +56,11 @@ import {
   rememberPending,
   type PendingOperation,
 } from "@/domain/pending-operation";
+import type { InviteMode } from "@/domain/invite";
 import type { ImportJob } from "@/server/import-contract";
+import InviteOptions, { InviteOffer } from "./invite-options";
+import { usersApi } from "./users-client";
+import split from "./reparto.module.css";
 import styles from "./expense-entry.module.css";
 
 type Method = "manual" | "ai";
@@ -210,6 +216,11 @@ export default function ImportWorkspace({
   const [error, setError] = useState(""),
     [message, setMessage] = useState("");
   const [review, setReview] = useState(false);
+  /** Choosing how the others will say their share. */
+  const [inviting, setInviting] = useState(false);
+  /** Saved, but the invitation was not created yet. */
+  const [keptAsMine, setKeptAsMine] = useState(false);
+  const created = useRef<{ body: string; key: string } | null>(null);
   /** Null until known. */
   const [chat, setChat] = useState<boolean | null>(null);
   const [chosen, setChosen] = useState<Method | null>(carry?.method ?? null);
@@ -357,13 +368,13 @@ export default function ImportWorkspace({
   useEffect(() => {
     if (!hasUnsaved && !busy && !uncertain && !review && !reading) return;
     const handler = (event: BeforeUnloadEvent) => {
-      if (leaving.current) return;
+      if (leaving.current || keptAsMine) return;
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [hasUnsaved, busy, uncertain, review, reading]);
+  }, [hasUnsaved, busy, uncertain, review, reading, keptAsMine]);
   useTripNavigationGuard(() => {
     if (reading) {
       chatHandle.current?.stop();
@@ -1380,6 +1391,118 @@ export default function ImportWorkspace({
     return () => clearTimeout(timer);
   });
   useEffect(() => () => clearTimeout(waiting.current), []);
+  /** The same expense, all mine until each one says their share. */
+  const candidate =
+    session?.participantId &&
+    selected.length === 1 &&
+    drafts.length === 1 &&
+    selected[0].payerId === session.participantId
+      ? selected[0]
+      : null;
+  const alsoPaid = (candidate?.payers ?? []).filter(
+    (one) => one.participantId !== candidate?.payerId,
+  );
+  const whole = candidate
+    ? {
+        ...candidate,
+        payers: undefined,
+        beneficiaries: [candidate.payerId],
+        among: undefined,
+        custom: false,
+        customAmounts: {},
+        byItem: false,
+        parts: undefined,
+        splits: equalParts(
+          [candidate.payerId],
+          candidate.amountText,
+          candidate.payerId,
+        ),
+      }
+    : null;
+  const canInvite =
+    !!whole &&
+    !!session &&
+    !rowErrors(whole, session).length &&
+    itemsGap(whole) === 0n &&
+    (!needsAcknowledgement(whole) || whole.reviewed) &&
+    !payersProblem(
+      candidate!.payers,
+      candidate!.amountMinor,
+      candidate!.currency,
+      () => true,
+    );
+  const offer = whole ? (
+    <InviteOffer
+      disabled={locked || adjusting || !canInvite}
+      onClick={() => {
+        setError("");
+        setMessage("");
+        setInviting(true);
+      }}
+    />
+  ) : null;
+  async function invite(mode: InviteMode, people: number | null) {
+    if (!whole || !session || locked) return;
+    const row = payload(whole, session);
+    const body = JSON.stringify({
+      operation: "create",
+      description: row.description,
+      nameAuto: !!row.nameAuto,
+      place: row.place ?? null,
+      bank: row.bank ?? null,
+      spentOn: row.spentOn,
+      amountMinor: row.amountMinor,
+      currency: row.currency,
+      payerId: row.payerId,
+      splits: row.splits,
+      ...(row.items ? { items: row.items } : {}),
+    });
+    // Tried again after losing the answer, it is the same expense.
+    if (created.current?.body !== body)
+      created.current = { body, key: crypto.randomUUID() };
+    if (job && !(await discardJob())) return;
+    setJob(null);
+    setBusy(true);
+    setError("");
+    try {
+      const { expense } = await api<{ expense: { id: string } }>(
+        "/api/expenses",
+        {
+          method: "POST",
+          headers: requestHeaders(created.current.key),
+          body,
+        },
+      );
+      try {
+        await usersApi(
+          "/api/repartos",
+          {
+            operation: "open",
+            expense: expense.id,
+            mode,
+            people,
+            ...(alsoPaid.length ? { payers: alsoPaid } : {}),
+          },
+          session.csrfToken,
+        );
+      } catch {
+        if (alsoPaid.length) {
+          setKeptAsMine(true);
+          setError(
+            "El gasto ya quedó guardado como tuyo. Inténtalo de nuevo para crear la invitación.",
+          );
+          setBusy(false);
+          return;
+        }
+        // It is saved as mine: the next page offers to invite again.
+      }
+      leaving.current = true;
+      router.push("/reparto?gasto=" + expense.id);
+    } catch (cause) {
+      fail(cause);
+      setBusy(false);
+    }
+  }
   const submit = (
     <button
       type="button"
@@ -1480,7 +1603,7 @@ export default function ImportWorkspace({
     </>
   );
   // Inside the window the confirmation takes the place of the form.
-  const replaced = !!onClose && confirming;
+  const replaced = (!!onClose && confirming) || !!inviting;
   const wasReplaced = useRef(false);
   useEffect(() => {
     if (replaced) title.current?.focus();
@@ -1495,7 +1618,11 @@ export default function ImportWorkspace({
     >
       <div className={styles.head}>
         <h2 id="expense-entry-title" ref={title} tabIndex={-1}>
-          {replaced ? confirmTitle : "Ingresar gasto"}
+          {inviting
+            ? "Invitar a unirse"
+            : replaced
+              ? confirmTitle
+              : "Ingresar gasto"}
         </h2>
         <button
           type="button"
@@ -1553,6 +1680,27 @@ export default function ImportWorkspace({
           >
             Ver gastos
           </Link>
+        </div>
+      ) : null}
+      {inviting && whole ? (
+        <div className={`${split.sheet} ${split.plain}`}>
+          <div className={split.head}>
+            <p>
+              {nameOf(whole, hints)} ·{" "}
+              {partMoney(whole.amountMinor, whole.currency)}
+            </p>
+          </div>
+          <InviteOptions
+            hasItems={
+              !!savedItems(whole, [whole.payerId])?.some(
+                (item) => item.participantIds.length,
+              )
+            }
+            least={Math.max(2, alsoPaid.length + 1)}
+            busy={busy}
+            onBack={keptAsMine ? undefined : () => setInviting(false)}
+            onCreate={(mode, people) => void invite(mode, people)}
+          />
         </div>
       ) : null}
       <div
@@ -1677,6 +1825,7 @@ export default function ImportWorkspace({
                       adding={busy}
                       invalid={invalid}
                       extras={extras}
+                      invite={offer}
                       onHint={setHint}
                       onChange={(next) => {
                         setRows((current) =>
@@ -1791,6 +1940,7 @@ export default function ImportWorkspace({
                           .join(" · ")}
                       </p>
                     ) : null}
+                    {offer}
                     <div className={styles.actions}>
                       <button
                         type="button"

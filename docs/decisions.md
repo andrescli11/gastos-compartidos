@@ -551,3 +551,22 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 - El asistente entiende cuánto puso cada uno. Si no cuadra o no conoce a alguien, lo pregunta. La plantilla Excel conserva un pagador por fila.
 
 **Migración y rollback:** `20261231000005_several_payers.sql` agrega una tabla y ajusta funciones; no cambia gastos ni saldos. Se aplica antes de publicar la app. La versión anterior funciona con ella: conserva los pagadores al editar y rechaza el cambio si el importe o el responsable ya no cuadran.
+
+## ADR052 — Invitar a unirse a un gasto
+
+**Decisión del propietario:** quien registró un gasto puede invitar a otras personas con un enlace o un código QR para que cada una indique su parte: por ítem, por monto o en partes iguales. Nadie está obligado a crear una cuenta. Al guardar, si alguien no está en el espacio, se pregunta si agregarlo, crear un espacio nuevo o guardar el gasto en Personal; ninguna opción viene marcada.
+
+**Reglas:**
+
+- Solo se invita a un gasto propio que aún no está repartido. Mientras el reparto está abierto, el gasto sigue entero a nombre de quien lo registró, no cambia saldos y no se puede editar, anular ni mover.
+- La cantidad de personas es opcional y se puede cambiar. Nunca baja de las que ya se unieron.
+- Quien tiene la sesión abierta puede unirse con su usuario. Los demás escriben un nombre, y su teléfono los reconoce al volver al enlace.
+- Lo que alguien dice que puso cuenta solo cuando quien registró el gasto lo confirma.
+- Nada se guarda sin revisión: quien invitó asigna lo que falta, ve el resultado y elige dónde guardarlo. Si alguien cambia algo entre tanto, debe revisarlo de nuevo.
+- Si un nombre coincide con un contacto, se pregunta si es la misma persona.
+- «Agregar al espacio» solo aparece si quien invitó puede agregar personas. En Personal, los demás ven solo ese gasto.
+- Quien no tiene cuenta queda como participante sin acceso. El enlace no crea usuarios: para eso sigue siendo necesaria la invitación personal (ADR042).
+
+**Privacidad y seguridad:** el enlace lleva un código imposible de adivinar en la parte de la dirección que el navegador no envía al servidor. PostgreSQL guarda solo su huella. Vence en 7 días o al guardar o cancelar. Quien lo abre ve únicamente ese gasto, sin datos del banco ni del espacio, y solo su propio aporte y su resultado. Después de guardar, lo siguen viendo solo quienes participaron. Los permisos, límites y totales se validan en PostgreSQL. Las invitaciones se borran 30 días después de cerrarse o vencer.
+
+**Migración y rollback:** `20261231000006_expense_invites.sql` agrega dos tablas, funciones y una protección para los gastos con reparto abierto; no cambia gastos ni saldos. Se aplica antes de publicar la app. La versión anterior funciona con ella, pero no puede cerrar un reparto abierto: esos gastos se vuelven a editar cuando vence la invitación.

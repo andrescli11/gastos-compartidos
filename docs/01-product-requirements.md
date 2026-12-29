@@ -38,7 +38,7 @@ Accede mediante un enlace administrativo independiente. Puede gestionar todos lo
 
 ### 3.2 Registro individual
 
-Campos mínimos: fecha, importe, moneda, pagador y uno o más participantes beneficiarios. El nombre se sugiere si nadie lo escribe y el lugar es opcional (ADR050).
+Campos mínimos: fecha, importe, moneda, uno o más pagadores (ADR051) y uno o más participantes beneficiarios. El nombre se sugiere si nadie lo escribe y el lugar es opcional (ADR050).
 
 - Monedas admitidas: PEN y USD.
 - El reparto es igual por defecto.
@@ -105,6 +105,10 @@ Abrir enlace → dashboard → «Ingresar gastos» → «Manual» → descargar 
 ### Gasto de Personal repartido con otras personas
 
 Dashboard → «Ingresar gasto» → Personal → «Repartir con otras personas» → indicar cuántas son, con nombres opcionales (contactos o personas nuevas) → completar el gasto → «Revisar y agregar» → «Confirmar». Queda en el Personal de cada participante con usuario, con su parte y su saldo. También se puede copiar un resumen, o guardar solo la parte propia. Reglas y privacidad en ADR044.
+
+### Invitar a unirse a un gasto
+
+Registrar el gasto → «Invitar a unirse» → elegir por ítem, por monto o partes iguales y, si se sabe, cuántas personas son → compartir el enlace o el QR → cada persona indica su parte, con o sin usuario → quien registró el gasto confirma lo que otros pusieron, asigna lo que falta y revisa → si alguien no está en el espacio, elige dónde guardarlo → «Guardar reparto». Reglas y privacidad en ADR052.
 
 ### Liquidar el viaje
 

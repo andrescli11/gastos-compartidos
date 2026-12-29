@@ -23,6 +23,7 @@ import { anyDate, DateRangeFields, inRange } from "./date-range";
 import MonthSelect from "./month-select";
 import { MovedNote, useMove } from "./move-expenses";
 import { PartNote, PayButton, PayingNote, usePayFor } from "./pay-for";
+import SplitLink, { invitable, useOpenSplits } from "./split-link";
 import { currentMonth, spaceApi, SpaceError } from "./space-client";
 import { useTripNavigation } from "./trip-navigation";
 import styles from "./users.module.css";
@@ -67,6 +68,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
       "?detail=" + value,
       { signal },
     );
+  const openSplits = useOpenSplits(expenses);
   const router = useRouter();
   const shared = {
     csrfToken,
@@ -231,7 +233,9 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
   // The space keeps its own rules, so it is changed there.
   const actions = (e: MonthExpense) => (
     <div className="actions">
-      {e.canEdit ? (
+      {openSplits[e.id] && e.payerId === e.me ? (
+        <SplitLink expense={e} split={openSplits[e.id]} />
+      ) : e.canEdit ? (
         <>
           <Link
             href={`/espacios/${e.spaceId}?editar=${e.id}`}
@@ -258,6 +262,7 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
           >
             Mover
           </button>
+          {invitable(e, e.me) ? <SplitLink expense={e} /> : null}
         </>
       ) : null}
       <Link
@@ -468,7 +473,8 @@ export default function MonthExpenses({ initial }: { initial?: string }) {
                     <h3>{e.description}</h3>
                     <PlaceNote expense={e} />
                     <p>
-                      <time dateTime={e.spentOn}>{day(e.spentOn)}</time> · Pagó{" "}
+                      <time dateTime={e.spentOn}>{day(e.spentOn)}</time> ·{" "}
+                      {e.payers?.length ? "Pagaron" : "Pagó"}{" "}
                       {payerNames(e, (id) => e.names[id])} · {e.spaceName}
                     </p>
                     <strong>

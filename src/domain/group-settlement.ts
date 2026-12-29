@@ -165,7 +165,7 @@ export function groupSettlementBooks(
         part.receiverId,
         BigInt(part.remainingMinor),
         {
-          id: `expense:${part.expenseId}:${part.senderId}`,
+          id: `expense:${part.expenseId}:${part.senderId}:${part.receiverId}`,
           kind: "expense",
           expenseId: part.expenseId,
           description: part.description,

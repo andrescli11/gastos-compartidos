@@ -153,6 +153,7 @@ export default function ExpenseGuide({
   adding,
   invalid,
   extras,
+  invite,
   onChange,
   onRemove,
   onAdd,
@@ -173,6 +174,8 @@ export default function ExpenseGuide({
   adding: boolean;
   invalid: boolean;
   extras?: ReactNode;
+  /** Others can say their share themselves. */
+  invite?: ReactNode;
   onChange: (row: EditableRow) => void;
   onRemove: (id: string) => void;
   onAdd: () => void;
@@ -1607,6 +1610,7 @@ export default function ExpenseGuide({
       ) : (
         list()
       )}
+      {row && step !== "missing" && step !== "gasto" ? invite : null}
       {several && row && step !== "summary" ? (
         <button
           type="button"

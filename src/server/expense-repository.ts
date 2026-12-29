@@ -331,7 +331,8 @@ function safeFailure(error: unknown): never {
     error.message === "expense_version_conflict"
   )
     throw new PersistenceError("STALE_VERSION");
-  if (["23505", "40001", "40P01"].includes(code))
+  // 55000: while an invitation is open the expense does not change.
+  if (["23505", "40001", "40P01", "55000"].includes(code))
     throw new PersistenceError("CONFLICT");
   if (
     [
