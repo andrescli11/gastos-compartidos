@@ -216,8 +216,9 @@ export function createApi(deps: ApiDependencies) {
       validateExpenseCommand(body);
       const idempotencyKey = request.headers.get("idempotency-key");
       if (!idempotencyKey) throw new PersistenceError("INVALID_INPUT");
-      const expense = await deps.expenses.mutate(session, idempotencyKey, body);
-      return jsonResponse({ expense });
+      return jsonResponse(
+        await deps.expenses.mutate(session, idempotencyKey, body),
+      );
     } catch (e) {
       return errorResponse(e);
     }

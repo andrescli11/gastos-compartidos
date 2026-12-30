@@ -1,5 +1,5 @@
 "use client";
-import { CaretRightIcon, CopyIcon, ExportIcon } from "@phosphor-icons/react";
+import { CopyIcon, ExportIcon } from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -24,6 +24,11 @@ import {
 import { debtsOf } from "@/domain/payers";
 import InviteOptions, { PeopleStepper } from "./invite-options";
 import { WhoOwes } from "./paid-by";
+import SavePlace, {
+  placeTitle,
+  type Place,
+  type PlaceStep,
+} from "./save-place";
 import {
   had,
   money,
@@ -40,7 +45,6 @@ import styles from "./reparto.module.css";
 
 type Open = OwnInvite & { token?: string; url?: string };
 type None = { state: "none"; expense: OwnInvite["expense"] };
-type Place = "here" | "add" | "new" | "personal";
 type Step =
   | "link"
   | "track"
@@ -48,8 +52,7 @@ type Step =
   | "rest"
   | "same"
   | "review"
-  | "where"
-  | Exclude<Place, "here">
+  | PlaceStep
   | "count"
   | "cancel";
 /** Who somebody without a user is: a contact, or a new one with its name. */
@@ -398,7 +401,6 @@ export default function SplitOwner({ expense }: { expense: string }) {
     person.owner || person.member || !!contact(person)?.member;
   const uses = (person: InvitePerson) => person.user || contact(person)?.user;
   const outside = taking.filter((person) => !inside(person));
-  const away = joinWords(outside.map(called));
   const split = {
     payerId: me.id,
     amountMinor,
@@ -426,7 +428,7 @@ export default function SplitOwner({ expense }: { expense: string }) {
       return setStep("same");
     setStep("review");
   }
-  async function finish(place: Place) {
+  async function finish(place: Place | "here") {
     operation.current ||= crypto.randomUUID();
     const done = await send(() =>
       usersApi<{ expenseId: string; spaceId: string }>(
@@ -723,185 +725,51 @@ export default function SplitOwner({ expense }: { expense: string }) {
       </div>,
     );
   }
-  const rethink = (
-    <button
-      type="button"
-      className={`${styles.link} ${styles.center}`}
-      disabled={busy}
-      onClick={() => setStep("where")}
-    >
-      Elegir otra opción
-    </button>
-  );
-  const save = (place: Place, text: string, ready = true) => (
-    <div className={styles.actions}>
-      <button
-        type="button"
-        className={styles.primary}
-        disabled={busy || !ready}
-        onClick={() => void finish(place)}
-      >
-        {busy ? "Guardando…" : text}
-      </button>
-      {rethink}
-    </div>
-  );
-  if (step === "where") {
-    const within = taking.filter((person) => !person.owner && inside(person));
-    const everybody = joinWords(
-      taking.map((person) => (person.owner ? "tú" : called(person))),
-    );
-    const one = outside.length === 1;
-    const choice = (to: Exclude<Place, "here">, text: string, note: string) => (
-      <button
-        type="button"
-        className={styles.place}
-        disabled={busy}
-        onClick={() => {
-          if (to === "new" && !spaceName)
-            setSpaceName(description.slice(0, 80));
-          setStep(to);
-        }}
-      >
-        <span>
-          {text}
-          <small>{note}</small>
-        </span>
-        <CaretRightIcon size={18} aria-hidden="true" />
-      </button>
-    );
+  if (
+    step === "where" ||
+    step === "add" ||
+    step === "new" ||
+    step === "personal"
+  ) {
+    const everybody = taking.map((person) => ({
+      id: person.id,
+      name: called(person),
+      me: person.owner,
+      inside: inside(person),
+      uses: !!uses(person),
+    }));
     return sheet(
-      "¿Dónde guardamos este gasto?",
+      placeTitle(step, everybody, space.name),
       line,
-      <div className={styles.columns}>
-        <div className={styles.stack}>
-          <p>
-            {away} {one ? "se unió" : "se unieron"} al gasto, pero no{" "}
-            {one ? "está" : "están"} en {space.name}.
-            {within.length ? ` ${joinWords(within.map(called))} sí.` : ""}
-          </p>
-          {space.canAdd
-            ? choice(
-                "add",
-                `Agregar a ${away} a ${space.name}`,
-                `${one ? "Verá" : "Verán"} todos los gastos de ${space.name}, también los anteriores.`,
-              )
-            : null}
-          {choice(
-            "new",
-            "Crear un espacio nuevo",
-            `Solo ${everybody}. Este gasto será el primero.`,
-          )}
-          {choice(
-            "personal",
-            "Guardarlo en tu Personal",
-            `Cada uno verá solo este gasto. No se agrega nadie a ${space.name}.`,
-          )}
-        </div>
-        <div className={styles.stack}>
-          <h3>Reparto</h3>
-          {people}
-          <button
-            type="button"
-            className={styles.link}
-            onClick={() => setStep("review")}
-          >
-            Volver al reparto
-          </button>
-        </div>
-      </div>,
-      true,
+      <SavePlace
+        joined
+        step={step}
+        people={everybody}
+        space={space}
+        description={description}
+        busy={busy}
+        name={spaceName}
+        owing={owing}
+        split={
+          <>
+            <h3>Reparto</h3>
+            {people}
+            <button
+              type="button"
+              className={styles.link}
+              onClick={() => setStep("review")}
+            >
+              Volver al reparto
+            </button>
+          </>
+        }
+        onStep={setStep}
+        onName={setSpaceName}
+        onSave={(place) => void finish(place)}
+      />,
+      step === "where",
     );
   }
-  if (step === "add") {
-    const seers = outside.filter(uses);
-    return sheet(
-      `Agregar a ${away} a ${space.name}`,
-      line,
-      <div className={styles.stack}>
-        <div className={styles.box}>
-          <strong>
-            {away} {outside.length === 1 ? "podrá" : "podrán"} ver
-          </strong>
-          <p>
-            {space.expenses === 1
-              ? "El único gasto"
-              : `Los ${space.expenses} gastos`}{" "}
-            de {space.name}, sus saldos y lo que se registre desde ahora.
-            {seers.length < outside.length
-              ? " Quien no tiene cuenta entrará cuando cree su usuario."
-              : ""}
-          </p>
-        </div>
-        <div className={styles.card}>
-          <strong>El gasto queda en {space.name}</strong>
-          {owing}
-        </div>
-        <p className={styles.soft}>
-          Se suma a los saldos que ya tienen en {space.name}.
-        </p>
-        {save("add", `Agregar a ${away} y guardar`)}
-      </div>,
-    );
-  }
-  if (step === "new")
-    return sheet(
-      "Crear un espacio nuevo",
-      line,
-      <div className={styles.stack}>
-        <label className={styles.field}>
-          Nombre del espacio
-          <input
-            value={spaceName}
-            maxLength={80}
-            disabled={busy}
-            onChange={(event) => setSpaceName(event.target.value)}
-          />
-        </label>
-        <h3>{taking.length} personas</h3>
-        <ul className={styles.people}>
-          {taking.map((person) => (
-            <PersonLine
-              key={person.id}
-              name={person.owner ? named(person) : called(person)}
-              detail={
-                person.owner
-                  ? "Crea el espacio"
-                  : uses(person)
-                    ? "Ya usa la app"
-                    : "Sin cuenta: podrá entrar cuando cree su usuario"
-              }
-            />
-          ))}
-        </ul>
-        <p className={styles.soft}>
-          El gasto queda aquí y no en {space.name}. Podrán registrar más gastos
-          juntos.
-        </p>
-        {save("new", "Crear espacio y guardar", !!spaceName.trim())}
-      </div>,
-    );
-  if (step === "personal")
-    return sheet(
-      "Guardar en tu Personal",
-      line,
-      <div className={styles.stack}>
-        <div className={styles.card}>
-          <strong>Qué ve cada uno</strong>
-          <p>
-            {joinWords(taking.filter((one) => !one.owner).map(called))}{" "}
-            {taking.length === 2 ? "verá" : "verán"} solo este gasto y su parte.
-            Nada más de tu Personal.
-          </p>
-        </div>
-        <div className={styles.box}>{owing}</div>
-        <p className={styles.soft}>
-          No se suma a los saldos de {space.name}. Lo verás en Saldos, con cada
-          persona.
-        </p>
-        {save("personal", "Guardar en Personal")}
-      </div>,
-    );
 
   // The link and who has joined: side by side when there is room.
   const url = invite.url ?? "";

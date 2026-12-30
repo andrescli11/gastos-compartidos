@@ -71,7 +71,12 @@ export default function TripShell({
     setError("La sesión terminó. Vuelve a ingresar con tu PIN.");
   }, []);
   const navigation = useMemo(
-    () => ({ revision, register, expire }),
+    () => ({
+      revision,
+      register,
+      expire,
+      refresh: () => setRevision((value) => value + 1),
+    }),
     [revision, register, expire],
   );
   useEffect(() => {

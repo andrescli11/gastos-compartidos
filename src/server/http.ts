@@ -50,6 +50,7 @@ export function errorResponse(error: unknown) {
       RATE_LIMITED: 429,
       DAILY_LIMIT: 429,
       STALE_VERSION: 409,
+      PERSON_FORBIDDEN: 403,
     }[error.code];
     return jsonResponse(
       {

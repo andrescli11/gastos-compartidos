@@ -10,6 +10,8 @@ type Navigation = {
   revision: number;
   register: (guard: () => boolean) => () => void;
   expire: () => void;
+  /** Reads the page again, as when somebody enters the space. */
+  refresh?: () => void;
 };
 export const TripNavigation = createContext<Navigation | null>(null);
 

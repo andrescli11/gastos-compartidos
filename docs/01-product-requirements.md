@@ -106,6 +106,10 @@ Abrir enlace → dashboard → «Ingresar gastos» → «Manual» → descargar 
 
 Dashboard → «Ingresar gasto» → Personal → «Repartir con otras personas» → indicar cuántas son, con nombres opcionales (contactos o personas nuevas) → completar el gasto → «Revisar y agregar» → «Confirmar». Queda en el Personal de cada participante con usuario, con su parte y su saldo. También se puede copiar un resumen, o guardar solo la parte propia. Reglas y privacidad en ADR044.
 
+### Repartir después un gasto que era solo mío
+
+«Editar» → «Repartir con otras personas» → indicar cuántas son y, si se quiere, sus nombres → elegir el reparto → revisar → confirmar. En un espacio donde no hay nadie más, antes de confirmar se elige si se agregan al espacio, se crea uno nuevo o el gasto pasa a Personal. Un gasto repartido de Personal puede volver a «Solo mío» mientras nadie haya pagado su parte ([ADR053](decisions.md#adr053--repartir-desde-editar-un-gasto-que-era-solo-mío)).
+
 ### Invitar a unirse a un gasto
 
 Registrar el gasto → «Invitar a unirse» → elegir por ítem, por monto o partes iguales y, si se sabe, cuántas personas son → compartir el enlace o el QR → cada persona indica su parte, con o sin usuario → quien registró el gasto confirma lo que otros pusieron, asigna lo que falta y revisa → si alguien no está en el espacio, elige dónde guardarlo → «Guardar reparto». Reglas y privacidad en ADR052.

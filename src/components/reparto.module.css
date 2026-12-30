@@ -218,6 +218,9 @@
 .place > span {
   min-width: 0;
 }
+.place > svg {
+  flex: none;
+}
 .sheet.sheet .field {
   display: grid;
   gap: 6px;
