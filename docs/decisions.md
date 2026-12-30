@@ -614,3 +614,15 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Seguridad:** PostgreSQL valida que el monto esté entre un céntimo y el saldo revisado, y que ese saldo siga vigente. El reintento de una operación incierta envía el mismo monto y no se duplica.
 
 **Migración y rollback:** `20261231000008_partial_settlements.sql` ajusta tres funciones y no cambia datos. Se aplica antes de publicar la app. La versión anterior funciona con ella y muestra los pagos parciales ya registrados.
+
+## ADR056 — Orden de los gastos por fecha e ingreso
+
+**Pedido del propietario (30 de diciembre de 2026):** ordenar los gastos por la fecha del gasto y, dentro del mismo día, por la fecha y hora en que se ingresaron a la app. Antes, los del mismo día salían sin un orden reconocible.
+
+**Decisión:** lo más reciente primero, con esas dos reglas. La hora del gasto, que solo existe en los que vienen de una constancia del banco, no se considera.
+
+Aplica a los gastos de un espacio, el detalle del mes, la pantalla inicial, los saldos y su desglose. También decide qué gastos cubre primero un pago parcial entre dos personas (ADR055): los de fecha más antigua y, en un mismo día, los ingresados antes.
+
+**Límites:** los pagos consolidados ya registrados se recalculan en cada lectura con su orden interno, que no cambia para no mover saldos liquidados. Los gastos cargados juntos antes de este cambio tienen la misma hora de ingreso y conservan entre ellos un orden arbitrario; los nuevos guardan cada uno la suya.
+
+**Migración y rollback:** `20261231000009_expense_order.sql` agrega dos funciones, ajusta siete consultas y la hora con la que nace un gasto. No cambia datos. Se aplica antes de publicar la app y la versión anterior funciona con ella.

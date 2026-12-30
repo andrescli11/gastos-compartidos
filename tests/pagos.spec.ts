@@ -478,6 +478,35 @@ test("un pago parcial incierto se reintenta con el mismo monto", async ({
   expect(sent[0].body.amountMinor).toBe("400");
 });
 
+test("los gastos del mismo día siguen el orden que envía el servidor", async ({
+  page,
+}) => {
+  const named = (id: string, description: string) => ({
+    ...position(id, "1000", "b", "a"),
+    description,
+  });
+  await mock(
+    page,
+    snapshot([
+      { ...named("z", "Desayuno"), spentOn: "2026-01-02" },
+      { ...named("m", "Almuerzo"), spentOn: "2026-01-02" },
+      { ...named("a1", "Cena"), spentOn: "2026-01-02" },
+      { ...named("b1", "Taxi"), spentOn: "2026-01-03" },
+    ]),
+  );
+  await page.goto("/pagos");
+  await openPair(page);
+  const rows = page.locator(".settlement-pair-card tbody tr");
+  await expect(rows).toHaveCount(4);
+  for (const [index, name] of [
+    "Taxi",
+    "Cena",
+    "Almuerzo",
+    "Desayuno",
+  ].entries())
+    await expect(rows.nth(index)).toContainText(name);
+});
+
 test("un gasto pagado en parte muestra lo que falta", async ({ page }) => {
   await mock(
     page,

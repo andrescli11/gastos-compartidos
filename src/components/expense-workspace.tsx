@@ -847,9 +847,16 @@ export default function ExpenseWorkspace({
             e.id !== result.expense.id &&
             (command.operation === "create" || e.id !== command.id),
         );
-        return result.expense.state === "voided" || elsewhere
-          ? rest
-          : [result.expense, ...rest];
+        if (result.expense.state === "voided" || elsewhere) return rest;
+        // Its place by date: an edited one stays, a new one opens its day.
+        const { id, spentOn } = result.expense;
+        const at = current.findIndex((e) => e.id === id);
+        const place =
+          current[at]?.spentOn === spentOn
+            ? at
+            : rest.findIndex((e) => e.spentOn <= spentOn);
+        if (place < 0) return [...rest, result.expense];
+        return [...rest.slice(0, place), result.expense, ...rest.slice(place)];
       });
       try {
         forgetPending(window.sessionStorage, pendingScope);
