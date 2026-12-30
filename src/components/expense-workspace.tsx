@@ -1,6 +1,14 @@
 "use client";
 import { anyDate, DateRangeFields, inRange } from "./date-range";
-import { unnamed } from "./loose-people";
+import LoosePeople, { unnamed } from "./loose-people";
+import SavePlace, {
+  placeTitle,
+  type Place,
+  type PlacePerson,
+  type PlaceStep,
+} from "./save-place";
+import { useShareGroup } from "./share-expense";
+import split from "./reparto.module.css";
 import {
   BankData,
   DetailsFields,
@@ -19,8 +27,10 @@ import {
   payersProblem,
   whoPaid,
   type Paid,
+  debtsOf,
 } from "@/domain/payers";
 import PaidBy, { WhoOwes } from "./paid-by";
+import { PersonLine } from "./split-parts";
 import styles from "./expense-entry.module.css";
 import guide from "./expense-guide.module.css";
 import {
@@ -193,11 +203,14 @@ export default function ExpenseWorkspace({
   spaceId,
   spaceName,
   personal: loose = false,
+  canAdd = false,
 }: {
   spaceId?: string;
   spaceName?: string;
   /** Holds unrelated expenses: each one only lists its own people. */
   personal?: boolean;
+  /** May add people to the space. */
+  canAdd?: boolean;
 }) {
   const scopedRequest = useSpaceApi(spaceId);
   const api = useCallback(
@@ -253,12 +266,36 @@ export default function ExpenseWorkspace({
   );
   /** Expenses marked to move together, or null outside that choice. */
   const [marked, setMarked] = useState<string[] | null>(null);
+  /** An expense of one's own: still only mine, or shared from its form. */
+  const [whose, setWhose] = useState<"mine" | "shared">("mine");
+  /** Choosing where to keep it once shared, from a space with nobody else. */
+  const [placing, setPlacing] = useState<PlaceStep | null>(null),
+    [newSpace, setNewSpace] = useState(""),
+    [savedIn, setSavedIn] = useState<string | null>(null);
+  const group = useShareGroup({
+    csrf: context?.csrfToken ?? "",
+    onError: invalidate,
+    onChange: regroup,
+  });
+  const loadPeople = useRef(group.load);
+  useEffect(() => {
+    loadPeople.current = group.load;
+  });
   const hints = useHints(editing?.id);
   const operationKey = useRef<string | null>(null);
   /** There is nobody to share it with. */
-  const alone =
-    context?.participants.length === 1 ||
-    (loose && !!editing && !editing.ledgerId);
+  const single = context?.participants.length === 1;
+  const shareable =
+    !!editing &&
+    editing.payerId === context?.participantId &&
+    (loose || single);
+  const alone = shareable
+    ? whose === "mine"
+    : editing
+      ? single || (loose && !editing.ledgerId)
+      : single && !(review?.operation === "update" && review.to);
+  /** Its people are chosen here; otherwise it already has them. */
+  const grouping = shareable && whose === "shared" && isIndividual(editing);
   const custom = mode === "custom";
   const showForm = !!editing || !!review;
   const hasDraft =
@@ -309,7 +346,7 @@ export default function ExpenseWorkspace({
     document
       .getElementById(review ? "expense-window-title" : "expense-description")
       ?.focus();
-  }, [editing, review]);
+  }, [editing, review, placing]);
   useEffect(() => {
     if (asking) document.getElementById("expense-window-title")?.focus();
   }, [asking]);
@@ -340,6 +377,9 @@ export default function ExpenseWorkspace({
         setPayer(ctx.participantId ?? ctx.participants[0]?.id ?? "");
         setDate(new Date().toISOString().slice(0, 10));
         if (pending) {
+          // Their names are not among the people of this space.
+          if (pending.command.operation === "update" && pending.command.to)
+            void loadPeople.current().catch(() => {});
           operationKey.current = pending.key;
           setReview(pending.command);
           setUncertain(true);
@@ -403,11 +443,22 @@ export default function ExpenseWorkspace({
     return () => window.removeEventListener("beforeunload", warn);
   }, [uncertain, saving, hasDraft]);
   const names = new Map(
-    context?.participants.map((p) => [p.id, p.displayName]) ?? [],
+    [...group.known, ...(context?.participants ?? [])].map((p) => [
+      p.id,
+      p.displayName,
+    ]),
   );
   const name = (id: string) => names.get(id) ?? "Participante";
-  const everyone = [...(context?.participants ?? [])];
-  if (loose)
+  const known = context?.participants ?? [];
+  const everyone = grouping
+    ? [
+        ...known.filter((p) => p.id === context?.participantId),
+        ...group.ids.flatMap(
+          (id) => group.known.find((p) => p.id === id) ?? [],
+        ),
+      ]
+    : [...known];
+  if (loose && !grouping)
     everyone.sort(
       (one, other) =>
         Number(other.id === context?.participantId) -
@@ -425,19 +476,23 @@ export default function ExpenseWorkspace({
         )
       : everyone;
   // Whoever is unticked stays in sight, so that it can be undone.
-  const formPeople = loose
-    ? everyone.filter(
-        (p) =>
-          p.id === context?.participantId ||
-          isPayer({ payerId: payer, payers }, p.id) ||
-          selected.includes(p.id) ||
-          added.includes(p.id) ||
-          (editing && taking(editing).includes(p)),
-      )
-    : everyone;
-  const others = loose
-    ? everyone.filter((p) => !formPeople.includes(p) && !unnamed(p.displayName))
-    : [];
+  const formPeople =
+    loose && !grouping
+      ? everyone.filter(
+          (p) =>
+            p.id === context?.participantId ||
+            isPayer({ payerId: payer, payers }, p.id) ||
+            selected.includes(p.id) ||
+            added.includes(p.id) ||
+            (editing && taking(editing).includes(p)),
+        )
+      : everyone;
+  const others =
+    loose && !grouping
+      ? everyone.filter(
+          (p) => !formPeople.includes(p) && !unnamed(p.displayName),
+        )
+      : [];
   const everyPayer = loose
     ? everyone.filter((p) => expenses.some((e) => isPayer(e, p.id)))
     : everyone;
@@ -533,7 +588,67 @@ export default function ExpenseWorkspace({
       return "Introduce importes válidos para repartir el total exacto.";
     }
   }
+  const actor = context && {
+    ...context,
+    participants: [...context.participants, ...(grouping ? everyone : [])],
+  };
+  function regroup(ids: string[], renamed?: [string, string]) {
+    const me = context?.participantId ?? "";
+    const now = (id: string) => (id === renamed?.[0] ? renamed[1] : id);
+    const kept = selected.map(now).filter((id) => ids.includes(id));
+    const before = group.ids.map(now);
+    setSelected([
+      ...(selected.includes(me) ? [me] : []),
+      ...ids.filter((id) => kept.includes(id) || !before.includes(id)),
+    ]);
+    setParts((current) =>
+      Object.fromEntries(
+        Object.entries(current).map(([id, part]) => [now(id), part]),
+      ),
+    );
+    setItems((current) =>
+      current.map((item) => ({ ...item, people: item.people.map(now) })),
+    );
+    // Whoever is no longer in it did not pay either.
+    const here = (id: string) => id === me || ids.includes(id);
+    if (!here(now(payer))) setPayer(me);
+    else setPayer(now(payer));
+    setPayers(
+      payers?.every((one) => here(now(one.participantId)))
+        ? payers.map((one) => ({
+            ...one,
+            participantId: now(one.participantId),
+          }))
+        : undefined,
+    );
+    setMessage("");
+  }
+  /** Only mine, or shared with whoever is chosen. */
+  function share(next: "mine" | "shared") {
+    if (!editing || next === whose) return;
+    setWhose(next);
+    setMessage("");
+    if (next === "shared") {
+      if (!isIndividual(editing)) return fill(editing);
+      if (group.ids.length)
+        return setSelected([context?.participantId ?? "", ...group.ids]);
+      return group.start(() => setWhose("mine"));
+    }
+    const me = context?.participantId ?? "";
+    setPayer(me);
+    setPayers(undefined);
+    setSelected([me]);
+    setParts({});
+    setMode("equal");
+    setItems((current) =>
+      current.map((item) => ({ ...item, who: "EVERYONE", people: [] })),
+    );
+  }
   function resetForm() {
+    group.reset();
+    setWhose("mine");
+    setPlacing(null);
+    setNewSpace("");
     setEditing(null);
     setSource(nothing);
     setAmount("");
@@ -565,10 +680,20 @@ export default function ExpenseWorkspace({
           payers,
           totalMinor,
           currency,
-          (id) => !!context && canActFor(context, id),
+          (id) => !!actor && canActFor(actor, id),
         );
     if (splitError || unpaid || !date || !payer) {
       setMessage(splitError || unpaid || "Completa todos los campos.");
+      return;
+    }
+    if (
+      grouping &&
+      isIndividual({ payerId: payer, payers, splits }) &&
+      payer === context?.participantId
+    ) {
+      setMessage(
+        "Marca al menos a otra persona, o elige «Solo mío» si no se reparte.",
+      );
       return;
     }
     const place = source.place?.trim();
@@ -599,6 +724,10 @@ export default function ExpenseWorkspace({
             id: editing.id,
             expectedVersion: editing.version,
             ...fields,
+            // In a space with nobody else, where to keep it is asked next.
+            ...(grouping && loose && !editing.ledgerId
+              ? { to: { place: "personal" as const } }
+              : {}),
           }
         : { operation: "create", ...fields },
     );
@@ -607,6 +736,7 @@ export default function ExpenseWorkspace({
   function backToForm() {
     if (saving || uncertain) return;
     setReview(null);
+    setPlacing(null);
     setPaying(null);
     setMessage("");
     operationKey.current = null;
@@ -635,14 +765,23 @@ export default function ExpenseWorkspace({
   }
   function edit(expense: ExpenseRecord) {
     if (review) return;
+    group.reset();
+    setSavedIn(null);
+    setWhose(isIndividual(expense) ? "mine" : "shared");
     setEditing(expense);
-    setAdded([]);
     setSource(sourceOf(expense));
     setDate(expense.spentOn);
     setCurrency(expense.currency);
+    setAmount(decimal(expense.amountMinor));
+    setFixing(false);
+    setMessage("");
+    fill(expense);
+  }
+  /** Who paid it and how it is shared, as it is saved. */
+  function fill(expense: ExpenseRecord) {
+    setAdded([]);
     setPayer(expense.payerId);
     setPayers(expense.payers ?? undefined);
-    setAmount(decimal(expense.amountMinor));
     setSelected(expense.splits.map((s) => s.participantId));
     setMode(
       modeOf(
@@ -651,13 +790,11 @@ export default function ExpenseWorkspace({
       ),
     );
     setItems(itemsOf(expense));
-    setFixing(false);
     setParts(
       Object.fromEntries(
         expense.splits.map((s) => [s.participantId, decimal(s.amountMinor)]),
       ),
     );
-    setMessage("");
   }
   // Asked for from the detail of the month.
   useEffect(() => {
@@ -677,42 +814,58 @@ export default function ExpenseWorkspace({
     operationKey.current = crypto.randomUUID();
     setMessage("");
   }
-  async function save() {
-    if (!review || !context || saving || !operationKey.current) return;
+  async function save(command = review) {
+    if (!command || !context || saving || !operationKey.current) return;
+    const to = command.operation === "update" ? command.to : undefined;
     setSaving(true);
     setMessage("");
     let attempted = false;
     try {
       await rememberPending(
-        { key: operationKey.current, command: review },
+        { key: operationKey.current, command },
         context.csrfToken,
         window.sessionStorage,
         pendingScope,
       );
       attempted = true;
-      const result = await api<{ expense: ExpenseRecord }>("/api/expenses", {
+      const result = await api<{
+        expense: ExpenseRecord;
+        spaceId?: string;
+      }>("/api/expenses", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-CSRF-Token": context.csrfToken,
           "Idempotency-Key": operationKey.current,
         },
-        body: JSON.stringify(review),
+        body: JSON.stringify(command),
       });
-      setExpenses((current) =>
-        result.expense.state === "voided"
-          ? current.filter((e) => e.id !== result.expense.id)
-          : [
-              result.expense,
-              ...current.filter((e) => e.id !== result.expense.id),
-            ],
-      );
+      const elsewhere = !!to && result.spaceId !== spaceId;
+      setExpenses((current) => {
+        const rest = current.filter(
+          (e) =>
+            e.id !== result.expense.id &&
+            (command.operation === "create" || e.id !== command.id),
+        );
+        return result.expense.state === "voided" || elsewhere
+          ? rest
+          : [result.expense, ...rest];
+      });
       try {
         forgetPending(window.sessionStorage, pendingScope);
       } catch {}
       setSummary(null);
       resetForm();
-      setMessage("Gasto guardado.");
+      setMessage(
+        !elsewhere
+          ? "Gasto guardado."
+          : to.place === "new"
+            ? `Gasto guardado en ${to.name}.`
+            : "Gasto guardado en tu Personal.",
+      );
+      setSavedIn(elsewhere ? (result.spaceId ?? null) : null);
+      // The space has new people: everything on the page reads them.
+      if (to?.place === "add") navigation?.refresh?.();
       if (result.expense.state === "voided") {
         try {
           const data = await api<SummaryResponse>("/api/summary");
@@ -735,6 +888,7 @@ export default function ExpenseWorkspace({
         );
       } else if (!(error instanceof ApiError) || error.status >= 500) {
         setUncertain(true);
+        setPlacing(null);
         setMessage(
           "No se confirmó el resultado. Reintenta la misma operación para evitar duplicados.",
         );
@@ -745,8 +899,7 @@ export default function ExpenseWorkspace({
           } catch {}
           if (error.code === "STALE_VERSION") {
             setUncertain(false);
-            setReview(null);
-            setEditing(null);
+            resetForm();
             operationKey.current = null;
             try {
               const latest = await api<{ expenses: ExpenseRecord[] }>(
@@ -899,6 +1052,33 @@ export default function ExpenseWorkspace({
     );
   const canManage = (e: ExpenseRecord) => canActFor(context, e.payerId);
   const from = spaceName ?? "este espacio";
+  /** Somebody already paid their part, or pays the part of another. */
+  const begun = !!(editing?.settled?.length || editing?.covers?.length);
+  const undecided = grouping && !loose && !uncertain;
+  const placePeople: PlacePerson[] = everyone
+    .filter(
+      (p) =>
+        review?.operation === "update" &&
+        (isPayer(review, p.id) ||
+          review.splits.some((part) => part.participantId === p.id)),
+    )
+    .map((p) => ({
+      id: p.id,
+      name: p.displayName,
+      me: p.id === me,
+      inside: p.id === me,
+      uses: !p.managed,
+    }));
+  function saveIn(place: Place, command: ExpenseCommand) {
+    if (command.operation !== "update") return;
+    const next: ExpenseCommand = {
+      ...command,
+      to: place === "new" ? { place, name: newSpace.trim() } : { place },
+    };
+    operationKey.current = crypto.randomUUID();
+    setReview(next);
+    void save(next);
+  }
   const chosen = expenses.filter((e) => marked?.includes(e.id));
   const startMove = (list: ExpenseRecord[]) => {
     setMessage("");
@@ -1044,6 +1224,12 @@ export default function ExpenseWorkspace({
         className={message && !showForm ? "notice" : "home-feedback"}
       >
         {showForm ? "" : message}
+        {savedIn && !showForm ? (
+          <>
+            {" "}
+            <Link href={`/espacios/${savedIn}`}>Ver el gasto</Link>
+          </>
+        ) : null}
       </p>
       {payFor.view}
       {move.view}
@@ -1052,15 +1238,17 @@ export default function ExpenseWorkspace({
           <div className={`${styles.panel} ${styles.window}`}>
             <div className={styles.head}>
               <h2 id="expense-window-title" tabIndex={-1}>
-                {asking
-                  ? "Tienes cambios sin guardar"
-                  : review?.operation === "void"
-                    ? "Confirmar anulación"
-                    : review
-                      ? editing || review.operation === "update"
-                        ? "Confirmar cambios"
-                        : "Confirmar gasto"
-                      : "Editar gasto"}
+                {placing
+                  ? placeTitle(placing, placePeople, from)
+                  : asking
+                    ? "Tienes cambios sin guardar"
+                    : review?.operation === "void"
+                      ? "Confirmar anulación"
+                      : review
+                        ? editing || review.operation === "update"
+                          ? "Confirmar cambios"
+                          : "Confirmar gasto"
+                        : "Editar gasto"}
               </h2>
               <button
                 type="button"
@@ -1079,7 +1267,69 @@ export default function ExpenseWorkspace({
                 {message}
               </p>
             ) : null}
-            {asking ? (
+            {placing && review?.operation === "update" ? (
+              <div
+                className={`${split.sheet} ${split.plain} ${styles.placing}`}
+              >
+                <SavePlace
+                  step={placing}
+                  people={placePeople}
+                  space={{ name: from, canAdd, expenses: expenses.length }}
+                  description={review.description}
+                  unnamed={placePeople.some((one) => unnamed(one.name))}
+                  busy={saving}
+                  name={newSpace}
+                  owing={debtsOf(review).map((debt) => (
+                    <p key={debt.from + debt.to} className={split.row}>
+                      <span>
+                        {name(debt.from)} le debe a {name(debt.to)}
+                      </span>
+                      <span>
+                        {formatMoney(debt.amountMinor, review.currency)}
+                      </span>
+                    </p>
+                  ))}
+                  split={
+                    <>
+                      <h3>Reparto</h3>
+                      <ul className={split.people}>
+                        {placePeople.flatMap((person) =>
+                          review.splits
+                            .filter((part) => part.participantId === person.id)
+                            .map((part) => (
+                              <PersonLine
+                                key={person.id}
+                                name={
+                                  person.me
+                                    ? `${person.name} (tú)`
+                                    : person.name
+                                }
+                                amount={formatMoney(
+                                  BigInt(part.amountMinor),
+                                  review.currency,
+                                )}
+                              />
+                            )),
+                        )}
+                      </ul>
+                      <button
+                        type="button"
+                        className={split.link}
+                        onClick={() => setPlacing(null)}
+                      >
+                        Volver al reparto
+                      </button>
+                    </>
+                  }
+                  onStep={(step) => {
+                    setMessage("");
+                    setPlacing(step);
+                  }}
+                  onName={setNewSpace}
+                  onSave={(place) => saveIn(place, review)}
+                />
+              </div>
+            ) : asking ? (
               <>
                 <p>
                   Pagar por otra persona usa el gasto ya guardado. Si guardas
@@ -1147,23 +1397,28 @@ export default function ExpenseWorkspace({
                       />
                     ) : alone ? null : (
                       <ul className={styles.shares}>
-                        {everyone
-                          .flatMap((p) =>
+                        {[
+                          ...everyone.flatMap((p) =>
                             review.splits.filter(
                               (s) => s.participantId === p.id,
                             ),
-                          )
-                          .map((s) => (
-                            <li key={s.participantId}>
-                              <span>{name(s.participantId)}</span>
-                              <span>
-                                {formatMoney(
-                                  BigInt(s.amountMinor),
-                                  review.currency,
-                                )}
-                              </span>
-                            </li>
-                          ))}
+                          ),
+                          // A recovered one may name people of another space.
+                          ...review.splits.filter(
+                            (s) =>
+                              !everyone.some((p) => p.id === s.participantId),
+                          ),
+                        ].map((s) => (
+                          <li key={s.participantId}>
+                            <span>{name(s.participantId)}</span>
+                            <span>
+                              {formatMoney(
+                                BigInt(s.amountMinor),
+                                review.currency,
+                              )}
+                            </span>
+                          </li>
+                        ))}
                       </ul>
                     )}
                     {itemLines(review)}
@@ -1193,7 +1448,9 @@ export default function ExpenseWorkspace({
                   <button
                     type="button"
                     className={styles.primary}
-                    onClick={() => void save()}
+                    onClick={() =>
+                      undecided ? setPlacing("where") : void save()
+                    }
                     disabled={
                       saving ||
                       (!uncertain && duplicates.length > 0 && !keepDuplicate)
@@ -1203,12 +1460,55 @@ export default function ExpenseWorkspace({
                       ? "Guardando…"
                       : uncertain
                         ? "Reintentar la misma operación"
-                        : "Confirmar"}
+                        : undecided
+                          ? "Elegir dónde guardarlo"
+                          : "Confirmar"}
                   </button>
                 </div>
               </>
             ) : (
               <form className={styles.main} onSubmit={prepare}>
+                {shareable ? (
+                  <>
+                    <fieldset className={styles.whose}>
+                      <legend>¿De quién es el gasto?</legend>
+                      {(
+                        [
+                          ["mine", "Solo mío"],
+                          ["shared", "Repartir con otras personas"],
+                        ] as const
+                      ).map(([value, text]) => (
+                        <label key={value}>
+                          <input
+                            type="radio"
+                            name="edit-whose"
+                            checked={whose === value}
+                            disabled={value === "mine" && begun}
+                            onChange={() => share(value)}
+                          />
+                          {text}
+                        </label>
+                      ))}
+                    </fieldset>
+                    {begun ? (
+                      <p>
+                        No puede volver a ser solo tuyo: ya hay partes pagadas.
+                      </p>
+                    ) : null}
+                    {grouping ? (
+                      <LoosePeople
+                        people={group.known}
+                        chosen={group.ids}
+                        disabled={false}
+                        count={group.count}
+                        onCount={group.changeCount}
+                        onName={(id, name) =>
+                          group.rename(id, name, context.participantId ?? "")
+                        }
+                      />
+                    ) : null}
+                  </>
+                ) : null}
                 <div className={styles.fields}>
                   <DetailsFields
                     details={{ ...source, spentOn: date }}
@@ -1256,7 +1556,7 @@ export default function ExpenseWorkspace({
                     <PaidBy
                       people={formPeople}
                       me={context.participantId}
-                      canAct={(id) => canActFor(context, id)}
+                      canAct={(id) => !!actor && canActFor(actor, id)}
                       value={{ payerId: payer, payers }}
                       total={totalMinor}
                       currency={currency}
@@ -1412,6 +1712,7 @@ export default function ExpenseWorkspace({
                   </section>
                 ) : null}
                 {editing &&
+                !alone &&
                 (payable(editing, me).length ||
                   editing.covers?.some((one) => one.byId === me)) ? (
                   <section
@@ -1451,7 +1752,7 @@ export default function ExpenseWorkspace({
                   <button
                     type="submit"
                     className={styles.primary}
-                    disabled={!!splitError}
+                    disabled={!!splitError || (grouping && group.adjusting)}
                   >
                     Revisar antes de guardar
                   </button>

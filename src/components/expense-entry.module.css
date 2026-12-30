@@ -554,7 +554,7 @@ label.person {
   border: 0;
   padding: 0;
 }
-.panel.window .body {
+.panel.window :is(.body, .placing) {
   padding-bottom: 16px;
 }
 .panel.window .drafts ul {

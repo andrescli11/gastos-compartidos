@@ -55,12 +55,17 @@ type ExpenseFields = Pick<
   | "bank"
   | "payers"
 >;
+/** Where an expense of one's own is kept once other people share it. */
+export type ShareTo =
+  { place: "personal" | "add" } | { place: "new"; name: string };
 export type ExpenseCommand =
   | ({ operation: "create" } & ExpenseFields)
   | ({
       operation: "update";
       id: string;
       expectedVersion: number;
+      /** Then the other people are identified by their account. */
+      to?: ShareTo;
     } & ExpenseFields)
   | { operation: "void"; id: string; expectedVersion: number };
 /** Compatible con un pool PostgreSQL. El BFF usa un login dedicado miembro de cusco_bff.
@@ -80,7 +85,8 @@ type PersistenceCode =
   | "UNAVAILABLE"
   | "RATE_LIMITED"
   | "DAILY_LIMIT"
-  | "STALE_VERSION";
+  | "STALE_VERSION"
+  | "PERSON_FORBIDDEN";
 export class PersistenceError extends Error {
   readonly code: PersistenceCode;
   constructor(code: PersistenceCode) {
@@ -97,6 +103,8 @@ export class PersistenceError extends Error {
           "Llegaste al máximo de registros por día en este espacio. No cierres esta ventana y vuelve a guardar más tarde.",
         STALE_VERSION:
           "Los datos cambiaron. Actualiza el libro y revisa la operación.",
+        PERSON_FORBIDDEN:
+          "Solo puedes agregar a tus contactos. Revisa las personas del reparto.",
       }[code],
     );
     this.name = "PersistenceError";
@@ -203,6 +211,14 @@ function validFields(value: Record<string, unknown>): boolean {
       ))
   );
 }
+function validTo(value: unknown): value is ShareTo {
+  if (!object(value)) return false;
+  const { place, name, ...rest } = value;
+  if (Object.keys(rest).length) return false;
+  return place === "new"
+    ? typeof name === "string" && !!name.trim() && name.trim().length <= 80
+    : (place === "personal" || place === "add") && name === undefined;
+}
 export function validateExpenseCommand(
   value: unknown,
 ): asserts value is ExpenseCommand {
@@ -228,12 +244,13 @@ export function validateExpenseCommand(
     value.operation === "create"
       ? ["operation", ...fields]
       : value.operation === "update"
-        ? ["operation", "id", "expectedVersion", ...fields]
+        ? ["operation", "id", "expectedVersion", "to", ...fields]
         : ["operation", "id", "expectedVersion"];
   if (
     Object.keys(value).some((k) => !allowed.includes(k)) ||
     (value.operation !== "create" &&
       (!isUuid(value.id) || !version(value.expectedVersion))) ||
+    (value.to !== undefined && !validTo(value.to)) ||
     (value.operation !== "void" && !validFields(value))
   )
     throw new PersistenceError("INVALID_INPUT");
@@ -324,7 +341,12 @@ function safeFailure(error: unknown): never {
   const code =
     object(error) && typeof error.code === "string" ? error.code : "";
   if (code === "28000") throw new PersistenceError("UNAUTHORIZED");
-  if (code === "42501") throw new PersistenceError("FORBIDDEN");
+  if (code === "42501")
+    throw new PersistenceError(
+      object(error) && error.message === "person_forbidden"
+        ? "PERSON_FORBIDDEN"
+        : "FORBIDDEN",
+    );
   if (
     code === "40001" &&
     object(error) &&
@@ -359,16 +381,21 @@ export class ExpenseRepository {
     sessionToken: string,
     key: string,
     command: ExpenseCommand,
-  ): Promise<ExpenseRecord> {
+  ): Promise<{ expense: ExpenseRecord; spaceId?: string }> {
     try {
       const hash = sessionHash(sessionToken);
       if (!isUuid(key)) throw new PersistenceError("INVALID_INPUT");
       validateExpenseCommand(command);
-      const result = await this.database.query(
-        "select app_api.mutate_expense($1::text,$2::uuid,$3::jsonb) as result",
+      const shared = command.operation === "update" && !!command.to;
+      const { rows } = await this.database.query(
+        `select app_api.${shared ? "expense_share" : "mutate_expense"}($1::text,$2::uuid,$3::jsonb) as result`,
         [hash, key, JSON.stringify(command)],
       );
-      return record(result.rows[0]?.result);
+      const result = rows[0]?.result;
+      if (!shared) return { expense: record(result) };
+      if (!object(result) || !isUuid(result.spaceId))
+        throw new PersistenceError("UNAVAILABLE");
+      return { expense: record(result.expense), spaceId: result.spaceId };
     } catch (error) {
       return safeFailure(error);
     }

@@ -175,7 +175,7 @@ li[aria-current] .dot {
 .guess.guess {
   font-size: 14px;
 }
-.items.items li {
+.items.items.items li {
   display: flex;
   justify-content: space-between;
   gap: 12px;
@@ -183,7 +183,7 @@ li[aria-current] .dot {
   font-size: 16px;
   overflow-wrap: anywhere;
 }
-.items.items li + li {
+.items.items.items li + li {
   border-top: 1px solid #edf0e8;
 }
 .items li > :last-child {
@@ -353,7 +353,7 @@ label.question {
   padding-top: 8px;
   border-top: 1px solid #d3d9ce;
 }
-.each.each li {
+.each.each.each li {
   padding: 5px 0;
   font-size: 16px;
 }

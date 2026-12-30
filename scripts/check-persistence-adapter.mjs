@@ -44,8 +44,46 @@ const repo = new ExpenseRepository({
     return { rows: [{ result: [saved] }] };
   },
 });
-assert.deepEqual(await repo.mutate(token, key, command), saved);
+assert.deepEqual(await repo.mutate(token, key, command), { expense: saved });
 assert.deepEqual(await repo.list(token), [saved]);
+// Shared from its form: another function, and where it was kept.
+const shared = {
+  ...command,
+  operation: "update",
+  id: key,
+  expectedVersion: 1,
+  to: { place: "new", name: "Cena" },
+};
+let sharing;
+const sharer = new ExpenseRepository({
+  query: async (sql, values) => {
+    sharing = [sql, JSON.parse(values[2])];
+    return { rows: [{ result: { expense: saved, spaceId: payerId } }] };
+  },
+});
+assert.deepEqual(await sharer.mutate(token, key, shared), {
+  expense: saved,
+  spaceId: payerId,
+});
+assert.match(sharing[0], /app_api\.expense_share\(/);
+assert.deepEqual(sharing[1], shared);
+for (const to of [
+  null,
+  {},
+  { place: "here" },
+  { place: "new" },
+  { place: "new", name: " " },
+  { place: "add", name: "Cena" },
+  { place: "personal", other: true },
+])
+  assert.throws(
+    () => validateExpenseCommand({ ...shared, to }),
+    (e) => e.code === "INVALID_INPUT",
+  );
+assert.throws(
+  () => validateExpenseCommand({ ...command, to: { place: "personal" } }),
+  (e) => e.code === "INVALID_INPUT",
+);
 for (const override of [
   {
     amountMinor: "99999999999999\n",

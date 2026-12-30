@@ -570,3 +570,22 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Privacidad y seguridad:** el enlace lleva un código imposible de adivinar en la parte de la dirección que el navegador no envía al servidor. PostgreSQL guarda solo su huella. Vence en 7 días o al guardar o cancelar. Quien lo abre ve únicamente ese gasto, sin datos del banco ni del espacio, y solo su propio aporte y su resultado. Después de guardar, lo siguen viendo solo quienes participaron. Los permisos, límites y totales se validan en PostgreSQL. Las invitaciones se borran 30 días después de cerrarse o vencer.
 
 **Migración y rollback:** `20261231000006_expense_invites.sql` agrega dos tablas, funciones y una protección para los gastos con reparto abierto; no cambia gastos ni saldos. Se aplica antes de publicar la app. La versión anterior funciona con ella, pero no puede cerrar un reparto abierto: esos gastos se vuelven a editar cuando vence la invitación.
+
+## ADR053 — Repartir desde «Editar» un gasto que era solo mío
+
+**Estado:** aprobada por el propietario el 29 de diciembre de 2026.
+
+**Contexto:** un gasto registrado como individual no se podía repartir al editarlo: había que anularlo y volver a ingresarlo, o invitar por enlace (ADR052).
+
+**Decisión:** «Editar» pregunta «¿De quién es el gasto?» en los gastos que pagó quien los edita, dentro de Personal y de los espacios donde no participa nadie más.
+
+- «Repartir con otras personas» pide cuántas son y, si se quiere, sus nombres, igual que al ingresar un gasto. Se reparte en partes iguales, por ítem o con montos, y pueden haber pagado varias.
+- En Personal, el gasto se queda ahí. Los demás ven solo ese gasto (ADR044).
+- En un espacio donde solo está quien edita, antes de guardar se elige dónde queda: en el mismo espacio con las personas nuevas, en un espacio nuevo o en Personal. Son las opciones y reglas de ADR052 y ninguna viene elegida. Los demás gastos del espacio no cambian.
+- Para entrar a un espacio hace falta un nombre. A quien quedó como «Persona 2» solo se le puede repartir en Personal.
+- Un gasto repartido de Personal vuelve a ser «Solo mío» mientras nadie haya pagado su parte ni pague la de otra persona. Desde entonces los demás dejan de verlo.
+- En los espacios con más participantes, «Editar» no cambia.
+
+**Seguridad:** PostgreSQL decide todo en una sola operación que no se duplica al reintentar: solo quien pagó el gasto, solo si sigue siendo individual y sin invitación abierta, y solo con sus contactos o personas que creó. Agregar a alguien al espacio exige ser su creador u organizador.
+
+**Migración y rollback:** `20261231000007_share_expense.sql` agrega una función y no cambia datos. Se aplica antes de publicar la app. La versión anterior funciona con ella.
