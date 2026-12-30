@@ -362,6 +362,27 @@ assert.throws(() =>
     expectedAmountMinor: "100",
   }),
 );
+const part = {
+  operation: "settle",
+  participantId: a,
+  counterpartyId: b,
+  kind: "net",
+  currency: "PEN",
+  expectedLedgerVersion: 5,
+  expectedAmountMinor: "100",
+  amountMinor: "40",
+};
+validatePaymentCommand(part);
+validatePaymentCommand({ ...part, amountMinor: "100" });
+for (const patch of [
+  { amountMinor: "0" },
+  { amountMinor: "101" },
+  { amountMinor: 40 },
+  { amountMinor: "4.0" },
+  { expectedAmountMinor: undefined },
+  { kind: "expense", expenseId, expectedAmountMinor: undefined },
+])
+  assert.throws(() => validatePaymentCommand({ ...part, ...patch }));
 const token = newToken();
 let calls = 0;
 const repo = new PaymentRepository({

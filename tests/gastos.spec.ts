@@ -201,6 +201,38 @@ test("los filtros del home usan un rango de fechas y permiten restaurar todos lo
   ).toBeVisible();
 });
 
+test("un gasto editado conserva su lugar en la lista", async ({ page }) => {
+  await mockSession(page);
+  const taxi = {
+    ...expense,
+    id: "30000000-0000-4000-8000-000000000002",
+    description: "Taxi fixture",
+    spentOn: "2026-01-02",
+  };
+  const updated = { ...expense, description: "Cena corregida", version: 2 };
+  let saved = false;
+  await page.route("**/api/expenses", (route) => {
+    if (route.request().method() === "GET")
+      // The refresh after saving fails: the place comes from the page itself.
+      return saved
+        ? route.abort()
+        : route.fulfill({ json: { expenses: [taxi, expense] } });
+    saved = true;
+    return route.fulfill({ json: { expense: updated } });
+  });
+  await page.goto("/gastos");
+  await page
+    .getByRole("button", { name: "Editar", exact: true })
+    .nth(1)
+    .click();
+  await page.getByLabel("Nombre", { exact: true }).fill("Cena corregida");
+  await page.getByRole("button", { name: "Revisar antes de guardar" }).click();
+  await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: /^(Taxi fixture|Cena corregida)$/ }),
+  ).toHaveText(["Taxi fixture", "Cena corregida"]);
+});
+
 test("edición revisada, guardado explícito y búsqueda", async ({ page }) => {
   await mockSession(page);
   let writes = 0;

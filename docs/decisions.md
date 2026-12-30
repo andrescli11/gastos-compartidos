@@ -597,3 +597,32 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Decisión:** un solo botón, «Ocultar montos», cubre el gasto del mes, los totales de saldos y el saldo con cada persona. Sirve para que otra persona no vea los montos en la pantalla: con dos botones sería fácil dejar una parte a la vista. Siguen visibles los nombres y quién le debe a quién, y los montos cubiertos tienen siempre el mismo largo.
 
 **Alcance:** solo la pantalla inicial. Abrir un saldo, un espacio o el detalle de gastos muestra sus montos, porque es una acción expresa. Es una comodidad visual, no un control de acceso. La elección se recuerda en el dispositivo, sin guardar montos ni datos de la cuenta. No cambia la API ni la base de datos.
+
+## ADR055 — Registrar una parte del saldo
+
+**Pedido del propietario (30 de diciembre de 2026):** al registrar un cobro o un pago se debe poder ingresar un monto específico o el total de la deuda.
+
+**Decisión:** la ventana ofrece «Todo el saldo», ya elegido, u «Otro monto», que no puede superar el saldo. Aplica a los saldos por persona y a los consolidados de un espacio. Registrar un solo gasto y la liquidación conjunta de la pantalla inicial siguen siendo por el total.
+
+**Reglas:**
+
+- Lo que cada uno pagó por el otro se descuenta siempre completo. El dinero cubre después los gastos más antiguos.
+- Un gasto cubierto a medias aparece como «Pagado en parte» con lo que falta, y para corregirlo rige lo mismo que para uno pagado.
+- Cada parte es un pago propio en el historial. Quien debía recibirlo puede marcarlo como no recibido sin afectar a los demás.
+- La ventana explica el descuento con las dos deudas («te debe», «tú le debes») en lugar de «se consolidarán gastos en cada sentido».
+
+**Seguridad:** PostgreSQL valida que el monto esté entre un céntimo y el saldo revisado, y que ese saldo siga vigente. El reintento de una operación incierta envía el mismo monto y no se duplica.
+
+**Migración y rollback:** `20261231000008_partial_settlements.sql` ajusta tres funciones y no cambia datos. Se aplica antes de publicar la app. La versión anterior funciona con ella y muestra los pagos parciales ya registrados.
+
+## ADR056 — Orden de los gastos por fecha e ingreso
+
+**Pedido del propietario (30 de diciembre de 2026):** ordenar los gastos por la fecha del gasto y, dentro del mismo día, por la fecha y hora en que se ingresaron a la app. Antes, los del mismo día salían sin un orden reconocible.
+
+**Decisión:** lo más reciente primero, con esas dos reglas. La hora del gasto, que solo existe en los que vienen de una constancia del banco, no se considera.
+
+Aplica a los gastos de un espacio, el detalle del mes, la pantalla inicial, los saldos y su desglose. También decide qué gastos cubre primero un pago parcial entre dos personas (ADR055): los de fecha más antigua y, en un mismo día, los ingresados antes.
+
+**Límites:** los pagos consolidados ya registrados se recalculan en cada lectura con su orden interno, que no cambia para no mover saldos liquidados. Los gastos cargados juntos antes de este cambio tienen la misma hora de ingreso y conservan entre ellos un orden arbitrario; los nuevos guardan cada uno la suya.
+
+**Migración y rollback:** `20261231000009_expense_order.sql` agrega dos funciones, ajusta siete consultas y la hora con la que nace un gasto. No cambia datos. Se aplica antes de publicar la app y la versión anterior funciona con ella.

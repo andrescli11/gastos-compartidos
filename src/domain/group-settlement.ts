@@ -1,5 +1,9 @@
 import type { PaymentContext } from "../server/payment-repository.ts";
-import { bilateralCards, creditDescription } from "./bilateral-settlement.ts";
+import {
+  bilateralCards,
+  creditDescription,
+  expensePlaces,
+} from "./bilateral-settlement.ts";
 import { calculateBalances, type Currency, type Expense } from "./money.ts";
 import {
   consolidatedBalances,
@@ -253,9 +257,11 @@ export function groupSettlementBooks(
           book.blockReasons.push("mismatch");
       }
       row.balanceMinor = row.receivableMinor - row.payableMinor;
+      const place = expensePlaces(context);
       const compare = (a: GroupBreakdown, b: GroupBreakdown) =>
         (a.counterpartyId ?? "").localeCompare(b.counterpartyId ?? "") ||
         (b.spentOn ?? "").localeCompare(a.spentOn ?? "") ||
+        place(b.expenseId) - place(a.expenseId) ||
         a.id.localeCompare(b.id);
       row.receivables.sort(compare);
       row.payables.sort(compare);

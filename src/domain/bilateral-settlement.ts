@@ -142,6 +142,14 @@ function history(context: PaymentContext): BilateralHistory[] {
       ) || a.id.localeCompare(b.id),
   );
 }
+/** The server sends the positions from the earliest expense to the latest. */
+export function expensePlaces(context: Pick<PaymentContext, "positions">) {
+  const places = new Map(
+    (context.positions ?? []).map((part, index) => [part.expenseId, index]),
+  );
+  return (expenseId: string | null | undefined) =>
+    expenseId ? (places.get(expenseId) ?? -1) : -1;
+}
 function positions(
   context: PaymentContext,
   events: BilateralHistory[],
@@ -207,7 +215,8 @@ export function bilateralCards(
   if (!context.participants.includes(participantId))
     throw new Error("Participante no válido.");
   const events = history(context),
-    parts = positions(context, events);
+    parts = positions(context, events),
+    place = expensePlaces(context);
   const reconciliation =
     context.reconciliationRequired ??
     context.payments.flatMap((p) => {
@@ -374,6 +383,7 @@ export function bilateralCards(
       card.rows.sort(
         (a, b) =>
           (b.spentOn ?? "").localeCompare(a.spentOn ?? "") ||
+          place(b.expenseId) - place(a.expenseId) ||
           a.id.localeCompare(b.id),
       );
       return card;

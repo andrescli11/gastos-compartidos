@@ -138,7 +138,7 @@ Cada liquidación neta registra por separado el efectivo real y las asignaciones
 - El emisor o el administrador crea el pago; siempre se registran por separado el emisor financiero y el actor que ejecutó la acción.
 - La nueva interfaz no solicita confirmación de recepción: quien debía recibir el efectivo o el administrador puede indicar que no llegó. Compensaciones sin efectivo pueden revertirse por cualquiera de las dos personas o el administrador.
 - No se permite confirmar dos veces.
-- Pagos parciales son válidos.
+- Pagos parciales son válidos: el descuento entre las dos personas se aplica completo y el dinero cubre primero los gastos más antiguos (ADR055).
 - Un cambio posterior en gastos puede generar un saldo nuevo o inverso; no reescribe pagos históricos.
 - En liquidación separada, el pago usa PEN o USD y solo afecta su libro.
 - En liquidación consolidada, todos los pagos se registran exclusivamente en PEN.
