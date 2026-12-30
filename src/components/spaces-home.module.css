@@ -563,6 +563,11 @@ dl.amounts {
 .form input:not([type="checkbox"], [type="radio"]) {
   width: 100%;
 }
+@media (min-width: 741px) {
+  .monthLabel {
+    justify-content: flex-start;
+  }
+}
 @media (max-width: 740px) {
   .section {
     margin-top: 14px;
