@@ -439,6 +439,33 @@ test("un pago consolidado exige modal y envía fecha, saldo vigente y clave idem
   });
 });
 
+test("un pago consolidado puede ser por una parte", async ({ page }) => {
+  await mock(page);
+  const commands: Record<string, unknown>[] = [];
+  await page.route("**/api/payments", (r) => {
+    if (r.request().method() === "GET") return r.fulfill({ json: snapshot() });
+    commands.push(r.request().postDataJSON());
+    return r.fulfill({ json: {} });
+  });
+  await page.goto("/pagos?vista=consolidado&moneda=PEN");
+  await transfer(page, "Ana", "Carla")
+    .getByRole("button", { name: "Registrar pago", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Otro monto").check();
+  await dialog.getByLabel("Monto pagado (S/)").fill("7.25");
+  await expect(dialog).toContainText("Quedarán pendientes S/ 12.75.");
+  await dialog
+    .getByRole("button", { name: "Confirmar pago consolidado", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  expect(commands).toHaveLength(1);
+  expect(commands[0]).toMatchObject({
+    operation: "group-settle",
+    amountMinor: "725",
+  });
+});
+
 test("un cobro consolidado lo declara el receptor sin confirmación posterior", async ({
   page,
 }) => {

@@ -394,6 +394,109 @@ test("un saldo bilateral neto descuenta ambos sentidos y mantiene cada gasto con
   expect(commands[0]).not.toHaveProperty("senderId");
 });
 
+test("un cobro puede ser por una parte del saldo y explica lo que se descuenta", async ({
+  page,
+}, info) => {
+  const data = snapshot([
+    position("expense-1", "10000", "b", "a"),
+    position("expense-2", "6000", "a", "b"),
+  ]);
+  await mock(page, data);
+  const commands: Record<string, unknown>[] = [];
+  await page.route("**/api/payments", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: data });
+    commands.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto("/pagos");
+  await openPayment(page, "Registrar cobro PEN");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(
+    "Bruno te debe S/ 100.00 y tú le debes S/ 60.00. Se descuenta una deuda de la otra: quedan S/ 40.00.",
+  );
+  await expect(dialog.getByLabel(/^Todo el saldo/)).toBeChecked();
+  const send = dialog.getByRole("button", {
+    name: "Registrar cobro",
+    exact: true,
+  });
+  await dialog.getByLabel("Otro monto").check();
+  const amount = dialog.getByLabel("Monto recibido (S/)");
+  await expect(amount).toBeFocused();
+  await send.click();
+  await expect(dialog.getByRole("alert")).toHaveText("Escribe el monto.");
+  await amount.fill("40.01");
+  await expect(dialog).toContainText("No puede ser mayor que S/ 40.00.");
+  await send.click();
+  expect(commands).toHaveLength(0);
+  await amount.fill("15,5");
+  await expect(dialog).toContainText("Quedarán pendientes S/ 24.50.");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("parcial.png") });
+  await send.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Lo que falta sigue pendiente.")).toBeVisible();
+  expect(commands).toHaveLength(1);
+  expect(commands[0]).toMatchObject({
+    kind: "net",
+    expectedAmountMinor: "4000",
+    amountMinor: "1550",
+  });
+  // The next one starts again with the whole balance.
+  await openPayment(page, "Registrar cobro PEN");
+  await expect(dialog.getByLabel(/^Todo el saldo/)).toBeChecked();
+});
+
+test("un pago parcial incierto se reintenta con el mismo monto", async ({
+  page,
+}) => {
+  await mock(page);
+  const sent: { key?: string; body: Record<string, unknown> }[] = [];
+  await page.route("**/api/payments", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: snapshot() });
+    sent.push({
+      key: route.request().headers()["idempotency-key"],
+      body: route.request().postDataJSON(),
+    });
+    return sent.length === 1
+      ? route.fulfill({ status: 503, json: { error: "x" } })
+      : route.fulfill({ json: {} });
+  });
+  await page.goto("/pagos");
+  await openPayment(page);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Otro monto").check();
+  await dialog.getByLabel("Monto pagado (S/)").fill("4");
+  await confirmPayment(page);
+  await dialog
+    .getByRole("button", { name: "Reintentar la misma operación" })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(sent[0].body.amountMinor).toBe("400");
+});
+
+test("un gasto pagado en parte muestra lo que falta", async ({ page }) => {
+  await mock(
+    page,
+    snapshot([
+      {
+        ...position("expense-1", "10000", "b", "a"),
+        confirmedMinor: "3000",
+        remainingMinor: "7000",
+      },
+    ]),
+  );
+  await page.goto("/pagos");
+  await openPair(page);
+  const row = page.locator("tbody tr");
+  await expect(row).toContainText("Pagado en parte");
+  await expect(row).toContainText("+ S/ 70.00");
+  await expect(row).toContainText("de un total de S/ 100.00");
+});
+
 function settledEvent() {
   return {
     id: "event-1",

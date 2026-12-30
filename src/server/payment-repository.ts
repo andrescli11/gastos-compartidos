@@ -161,6 +161,8 @@ export type PaymentCommand =
       expectedLedgerVersion: number;
       paidOn?: string;
       expectedAmountMinor?: string;
+      /** The money that changed hands, when it is not the whole balance. */
+      amountMinor?: string;
     }
   | {
       operation: "deny";
@@ -293,6 +295,7 @@ export function validatePaymentCommand(
       "expectedLedgerVersion",
       "paidOn",
       "expectedAmountMinor",
+      "amountMinor",
     ];
     if (
       !uuid(v.participantId) ||
@@ -311,6 +314,14 @@ export function validatePaymentCommand(
       v.expectedAmountMinor !== undefined &&
       (typeof v.expectedAmountMinor !== "string" ||
         !/^(0|[1-9][0-9]{0,13})$/.test(v.expectedAmountMinor))
+    )
+      invalid();
+    if (
+      v.amountMinor !== undefined &&
+      (!positive(v.amountMinor) ||
+        v.kind !== "net" ||
+        v.expectedAmountMinor === undefined ||
+        BigInt(v.amountMinor) > BigInt(v.expectedAmountMinor as string))
     )
       invalid();
   } else if (v.operation === "deny") {

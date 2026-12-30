@@ -12,6 +12,7 @@ import { CaretRightIcon } from "@phosphor-icons/react";
 import { useSearchParams } from "next/navigation";
 import GroupSettlementPanel from "./group-settlement-panel";
 import type { Transfer } from "../domain/settlement";
+import PaymentAmount, { readPart } from "./payment-amount";
 import PaymentModal from "./payment-modal";
 import { useTripNavigation, useTripNavigationGuard } from "./trip-navigation";
 import type {
@@ -152,6 +153,8 @@ export default function PaymentWorkspace({
     [message, setMessage] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null),
     [ack, setAck] = useState(false);
+  /** What was typed when it is not the whole balance. */
+  const [part, setPart] = useState<string | null>(null);
   const params = useSearchParams();
   // Between two people there is nobody else to net with: both views say the same.
   const canNet = !session || session.participants.length > 2;
@@ -295,19 +298,47 @@ export default function PaymentWorkspace({
     setError("");
     setMessage("");
     setAck(false);
+    setPart(null);
     setRouteLock({ view, currency: groupCurrency });
     setReview({ key: crypto.randomUUID(), command });
   }
   async function submit() {
     if (!session || !review || saving) return;
     const wasUncertain = uncertain;
+    let operation = review;
+    // An uncertain operation is always sent again exactly as it was.
+    if (!uncertain && part !== null) {
+      const command = review.command;
+      const total =
+        command.operation === "settle"
+          ? command.expectedAmountMinor
+          : command.operation === "group-settle"
+            ? command.amountMinor
+            : undefined;
+      if (
+        !total ||
+        (command.operation !== "settle" && command.operation !== "group-settle")
+      )
+        return;
+      const read = readPart(part, BigInt(total), command.currency);
+      if ("error" in read) {
+        setError(part.trim() ? read.error : "Escribe el monto.");
+        return;
+      }
+      if (read.amount !== BigInt(total))
+        operation = {
+          ...review,
+          command: { ...command, amountMinor: read.amount.toString() },
+        };
+    }
+    const partial = operation !== review;
     setSaving(true);
     setError("");
     let sent = false,
       committed = false;
     try {
       await rememberPending(
-        review,
+        operation,
         session.csrfToken,
         sessionStorage,
         pendingScope,
@@ -317,10 +348,10 @@ export default function PaymentWorkspace({
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": review.key,
+          "Idempotency-Key": operation.key,
           "X-CSRF-Token": session.csrfToken,
         },
-        body: JSON.stringify(review.command),
+        body: JSON.stringify(operation.command),
       });
       committed = true;
       try {
@@ -332,16 +363,18 @@ export default function PaymentWorkspace({
       setDetail(null);
       setUncertain(false);
       setMessage(
-        review.command.operation === "group-settle" ||
-          review.command.operation === "group-consolidate"
-          ? "Consolidación registrada. Los saldos se actualizaron."
-          : review.command.operation === "group-deny"
-            ? "Registro de consolidación revertido. Los saldos se recalcularon conservando los demás pagos."
-            : review.command.operation === "settle"
-              ? "Liquidación registrada. Los saldos se actualizaron."
-              : review.command.operation === "deny"
-                ? "Registro revertido. Los gastos vuelven al saldo pendiente."
-                : "Operación registrada.",
+        partial
+          ? "Pago registrado. Lo que falta sigue pendiente."
+          : review.command.operation === "group-settle" ||
+              review.command.operation === "group-consolidate"
+            ? "Consolidación registrada. Los saldos se actualizaron."
+            : review.command.operation === "group-deny"
+              ? "Registro de consolidación revertido. Los saldos se recalcularon conservando los demás pagos."
+              : review.command.operation === "settle"
+                ? "Liquidación registrada. Los saldos se actualizaron."
+                : review.command.operation === "deny"
+                  ? "Registro revertido. Los gastos vuelven al saldo pendiente."
+                  : "Operación registrada.",
       );
       setSnapshot(await api<Snapshot>("/api/payments"));
     } catch (cause) {
@@ -368,6 +401,7 @@ export default function PaymentWorkspace({
         sent &&
         (wasUncertain || !(cause instanceof ApiError) || cause.status >= 500)
       ) {
+        setReview(operation);
         setUncertain(true);
         setError(
           "El resultado es incierto. Reintenta esta misma operación para comprobarlo sin duplicarla.",
@@ -803,6 +837,10 @@ export default function PaymentWorkspace({
                           </thead>
                           <tbody>
                             {card.rows.map((row) => {
+                              const inPart =
+                                row.kind === "expense" &&
+                                row.remainingMinor !== 0n &&
+                                row.remainingMinor !== row.amountMinor;
                               const paid = row.state === "paid",
                                 event = row.eventId
                                   ? card.history.find(
@@ -851,6 +889,17 @@ export default function PaymentWorkspace({
                                         row.currency,
                                       )
                                     )}
+                                    {inPart ? (
+                                      <small className="expense-part">
+                                        de un total de{" "}
+                                        {money(
+                                          row.amountMinor < 0n
+                                            ? -row.amountMinor
+                                            : row.amountMinor,
+                                          row.currency,
+                                        )}
+                                      </small>
+                                    ) : null}
                                   </td>
                                   <td data-label="Estado">
                                     <span
@@ -865,7 +914,9 @@ export default function PaymentWorkspace({
                                             ? "Pagado"
                                             : pendingLegacy
                                               ? "Pago anterior pendiente"
-                                              : "Pendiente"}
+                                              : inPart
+                                                ? "Pagado en parte"
+                                                : "Pendiente"}
                                     </span>
                                   </td>
                                   <td data-label="Acción">
@@ -1241,7 +1292,7 @@ export default function PaymentWorkspace({
                     </dd>
                   </div>
                   <div>
-                    <dt>Consolidación en cada sentido</dt>
+                    <dt>Descontado entre ustedes</dt>
                     <dd>
                       {money(detailEvent.offsetMinor, detailEvent.currency)}
                     </dd>
@@ -1426,9 +1477,23 @@ export default function PaymentWorkspace({
                       {name(groupSettle.senderId)} →{" "}
                       {name(groupSettle.receiverId)}
                     </p>
-                    <strong>
-                      {money(groupSettle.amountMinor, groupSettle.currency)}
-                    </strong>
+                    {uncertain ? (
+                      <strong>
+                        {money(groupSettle.amountMinor, groupSettle.currency)}
+                      </strong>
+                    ) : (
+                      <PaymentAmount
+                        total={BigInt(groupSettle.amountMinor)}
+                        currency={groupSettle.currency}
+                        receiving={receivingGroup}
+                        part={part}
+                        disabled={saving}
+                        onChange={(value) => {
+                          setError("");
+                          setPart(value);
+                        }}
+                      />
+                    )}
                     <p>
                       {receivingGroup
                         ? "Registra solo si ya recibiste el dinero."
@@ -1498,23 +1563,38 @@ export default function PaymentWorkspace({
                   </p>
                 ) : (
                   <>
-                    <strong>
-                      {reviewAmount === 0n
-                        ? "Sin transferencia de dinero"
-                        : money(
-                            reviewAmount < 0n ? -reviewAmount : reviewAmount,
-                            settle.currency,
-                          )}
-                    </strong>
                     {offset > 0n ? (
                       <p>
-                        Se consolidarán {money(offset, settle.currency)} de
-                        gastos en cada sentido.{" "}
+                        {settle.participantId === session.participantId
+                          ? `${name(settle.counterpartyId)} te debe ${money(credit, settle.currency)} y tú le debes ${money(debt, settle.currency)}.`
+                          : `${name(settle.counterpartyId)} le debe ${money(credit, settle.currency)} a ${name(settle.participantId)}, que le debe ${money(debt, settle.currency)}.`}{" "}
                         {reviewAmount !== 0n
-                          ? `La única transferencia real será de ${money(reviewAmount < 0n ? -reviewAmount : reviewAmount, settle.currency)}.`
-                          : "No se registrará un pago de dinero."}
+                          ? `Se descuenta una deuda de la otra: quedan ${money(reviewAmount < 0n ? -reviewAmount : reviewAmount, settle.currency)}.`
+                          : "Una deuda cancela la otra."}
                       </p>
                     ) : null}
+                    {reviewAmount === 0n || settle.kind === "expense" ? (
+                      <strong>
+                        {reviewAmount === 0n
+                          ? "Sin transferencia de dinero"
+                          : money(
+                              reviewAmount < 0n ? -reviewAmount : reviewAmount,
+                              settle.currency,
+                            )}
+                      </strong>
+                    ) : (
+                      <PaymentAmount
+                        total={reviewAmount < 0n ? -reviewAmount : reviewAmount}
+                        currency={settle.currency}
+                        receiving={reviewAmount > 0n}
+                        part={part}
+                        disabled={saving}
+                        onChange={(value) => {
+                          setError("");
+                          setPart(value);
+                        }}
+                      />
+                    )}
                     <p>
                       {reviewAmount > 0n
                         ? "Registra solo si ya recibiste el dinero."
@@ -1602,7 +1682,11 @@ export default function PaymentWorkspace({
                               : "Cerrar pago anterior recibido"}
               </button>
               {!uncertain ? (
-                <button disabled={saving} onClick={() => setReview(null)}>
+                <button
+                  className="payment-cancel"
+                  disabled={saving}
+                  onClick={() => setReview(null)}
+                >
                   Cancelar
                 </button>
               ) : null}

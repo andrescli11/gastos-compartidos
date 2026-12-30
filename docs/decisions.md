@@ -597,3 +597,20 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Decisión:** un solo botón, «Ocultar montos», cubre el gasto del mes, los totales de saldos y el saldo con cada persona. Sirve para que otra persona no vea los montos en la pantalla: con dos botones sería fácil dejar una parte a la vista. Siguen visibles los nombres y quién le debe a quién, y los montos cubiertos tienen siempre el mismo largo.
 
 **Alcance:** solo la pantalla inicial. Abrir un saldo, un espacio o el detalle de gastos muestra sus montos, porque es una acción expresa. Es una comodidad visual, no un control de acceso. La elección se recuerda en el dispositivo, sin guardar montos ni datos de la cuenta. No cambia la API ni la base de datos.
+
+## ADR055 — Registrar una parte del saldo
+
+**Pedido del propietario (30 de diciembre de 2026):** al registrar un cobro o un pago se debe poder ingresar un monto específico o el total de la deuda.
+
+**Decisión:** la ventana ofrece «Todo el saldo», ya elegido, u «Otro monto», que no puede superar el saldo. Aplica a los saldos por persona y a los consolidados de un espacio. Registrar un solo gasto y la liquidación conjunta de la pantalla inicial siguen siendo por el total.
+
+**Reglas:**
+
+- Lo que cada uno pagó por el otro se descuenta siempre completo. El dinero cubre después los gastos más antiguos.
+- Un gasto cubierto a medias aparece como «Pagado en parte» con lo que falta, y para corregirlo rige lo mismo que para uno pagado.
+- Cada parte es un pago propio en el historial. Quien debía recibirlo puede marcarlo como no recibido sin afectar a los demás.
+- La ventana explica el descuento con las dos deudas («te debe», «tú le debes») en lugar de «se consolidarán gastos en cada sentido».
+
+**Seguridad:** PostgreSQL valida que el monto esté entre un céntimo y el saldo revisado, y que ese saldo siga vigente. El reintento de una operación incierta envía el mismo monto y no se duplica.
+
+**Migración y rollback:** `20261231000008_partial_settlements.sql` ajusta tres funciones y no cambia datos. Se aplica antes de publicar la app. La versión anterior funciona con ella y muestra los pagos parciales ya registrados.

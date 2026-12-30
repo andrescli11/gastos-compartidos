@@ -1096,6 +1096,65 @@ fieldset {
   min-width: 0;
   min-height: 44px;
 }
+.payment-amount {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.payment-amount legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+}
+.payment-modal .payment-amount-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid #839580;
+  border-radius: 8px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.payment-modal .payment-amount-choice:has(input:checked) {
+  border-color: #345c46;
+  background: #e5ead9;
+}
+.payment-modal .payment-amount-choice input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  accent-color: #345c46;
+}
+.payment-amount-choice strong {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.payment-amount-part input {
+  width: 100%;
+  min-width: 0;
+  margin-top: 10px;
+}
+.payment-modal .payment-amount-part p {
+  margin: 10px 0 0;
+  font-size: 15px;
+}
+.payment-modal .payment-amount-part .payment-amount-wrong {
+  color: #902e36;
+}
+.payment-modal .payment-cancel {
+  border: 1px solid #839580;
+  background: transparent;
+  color: #234b35;
+}
 .payment-modal .danger-action {
   background: #9b343e;
   border-color: #9b343e;
