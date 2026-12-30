@@ -80,6 +80,34 @@
   font-weight: bold;
   line-height: 1.3;
 }
+.monthLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 -5px;
+}
+.monthLabel .amountLabel {
+  margin: 0;
+}
+.page .eye {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  margin-right: -8px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: #234b35;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.page .eye:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .amounts {
   display: flex;
   flex-wrap: wrap;
@@ -109,7 +137,7 @@ dl.amounts {
   margin: 0;
 }
 .amounts > div + div,
-.amounts span + span {
+.amounts > span + span {
   padding-left: 20px;
   border-left: 1px solid var(--space-line);
 }

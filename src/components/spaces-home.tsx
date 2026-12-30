@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { PushPinIcon } from "@phosphor-icons/react";
+import { EyeIcon, EyeSlashIcon, PushPinIcon } from "@phosphor-icons/react";
 import { useRouter } from "next/navigation";
 import {
   useCallback,
@@ -24,6 +24,7 @@ import { BalanceTypeChoice } from "./balance-type";
 import ContactPicker, { type Choice } from "./contact-picker";
 import { message as reason, usersApi } from "./users-client";
 import { reduceImage, SpaceImage } from "./space-image";
+import { Amount, hideAmounts, useHiddenAmounts } from "./hide-amounts";
 import MonthSelect from "./month-select";
 import { PayForPicker, type OwedPart } from "./pay-for";
 import SpaceModal from "./space-modal";
@@ -181,6 +182,7 @@ const signed = (value: string, currency: Currency) => {
 function DashboardLists({
   spaces,
   balances,
+  hidden,
   onChoose,
   onCreate,
   onPin,
@@ -188,6 +190,8 @@ function DashboardLists({
 }: {
   spaces: Space[];
   balances: Balance[];
+  /** The amounts are covered; who owes whom is not. */
+  hidden: boolean;
   onChoose: (balance: Balance, currency: Currency) => void;
   onCreate: () => void;
   onPin: (space: Space) => void;
@@ -275,7 +279,7 @@ function DashboardLists({
       window.removeEventListener("resize", resize);
       cancelAnimationFrame(frame);
     };
-  }, [spaces, balances, pinned]);
+  }, [spaces, balances, pinned, hidden]);
 
   const moreSpaces = limits.spaces < spaces.length,
     moreBalances = limits.balances < balances.length;
@@ -382,7 +386,9 @@ function DashboardLists({
               {balanceTotals(balances).map(({ currency, label, total }) => (
                 <div key={currency}>
                   <dt>{label}</dt>
-                  <dd>{formatMoney(total, currency)}</dd>
+                  <dd>
+                    <Amount value={total} currency={currency} hidden={hidden} />
+                  </dd>
                 </div>
               ))}
             </dl>
@@ -417,7 +423,16 @@ function DashboardLists({
                       className={styles.link}
                       onClick={() => onChoose(balance, currency)}
                     >
-                      {detail(balance[currency], currency)}
+                      {hidden ? (
+                        <>
+                          {BigInt(balance[currency]) < 0n
+                            ? "Le debes "
+                            : "Te debe "}
+                          <Amount value={0n} currency={currency} hidden />
+                        </>
+                      ) : (
+                        detail(balance[currency], currency)
+                      )}
                     </button>
                   ))}
               </div>
@@ -431,6 +446,7 @@ function DashboardLists({
 
 export default function SpacesHome() {
   const router = useRouter();
+  const hidden = useHiddenAmounts();
   const [month, setMonth] = useState(currentMonth);
   const [state, setState] = useState<State | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -693,11 +709,29 @@ export default function SpacesHome() {
             </div>
             {totals && (
               <>
-                <p className={styles.amountLabel}>Tu gasto del mes</p>
+                <div className={styles.monthLabel}>
+                  <p className={styles.amountLabel}>Tu gasto del mes</p>
+                  <button
+                    type="button"
+                    className={styles.eye}
+                    onClick={() => hideAmounts(!hidden)}
+                  >
+                    {hidden ? (
+                      <EyeIcon size={20} aria-hidden="true" />
+                    ) : (
+                      <EyeSlashIcon size={20} aria-hidden="true" />
+                    )}
+                    {hidden ? "Mostrar montos" : "Ocultar montos"}
+                  </button>
+                </div>
                 <div className={styles.amounts}>
                   {currencies.map((currency) => (
                     <span key={currency}>
-                      {formatMoney(totals[currency], currency)}
+                      <Amount
+                        value={totals[currency]}
+                        currency={currency}
+                        hidden={hidden}
+                      />
                     </span>
                   ))}
                 </div>
@@ -709,6 +743,7 @@ export default function SpacesHome() {
             <DashboardLists
               spaces={spaces}
               balances={data.balances}
+              hidden={hidden}
               canLeave={canLeave}
               onPin={(space) => void pin(space)}
               onCreate={() => {
