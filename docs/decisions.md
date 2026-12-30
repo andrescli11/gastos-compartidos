@@ -589,3 +589,11 @@ Entre varias soluciones se elige la que menos se aleja de lo consumido, y nadie 
 **Seguridad:** PostgreSQL decide todo en una sola operación que no se duplica al reintentar: solo quien pagó el gasto, solo si sigue siendo individual y sin invitación abierta, y solo con sus contactos o personas que creó. Agregar a alguien al espacio exige ser su creador u organizador.
 
 **Migración y rollback:** `20261231000007_share_expense.sql` agrega una función y no cambia datos. Se aplica antes de publicar la app. La versión anterior funciona con ella.
+
+## ADR054 — Ocultar los montos de la pantalla inicial
+
+**Pedido del propietario (30 de diciembre de 2026):** poder ocultar los gastos y los saldos de la pantalla inicial, evaluando si con un botón o con uno por sección.
+
+**Decisión:** un solo botón, «Ocultar montos», cubre el gasto del mes, los totales de saldos y el saldo con cada persona. Sirve para que otra persona no vea los montos en la pantalla: con dos botones sería fácil dejar una parte a la vista. Siguen visibles los nombres y quién le debe a quién, y los montos cubiertos tienen siempre el mismo largo.
+
+**Alcance:** solo la pantalla inicial. Abrir un saldo, un espacio o el detalle de gastos muestra sus montos, porque es una acción expresa. Es una comodidad visual, no un control de acceso. La elección se recuerda en el dispositivo, sin guardar montos ni datos de la cuenta. No cambia la API ni la base de datos.

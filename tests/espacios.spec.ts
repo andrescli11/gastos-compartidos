@@ -1477,6 +1477,68 @@ test("los saldos se totalizan en un solo monto por moneda", async ({
   ]);
 });
 
+test("un solo botón oculta los gastos y saldos del inicio y se recuerda", async ({
+  page,
+}, info) => {
+  await page.route("**/api/spaces?month=*", (route) =>
+    route.fulfill({
+      json: home({
+        expenses: [
+          {
+            id: "gasto",
+            spaceId: spaces[0].id,
+            spaceName: "Personal",
+            description: "Cena",
+            date: "2026-12-01",
+            currency: "PEN",
+            amountMinor: "123456",
+            shareMinor: "123456",
+          },
+        ],
+        balances: [
+          { ...balances[0], id: "a", name: "Zoé", PEN: "18385", USD: "0" },
+          { ...balances[0], id: "b", name: "Leo", PEN: "0", USD: "-12590" },
+        ],
+      }),
+    }),
+  );
+  await page.goto("/");
+  const main = page.getByRole("main");
+  await expect(main).toContainText("S/ 1234.56");
+  const hide = page.getByRole("button", { name: "Ocultar montos" });
+  await hide.focus();
+  await page.keyboard.press("Enter");
+  const show = page.getByRole("button", { name: "Mostrar montos" });
+  await expect(show).toBeFocused();
+  await expect(main).not.toContainText(/\d\.\d\d/);
+  await expect(main.locator("dt")).toHaveText(["Te deben", "Debes"]);
+  await expect(
+    page.getByRole("button", { name: "Te debe monto oculto en soles" }),
+  ).toBeAttached();
+  // On a phone the second person may not fit until the list is expanded.
+  const more = page.getByRole("button", { name: /^Mostrar (más )?saldos$/ });
+  if (await more.count()) await more.click();
+  await expect(
+    page.getByRole("button", { name: "Le debes monto oculto en dólares" }),
+  ).toBeAttached();
+  await page.screenshot({ path: info.outputPath("ocultos.png") });
+
+  await page.reload();
+  await expect(show).toBeVisible();
+  await expect(main).not.toContainText(/\d\.\d\d/);
+  await show.click();
+  await expect(main).toContainText("S/ 1234.56");
+  await expect(main).toContainText("US$ 125.90");
+  await page.screenshot({ path: info.outputPath("visibles.png") });
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    ),
+  ).toBe(false);
+});
+
 test("una moneda compensada muestra saldo cero", async ({ page }) => {
   await page.route("**/api/spaces?month=*", (route) =>
     route.fulfill({
