@@ -126,6 +126,7 @@ export type PaymentContext = {
     receiverId: string;
     currency: "PEN" | "USD";
     amountMinor: string;
+    createdAt?: string;
   }[];
   groupApplications?: GroupApplication[];
   groupCycles?: { currency: "PEN" | "USD"; participantIds: string[] }[];
@@ -934,11 +935,13 @@ export function parsePaymentContext(value: unknown): PaymentContext {
         !context.participants.includes(part.senderId) ||
         !context.participants.includes(part.receiverId) ||
         (part.currency !== "PEN" && part.currency !== "USD") ||
-        !positive(part.amountMinor, 36)
+        !positive(part.amountMinor, 36) ||
+        (part.createdAt !== undefined && !timestamp(part.createdAt))
       )
         throw new PersistenceError("UNAVAILABLE");
       return {
         receiptId: part.receiptId,
+        ...(part.createdAt === undefined ? {} : { createdAt: part.createdAt }),
         appliedOn: part.appliedOn,
         senderId: part.senderId,
         receiverId: part.receiverId,

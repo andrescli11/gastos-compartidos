@@ -571,7 +571,7 @@ test("la ruta del espacio regresa al inicio y protege los cambios sin guardar", 
 }) => {
   await openSpace(page, { name: "Un espacio con un nombre largo ".repeat(2) });
   const trail = page.getByRole("navigation", { name: "Ruta" });
-  await expect(trail.locator("[aria-current=page]")).toHaveText("Gastos");
+  await expect(trail.locator("[aria-current=page]")).toHaveText("Movimientos");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

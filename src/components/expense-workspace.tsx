@@ -94,6 +94,25 @@ import {
   type ExpenseItem,
 } from "@/domain/expense-items";
 import type { CurrencySummary } from "@/domain/summary";
+import {
+  deniable,
+  merge,
+  paymentNotes,
+  paymentTitle,
+  spacePayments,
+  type PaymentMovement,
+} from "@/domain/movements";
+import {
+  movementDate,
+  PaymentCard,
+  PaymentDetail,
+  PaymentIcon,
+  paymentName,
+  PaymentValue,
+  typeFilter,
+} from "./movements";
+import PaymentModal from "./payment-modal";
+import type { PaymentContext } from "@/server/payment-repository";
 import type {
   ExpenseCommand,
   ExpenseRecord,
@@ -204,6 +223,7 @@ export default function ExpenseWorkspace({
   spaceName,
   personal: loose = false,
   canAdd = false,
+  balanceType,
 }: {
   spaceId?: string;
   spaceName?: string;
@@ -211,6 +231,8 @@ export default function ExpenseWorkspace({
   personal?: boolean;
   /** May add people to the space. */
   canAdd?: boolean;
+  /** Where everything is netted, the payments of everybody are shown. */
+  balanceType?: "pair" | "group";
 }) {
   const scopedRequest = useSpaceApi(spaceId);
   const api = useCallback(
@@ -260,7 +282,12 @@ export default function ExpenseWorkspace({
   const [search, setSearch] = useState(""),
     [filterPayer, setFilterPayer] = useState(""),
     [filterDates, setFilterDates] = useState(anyDate),
-    [filterMoney, setFilterMoney] = useState("");
+    [filterMoney, setFilterMoney] = useState(""),
+    [filterType, setFilterType] = useState<"" | "expense" | "payment">("");
+  /** The payments of the space; null when they could not be read. */
+  const [payments, setPayments] = useState<PaymentMovement[] | null>([]),
+    [opened, setOpened] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const [expandedExpenses, setExpandedExpenses] = useState<Set<string>>(
     () => new Set(),
   );
@@ -363,6 +390,25 @@ export default function ExpenseWorkspace({
     }
     setMessage(error instanceof Error ? error.message : "No se pudo conectar.");
   }
+  /** Without them the expenses are still useful. */
+  const readPayments = useCallback(
+    () =>
+      loose
+        ? Promise.resolve([])
+        : api<{ context: PaymentContext }>("/api/payments")
+            .then(({ context }) => spacePayments(context))
+            .catch(() => null),
+    [api, loose],
+  );
+  useEffect(() => {
+    let active = true;
+    void readPayments().then((list) => {
+      if (active) setPayments(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [readPayments, revision]);
   useEffect(() => {
     let active = true;
     void api<Context>("/api/session")
@@ -945,6 +991,7 @@ export default function ExpenseWorkspace({
     filterPayer,
     filterDates.from || filterDates.to,
     filterMoney,
+    filterType,
   ].filter(Boolean).length;
   const filtered = expenses.filter(
     (e) =>
@@ -954,8 +1001,48 @@ export default function ExpenseWorkspace({
           .includes(search.toLocaleLowerCase("es"))) &&
       (!filterPayer || isPayer(e, filterPayer)) &&
       inRange(e.spentOn, filterDates) &&
-      (!filterMoney || e.currency === filterMoney),
+      (!filterMoney || e.currency === filterMoney) &&
+      filterType !== "payment",
   );
+  const readers = [context?.participantId ?? null];
+  /** One's own; everybody's where all the balances are netted together. */
+  const visiblePayments = (payments ?? []).filter(
+    ({ people }) =>
+      balanceType === "group" ||
+      (!!context && people.some((id) => canActFor(context, id))),
+  );
+  const shownPayments = marked
+    ? []
+    : visiblePayments.filter(
+        (one) =>
+          (!search ||
+            paymentTitle(one, readers, name)
+              .toLocaleLowerCase("es")
+              .includes(search.toLocaleLowerCase("es"))) &&
+          (!filterPayer || one.senderId === filterPayer) &&
+          inRange(one.date ?? "", filterDates) &&
+          (!filterMoney || one.currency === filterMoney) &&
+          filterType !== "expense",
+      );
+  const movements = merge(
+    filtered.map((expense) => ({
+      kind: "expense" as const,
+      expense,
+      date: expense.spentOn,
+      createdAt: expense.createdAt ?? null,
+    })),
+    shownPayments,
+  );
+  const everything = expenses.length + (marked ? 0 : visiblePayments.length);
+  const openedPayment =
+    visiblePayments.find((one) => one.key === opened) ?? null;
+  function openPayment(payment: PaymentMovement) {
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setOpened(payment.key);
+  }
   const divided = filtered.filter((e) => !isIndividual(e));
   const allRepartosOpen =
     divided.length > 0 && divided.every((e) => expandedExpenses.has(e.id));
@@ -983,10 +1070,12 @@ export default function ExpenseWorkspace({
     name,
     reload: async () => {
       try {
-        const [data, totals] = await Promise.all([
+        const [data, totals, paid] = await Promise.all([
           api<{ expenses: ExpenseRecord[] }>("/api/expenses"),
           api<SummaryResponse>("/api/summary"),
+          readPayments(),
         ]);
+        setPayments(paid);
         setExpenses(data.expenses);
         setSummary(totals.summary);
         setOriginalTotals(totals.originalExpenseTotals ?? null);
@@ -1058,6 +1147,10 @@ export default function ExpenseWorkspace({
       0n,
     );
   const canManage = (e: ExpenseRecord) => canActFor(context, e.payerId);
+  const payerName = (id: string) => (id === me ? "Tú" : name(id));
+  /** Empty when the reader has no part in it. */
+  const ownPart = (e: ExpenseRecord) =>
+    me && shareOf(e, me) > 0n ? formatMoney(shareOf(e, me), e.currency) : "";
   const from = spaceName ?? "este espacio";
   /** Somebody already paid their part, or pays the part of another. */
   const begun = !!(editing?.settled?.length || editing?.covers?.length);
@@ -1775,10 +1868,18 @@ export default function ExpenseWorkspace({
       >
         <div className="expense-list-heading">
           <h2 id="list-title" tabIndex={-1}>
-            {marked ? "Elige los gastos" : "Gastos registrados"}
+            {marked
+              ? "Elige los gastos"
+              : loose
+                ? "Gastos registrados"
+                : "Movimientos"}
           </h2>
           <span className="expense-list-count">
-            {filtered.length} {filtered.length === 1 ? "gasto" : "gastos"}
+            {loose || marked
+              ? `${filtered.length} ${filtered.length === 1 ? "gasto" : "gastos"}`
+              : movements.length < everything
+                ? `${movements.length} de ${everything}`
+                : `${everything} ${everything === 1 ? "movimiento" : "movimientos"}`}
           </span>
           <button
             type="button"
@@ -1849,6 +1950,28 @@ export default function ExpenseWorkspace({
               </span>
             ) : null}
           </summary>
+          {loose || marked ? null : (
+            <fieldset className={typeFilter}>
+              <legend>Mostrar</legend>
+              {(
+                [
+                  ["", "Todos"],
+                  ["expense", "Gastos"],
+                  ["payment", "Pagos"],
+                ] as const
+              ).map(([value, label]) => (
+                <label key={value}>
+                  <input
+                    type="radio"
+                    name="movement-type"
+                    checked={filterType === value}
+                    onChange={() => setFilterType(value)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          )}
           <div className="filters">
             <label>
               <span className="sr-only">Buscar</span>
@@ -1859,9 +1982,9 @@ export default function ExpenseWorkspace({
               />
             </label>
             <label>
-              Pagador
+              Quién pagó
               <select
-                aria-label="Pagador"
+                aria-label="Quién pagó"
                 value={filterPayer}
                 onChange={(e) => setFilterPayer(e.target.value)}
               >
@@ -1888,16 +2011,23 @@ export default function ExpenseWorkspace({
             <DateRangeFields value={filterDates} onChange={setFilterDates} />
           </div>
         </details>
-        {!expenses.length ? (
+        {payments ? null : (
+          <p>No se pudieron cargar los pagos. Recarga la página para verlos.</p>
+        )}
+        {!everything ? (
           <p>Todavía no hay gastos. Registra el primero.</p>
-        ) : !filtered.length ? (
-          <p>No hay gastos con estos filtros.</p>
+        ) : !movements.length ? (
+          <p>
+            {loose || marked
+              ? "No hay gastos con estos filtros."
+              : "No hay movimientos con estos filtros."}
+          </p>
         ) : (
           <>
             <div
               className="expense-table-wrap"
               role="region"
-              aria-label="Tabla de gastos"
+              aria-label={loose ? "Tabla de gastos" : "Tabla de movimientos"}
               tabIndex={0}
             >
               <table className="expense-table">
@@ -1908,9 +2038,14 @@ export default function ExpenseWorkspace({
                         {marked ? "Elegir" : "Reparto"}
                       </th>
                     ) : null}
-                    <th scope="col">Nombre</th>
+                    <th scope="col">{loose ? "Nombre" : "Movimiento"}</th>
                     <th scope="col">Fecha</th>
-                    <th scope="col">Pagado por</th>
+                    <th scope="col">{loose ? "Pagado por" : "Pagó"}</th>
+                    {loose ? null : (
+                      <th scope="col" className="expense-money">
+                        Tu parte
+                      </th>
+                    )}
                     <th scope="col" className="expense-money">
                       Importe
                     </th>
@@ -1918,162 +2053,239 @@ export default function ExpenseWorkspace({
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((e) => (
-                    <Fragment key={e.id}>
-                      <tr>
-                        {marked || divided.length ? (
-                          <td className="expense-reparto-column">
-                            {marked
-                              ? marker(e)
-                              : isIndividual(e)
-                                ? null
-                                : repartoToggle(e)}
-                          </td>
-                        ) : null}
-                        <th scope="row">
-                          <h3>{e.description}</h3>
-                          <PlaceNote expense={e} />
-                          <MovedNote expense={e} />
-                          {marked ? null : payingNote(e)}
-                          {ownItems(e)}
-                        </th>
-                        <td className="expense-date">
-                          <time dateTime={e.spentOn}>
-                            {e.spentOn.split("-").reverse().join("/")}
-                          </time>
-                        </td>
-                        <td>{payerNames(e, name)}</td>
-                        <td className="expense-money">
-                          <strong>
-                            {formatMoney(BigInt(e.amountMinor), e.currency)}
-                          </strong>
-                        </td>
-                        <td>
-                          {marked ? (
-                            <span className="expense-moved">
-                              {unmovable(e)}
-                            </span>
+                  {movements.map((one) => {
+                    if (one.kind === "payment")
+                      return (
+                        <tr key={one.key} data-movement="payment">
+                          {marked || divided.length ? (
+                            <td className="expense-reparto-column" />
                           ) : null}
-                          {marked
-                            ? null
-                            : (expenseActions(e) ?? (
-                                <span className="sr-only">
-                                  Sin acciones disponibles
-                                </span>
-                              ))}
-                        </td>
-                      </tr>
-                      {isIndividual(e) ? null : (
-                        <tr
-                          id={`expense-reparto-desktop-${e.id}`}
-                          className="expense-reparto-row"
-                          hidden={!!marked || !expandedExpenses.has(e.id)}
-                        >
-                          <td colSpan={6}>
-                            <table
-                              className="expense-reparto-table"
-                              aria-label={`Reparto de ${e.description}`}
-                            >
-                              <caption>Reparto · {e.currency}</caption>
-                              <thead>
-                                <tr>
-                                  {taking(e).map((p) => (
-                                    <th
-                                      key={p.id}
-                                      scope="col"
-                                      data-self={p.id === context.participantId}
-                                    >
-                                      {p.displayName}
-                                      {p.id === context.participantId ? (
-                                        <span className="sr-only"> (tú)</span>
-                                      ) : null}
-                                    </th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody>
-                                <tr>
-                                  {taking(e).map((p) => (
-                                    <td
-                                      key={p.id}
-                                      data-self={p.id === context.participantId}
-                                    >
-                                      {shareAmount(e, p.id)}
-                                      {partNote(e, p.id)}
-                                    </td>
-                                  ))}
-                                </tr>
-                              </tbody>
-                            </table>
-                            {itemLines(e)}
+                          <th scope="row">
+                            <span className={paymentName}>
+                              <PaymentIcon />
+                              <span>
+                                <h3>{paymentTitle(one, readers, name)}</h3>
+                                {paymentNotes(one).length ? (
+                                  <small>{paymentNotes(one).join(" · ")}</small>
+                                ) : null}
+                              </span>
+                            </span>
+                          </th>
+                          <td className="expense-date">
+                            {movementDate(one.date)}
+                          </td>
+                          <td>{one.senderId ? payerName(one.senderId) : ""}</td>
+                          <td />
+                          <td className="expense-money">
+                            <PaymentValue payment={one} />
+                          </td>
+                          <td>
+                            <div className="actions">
+                              <button
+                                type="button"
+                                aria-label={`Ver detalle: ${paymentTitle(one, readers, name)}, ${movementDate(one.date)}`}
+                                onClick={() => openPayment(one)}
+                              >
+                                Ver detalle
+                              </button>
+                            </div>
                           </td>
                         </tr>
-                      )}
-                    </Fragment>
-                  ))}
+                      );
+                    const e = one.expense;
+                    return (
+                      <Fragment key={e.id}>
+                        <tr>
+                          {marked || divided.length ? (
+                            <td className="expense-reparto-column">
+                              {marked
+                                ? marker(e)
+                                : isIndividual(e)
+                                  ? null
+                                  : repartoToggle(e)}
+                            </td>
+                          ) : null}
+                          <th scope="row">
+                            <h3>{e.description}</h3>
+                            <PlaceNote expense={e} />
+                            <MovedNote expense={e} />
+                            {marked ? null : payingNote(e)}
+                            {ownItems(e)}
+                          </th>
+                          <td className="expense-date">
+                            <time dateTime={e.spentOn}>
+                              {e.spentOn.split("-").reverse().join("/")}
+                            </time>
+                          </td>
+                          <td>{payerNames(e, loose ? name : payerName)}</td>
+                          {loose ? null : (
+                            <td className="expense-money">{ownPart(e)}</td>
+                          )}
+                          <td className="expense-money">
+                            <strong>
+                              {formatMoney(BigInt(e.amountMinor), e.currency)}
+                            </strong>
+                          </td>
+                          <td>
+                            {marked ? (
+                              <span className="expense-moved">
+                                {unmovable(e)}
+                              </span>
+                            ) : null}
+                            {marked
+                              ? null
+                              : (expenseActions(e) ?? (
+                                  <span className="sr-only">
+                                    Sin acciones disponibles
+                                  </span>
+                                ))}
+                          </td>
+                        </tr>
+                        {isIndividual(e) ? null : (
+                          <tr
+                            id={`expense-reparto-desktop-${e.id}`}
+                            className="expense-reparto-row"
+                            hidden={!!marked || !expandedExpenses.has(e.id)}
+                          >
+                            <td colSpan={loose ? 6 : 7}>
+                              <table
+                                className="expense-reparto-table"
+                                aria-label={`Reparto de ${e.description}`}
+                              >
+                                <caption>Reparto · {e.currency}</caption>
+                                <thead>
+                                  <tr>
+                                    {taking(e).map((p) => (
+                                      <th
+                                        key={p.id}
+                                        scope="col"
+                                        data-self={
+                                          p.id === context.participantId
+                                        }
+                                      >
+                                        {p.displayName}
+                                        {p.id === context.participantId ? (
+                                          <span className="sr-only"> (tú)</span>
+                                        ) : null}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  <tr>
+                                    {taking(e).map((p) => (
+                                      <td
+                                        key={p.id}
+                                        data-self={
+                                          p.id === context.participantId
+                                        }
+                                      >
+                                        {shareAmount(e, p.id)}
+                                        {partNote(e, p.id)}
+                                      </td>
+                                    ))}
+                                  </tr>
+                                </tbody>
+                              </table>
+                              {itemLines(e)}
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
             <div className="expense-mobile">
-              {filtered.map((e) => (
-                <article
-                  className={`expense-card${marked ? " expense-choice" : ""}`}
-                  data-chosen={!!marked?.includes(e.id)}
-                  key={e.id}
-                >
-                  {marked ? marker(e) : null}
-                  <div>
-                    <h3>{e.description}</h3>
-                    <PlaceNote expense={e} />
-                    <p>
-                      <time dateTime={e.spentOn}>
-                        {e.spentOn.split("-").reverse().join("/")}
-                      </time>{" "}
-                      · {whoPaid(e, name).replace(/^p/, "P")}
-                    </p>
-                    <strong>
-                      {formatMoney(BigInt(e.amountMinor), e.currency)}
-                    </strong>
-                    <MovedNote expense={e} />
-                    {marked ? null : payingNote(e)}
-                    {ownItems(e)}
-                    {marked && unmovable(e) ? (
-                      <span className="expense-moved">{unmovable(e)}</span>
-                    ) : null}
-                  </div>
-                  {isIndividual(e) ? null : (
-                    <>
-                      {marked ? null : repartoToggle(e, true)}
-                      <div
-                        id={`expense-reparto-mobile-${e.id}`}
-                        className="expense-reparto-mobile"
-                        hidden={!!marked || !expandedExpenses.has(e.id)}
-                      >
-                        <h4>Reparto · {e.currency}</h4>
-                        <dl aria-label={`Reparto de ${e.description}`}>
-                          {taking(e).map((p) => (
-                            <div
-                              key={p.id}
-                              data-self={p.id === context.participantId}
-                            >
-                              <dt>
-                                {p.displayName}
-                                {p.id === context.participantId ? (
-                                  <span className="sr-only"> (tú)</span>
-                                ) : null}
-                                {partNote(e, p.id)}
-                              </dt>
-                              <dd>{shareAmount(e, p.id)}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                        {itemLines(e)}
-                      </div>
-                    </>
-                  )}
-                  {marked ? null : expenseActions(e)}
-                </article>
-              ))}
+              {movements.map((one) => {
+                if (one.kind === "payment")
+                  return (
+                    <article
+                      className="expense-card expense-payment"
+                      key={one.key}
+                      data-movement="payment"
+                    >
+                      <PaymentCard
+                        payment={one}
+                        me={readers}
+                        name={name}
+                        onOpen={openPayment}
+                      />
+                    </article>
+                  );
+                const e = one.expense;
+                return (
+                  <article
+                    className={`expense-card${marked ? " expense-choice" : ""}`}
+                    data-chosen={!!marked?.includes(e.id)}
+                    key={e.id}
+                  >
+                    {marked ? marker(e) : null}
+                    <div>
+                      <h3>{e.description}</h3>
+                      <PlaceNote expense={e} />
+                      <p className="expense-when">
+                        <time dateTime={e.spentOn}>
+                          {e.spentOn.split("-").reverse().join("/")}
+                        </time>{" "}
+                        ·{" "}
+                        {whoPaid(e, name, loose ? undefined : me).replace(
+                          /^p/,
+                          "P",
+                        )}
+                      </p>
+                      <strong>
+                        {formatMoney(BigInt(e.amountMinor), e.currency)}
+                      </strong>
+                      {loose || marked ? null : (
+                        <p className="expense-own-part">
+                          {ownPart(e)
+                            ? `Tu parte ${ownPart(e)}`
+                            : "No participas"}
+                        </p>
+                      )}
+                      <MovedNote expense={e} />
+                      {marked ? null : payingNote(e)}
+                      {ownItems(e)}
+                      {marked && unmovable(e) ? (
+                        <span className="expense-moved">{unmovable(e)}</span>
+                      ) : null}
+                    </div>
+                    {isIndividual(e) ? null : (
+                      <>
+                        {marked ? null : repartoToggle(e, true)}
+                        <div
+                          id={`expense-reparto-mobile-${e.id}`}
+                          className="expense-reparto-mobile"
+                          hidden={!!marked || !expandedExpenses.has(e.id)}
+                        >
+                          <h4>Reparto · {e.currency}</h4>
+                          <dl aria-label={`Reparto de ${e.description}`}>
+                            {taking(e).map((p) => (
+                              <div
+                                key={p.id}
+                                data-self={p.id === context.participantId}
+                              >
+                                <dt>
+                                  {p.displayName}
+                                  {p.id === context.participantId ? (
+                                    <span className="sr-only"> (tú)</span>
+                                  ) : null}
+                                  {partNote(e, p.id)}
+                                </dt>
+                                <dd>{shareAmount(e, p.id)}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                          {itemLines(e)}
+                        </div>
+                      </>
+                    )}
+                    {marked ? null : expenseActions(e)}
+                  </article>
+                );
+              })}
             </div>
           </>
         )}
@@ -2099,8 +2311,65 @@ export default function ExpenseWorkspace({
               </p>
             ))}
           </div>
+          {loose ? null : (
+            <p className="home-trip-note">
+              {me
+                ? `Tu parte: ${(["PEN", "USD"] as const)
+                    .filter(
+                      (currency) =>
+                        currency === "PEN" ||
+                        expenses.some((e) => e.currency === currency),
+                    )
+                    .map((currency) =>
+                      formatMoney(ownTotal(currency), currency),
+                    )
+                    .join(" y ")}. `
+                : ""}
+              Los pagos no se suman aquí.
+            </p>
+          )}
         </section>
       ) : null}
+      <PaymentModal
+        open={!!openedPayment}
+        locked={false}
+        step="detail"
+        returnFocusRef={opener}
+        onCancel={() => setOpened(null)}
+      >
+        {openedPayment ? (
+          <section className="settlement-payment-detail">
+            <h2 id="payment-modal-title" tabIndex={-1}>
+              {paymentTitle(openedPayment, readers, name)}
+            </h2>
+            <PaymentDetail
+              key={openedPayment.key}
+              payment={openedPayment}
+              me={readers}
+              name={name}
+              place={openedPayment.source === "home" ? undefined : spaceName}
+            >
+              {openedPayment.state === "pending" ||
+              deniable(openedPayment, (id) => canActFor(context, id)) ? (
+                <Link
+                  className="payment-detail-link"
+                  href={`${spaceId ? `/espacios/${spaceId}/pagos` : "/pagos"}${
+                    openedPayment.state === "pending"
+                      ? ""
+                      : `?negar=${encodeURIComponent(openedPayment.key)}`
+                  }`}
+                >
+                  {openedPayment.state === "pending"
+                    ? "Revisar en Saldos"
+                    : openedPayment.receiverId
+                      ? "Marcar como no recibido"
+                      : "Revertir consolidación"}
+                </Link>
+              ) : null}
+            </PaymentDetail>
+          </section>
+        ) : null}
+      </PaymentModal>
     </main>
   );
 }

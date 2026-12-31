@@ -70,10 +70,10 @@ Campos mínimos: fecha, importe, moneda, uno o más pagadores (ADR051) y uno o m
 - Vista neta separada por moneda.
 - Plan de transferencias reducido y determinista.
 - Opción administrativa para consolidar USD a PEN usando un tipo de cambio acordado y visible.
-- Un card por compañero con ambos sentidos, historial y saldo neto por moneda. Gastos propios con signo positivo, partes que se deben con signo negativo; los saldados se tachan y no suman al pendiente.
+- Un card por compañero con ambos sentidos, historial y saldo neto por moneda. Gastos propios con signo positivo, partes que se deben con signo negativo; los pagados siguen visibles y cada pago es una línea más, de modo que la suma es el saldo (ADR059).
 - Un CTA por moneda con saldo pendiente: registrar el pago o cobro neto. La compensación entre deudas queda registrada con el efectivo real, sin crear transferencias ficticias. Monedas sin saldo no muestran total ni CTA de pago cero; deudas recíprocas iguales permiten compensar explícitamente.
 - Registro mediante modal de pagos/cobros confirmados, con fecha opcional (por defecto el día de registro en Lima). El detalle muestra fecha del gasto y del pago.
-- El receptor o administrador puede indicar «No recibí este pago», con confirmación: conserva historial, reabre el importe, quita el tachado y muestra «Pago no recibido». En liquidaciones netas revierte el evento vinculado de forma atómica. Los estados pendientes anteriores se conservan hasta resolución explícita.
+- El receptor o administrador puede indicar «Marcar como no recibido», con confirmación: conserva historial, reabre el importe y muestra el pago tachado, «No recibido». En liquidaciones netas revierte el evento vinculado de forma atómica. Los estados pendientes anteriores se conservan hasta resolución explícita.
 
 ## 4. Reglas de negocio
 

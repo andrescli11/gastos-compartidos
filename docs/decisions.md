@@ -639,6 +639,23 @@ Aplica a los gastos de un espacio, el detalle del mes, la pantalla inicial, los 
 
 **Pedido del propietario (31 de diciembre de 2026):** al confirmar la recepción de un saldo desde la pantalla de inicio faltaba el campo de fecha que sí tienen los pagos de un espacio.
 
-**Decisión:** «Confirmar recepción» muestra «Fecha del pago (opcional)»; vacía, se usa la del registro. Esa fecha aparece en «Liquidaciones entre espacios» de cada espacio. No cambia montos ni el orden en que se aplican las liquidaciones. Un reintento conserva la fecha elegida.
+**Decisión:** «Confirmar recepción» muestra «Fecha del pago (opcional)»; vacía, se usa la del registro. Esa fecha aparece en el pago dentro de cada espacio (ADR059). No cambia montos ni el orden en que se aplican las liquidaciones. Un reintento conserva la fecha elegida.
 
 **Migración y rollback:** `20261231000011_settlement_date.sql` agrega una columna opcional y una variante de la función con la fecha. Las liquidaciones anteriores siguen mostrando su día de registro. La versión anterior de la app funciona con ella.
+
+## ADR059 — Movimientos: gastos y pagos en una misma lista
+
+**Pedido del propietario (31 de diciembre de 2026):** los pagos registrados no se veían en los espacios de dos personas ni en el desglose del inicio. La pestaña «Gastos» pasa a ser «Movimientos» y «Saldos» agrupa gastos y pagos. «Ingresar gasto» no cambia. Diseño aprobado antes de construirlo.
+
+**Decisión:**
+
+- **Movimientos** muestra gastos y pagos con un filtro «Todos / Gastos / Pagos». El orden es la fecha del gasto o del pago y luego la fecha y hora de ingreso a la app. «Total de gastos del espacio» solo suma gastos. El inicio, el detalle del mes y Personal siguen llamándose «Gastos».
+- Cada persona ve en la lista sus propios pagos; los de todos, solo donde el saldo es consolidado. Es un criterio de presentación: el libro del espacio ya era legible por sus participantes.
+- **Saldos** es un estado de cuenta con cada persona: la suma de sus líneas es exactamente el saldo por moneda. Lo pagado ya no se tacha (sustituye a ADR029 en ese punto); un pago no recibido se tacha y no suma. Lo que ningún pago entre las dos personas explica, como una compensación con terceros, queda en una línea aparte.
+- Entre dos personas la cuenta está abierta; con más, cada una se despliega. Se ven los cinco últimos movimientos y el resto se resume con su neto.
+- El desglose del inicio y «Ver saldados» muestran la misma cuenta por espacio. «Liquidaciones entre espacios» desaparece: esos pagos son una línea «Desde Inicio» y su detalle indica en qué espacios se aplicaron.
+- «Marcar como no recibido» sigue en el detalle, con confirmación y con las mismas reglas del servidor.
+
+**Autorización:** el servidor solo entrega la cuenta de quien consulta, en los espacios que comparte con la otra persona, y el detalle de un pago del inicio solo a quien pagó, recibió o lo confirmó.
+
+**Migración y rollback:** `20261231000012_movements.sql` solo agrega lecturas (hora de registro, personas al día y las dos consultas anteriores); no modifica gastos, pagos ni saldos. La versión anterior de la app funciona con ella: basta volver a publicarla.

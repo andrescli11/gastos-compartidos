@@ -19,6 +19,19 @@ import {
   rememberPending,
   type PendingOperation,
 } from "@/domain/pending-operation";
+import {
+  deniable,
+  paymentTitle,
+  subtotal,
+  type PaymentMovement,
+} from "@/domain/movements";
+import type { SpaceStatement } from "@/server/person-movements";
+import {
+  movementDate,
+  PaymentDetail,
+  Statement,
+  StatementGuide,
+} from "./movements";
 import { AppFrame } from "./app-shell";
 import { BalanceTypeChoice } from "./balance-type";
 import ContactPicker, { type Choice } from "./contact-picker";
@@ -101,7 +114,10 @@ type Dashboard = {
   spaces: Space[];
   expenses: Expense[];
   balances: Balance[];
+  settled?: Even[];
 };
+/** Nothing is owed in the spaces they share. */
+type Even = { id: string; name: string; since: string | null };
 type State = { dashboard: Dashboard; csrfToken: string };
 type Review = {
   currency: Currency;
@@ -155,11 +171,17 @@ type Settlement = {
   review: Review;
   paidOn?: string;
 };
+type OpenPayment = {
+  payment: PaymentMovement;
+  space: SpaceStatement;
+  spaceId: string;
+};
 type Panel =
   | { kind: "create" }
   | { kind: "created"; id: string }
   | { kind: "balance"; person: Balance; currency: Currency }
-  | { kind: "payFor"; person: Balance; currency: Currency };
+  | { kind: "payFor"; person: Balance; currency: Currency }
+  | { kind: "settled"; person: Even };
 
 const currencies = ["PEN", "USD"] as const;
 const scope = "cross-space" as const;
@@ -184,7 +206,9 @@ function DashboardLists({
   spaces,
   balances,
   hidden,
+  settled,
   onChoose,
+  onSettled,
   onCreate,
   onPin,
   canLeave,
@@ -193,7 +217,9 @@ function DashboardLists({
   balances: Balance[];
   /** The amounts are covered; who owes whom is not. */
   hidden: boolean;
+  settled: Even[];
   onChoose: (balance: Balance, currency: Currency) => void;
+  onSettled: (person: Even) => void;
   onCreate: () => void;
   onPin: (space: Space) => void;
   canLeave: () => boolean;
@@ -201,8 +227,10 @@ function DashboardLists({
   const page = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const balanceList = useRef<HTMLUListElement>(null);
+  const settledPart = useRef<HTMLDivElement>(null);
   const [limits, setLimits] = useState({ spaces: 0, balances: 0 });
   const [expanded, setExpanded] = useState({ spaces: false, balances: false });
+  const [showSettled, setShowSettled] = useState(false);
   // They come first in the list.
   const pinned = spaces.filter((space) => space.pinned).length;
 
@@ -222,8 +250,10 @@ function DashboardLists({
         items.forEach((item, index) => {
           item.hidden = index >= count;
         });
+      // Who is even comes last and never takes the place of a balance.
+      const extra = settledPart.current?.offsetHeight ?? 0;
       const fits = () =>
-        root!.getBoundingClientRect().bottom + window.scrollY <=
+        root!.getBoundingClientRect().bottom + window.scrollY - extra <=
         document.documentElement.clientHeight;
       const columns = Math.max(
         1,
@@ -440,7 +470,108 @@ function DashboardLists({
             </li>
           ))}
         </ul>
+        {settled.length > 0 && (
+          <div ref={settledPart}>
+            <button
+              type="button"
+              className={`${styles.link} ${styles.settledToggle}`}
+              aria-expanded={showSettled}
+              aria-controls="dashboard-settled"
+              onClick={() => setShowSettled(!showSettled)}
+            >
+              {showSettled
+                ? "Ocultar saldados"
+                : `Ver saldados (${settled.length})`}
+            </button>
+            <ul
+              id="dashboard-settled"
+              className={styles.balances}
+              hidden={!showSettled}
+            >
+              {settled.map((person) => (
+                <li key={person.id}>
+                  <span>
+                    <strong>{person.name}</strong>{" "}
+                    <small>
+                      {person.since
+                        ? `Al día desde el ${movementDate(person.since)}`
+                        : "Al día"}
+                    </small>
+                  </span>
+                  <div className={styles.balanceActions}>
+                    <button
+                      type="button"
+                      className={styles.link}
+                      aria-label={`Ver movimientos con ${person.name}`}
+                      onClick={() => onSettled(person)}
+                    >
+                      Ver movimientos
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
+    </div>
+  );
+}
+
+/** Everything spent and paid with one person, space by space. */
+function PersonStatements({
+  spaces,
+  person,
+  only,
+  onOpen,
+}: {
+  spaces: SpaceStatement[];
+  person: string;
+  /** The balance being read is of one currency. */
+  only?: Currency;
+  onOpen: (payment: OpenPayment) => void;
+}) {
+  return (
+    <div className={styles.statements}>
+      <StatementGuide other={person} />
+      {spaces.map((space) => {
+        const rows = only
+          ? space.rows.filter((row) => row.currency === only)
+          : space.rows;
+        if (!rows.length) return null;
+        const names = (id: string) => space.names[id] ?? "Participante";
+        return (
+          <section key={space.id} aria-label={space.name}>
+            <h3>
+              {space.name}
+              <span>
+                {" "}
+                ·{" "}
+                {subtotal(rows)
+                  .filter((one) => one.amountMinor !== 0n)
+                  .map((one) =>
+                    detail(one.amountMinor.toString(), one.currency),
+                  )
+                  .join(" · ") || "Al día"}
+              </span>
+            </h3>
+            <Statement
+              rows={rows}
+              me={space.me}
+              other={person}
+              name={names}
+              onOpen={(payment) =>
+                onOpen({
+                  payment,
+                  space,
+                  spaceId: space.rows.find((row) => row.key === payment.key)!
+                    .spaceId,
+                })
+              }
+            />
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -454,6 +585,9 @@ export default function SpacesHome() {
   const [review, setReview] = useState<Review | null>(null);
   const [paidOn, setPaidOn] = useState("");
   const [owed, setOwed] = useState<OwedPart[]>([]);
+  /** With the person of the panel; null when they could not be read. */
+  const [movements, setMovements] = useState<SpaceStatement[] | null>(null);
+  const [payment, setPayment] = useState<OpenPayment | null>(null);
   const [pending, setPending] = useState<PendingOperation<Settlement> | null>(
     null,
   );
@@ -512,7 +646,23 @@ export default function SpacesHome() {
     requestKey.current = null;
     setError("");
     setMessage("");
+    setMovements(null);
+    setPayment(null);
     setPanel(value);
+  }
+  async function selectSettled(person: Even) {
+    open({ kind: "settled", person });
+    setBusy(true);
+    try {
+      const data = await spaceApi<{ movements: SpaceStatement[] }>(
+        `?movements=${person.id}`,
+      );
+      setMovements(data.movements);
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
   async function selectBalance(
     person: Balance,
@@ -537,7 +687,7 @@ export default function SpacesHome() {
     setOwed([]);
     setBusy(true);
     try {
-      const [{ review }, { options }] = await Promise.all([
+      const [{ review }, { options }, { movements }] = await Promise.all([
         spaceApi<{ review: Review }>(
           `?person=${person.id}&currency=${currency}`,
         ),
@@ -545,7 +695,12 @@ export default function SpacesHome() {
         spaceApi<{ options?: OwedPart[] }>(
           `?owed=${person.id}&currency=${currency}`,
         ).catch(() => ({ options: [] })),
+        // Without them the pending parts are listed, as the review brings them.
+        spaceApi<{ movements?: SpaceStatement[] }>(
+          `?movements=${person.id}`,
+        ).catch(() => ({ movements: undefined })),
       ]);
+      setMovements(movements ?? null);
       setReview(review);
       setOwed(options ?? []);
     } catch (cause) {
@@ -747,6 +902,8 @@ export default function SpacesHome() {
             <DashboardLists
               spaces={spaces}
               balances={data.balances}
+              settled={data.settled ?? []}
+              onSettled={(person) => void selectSettled(person)}
               hidden={hidden}
               canLeave={canLeave}
               onPin={(space) => void pin(space)}
@@ -818,9 +975,21 @@ export default function SpacesHome() {
                 ? "Crear espacio"
                 : panel.kind === "created"
                   ? "Espacio creado"
-                  : panel.person.name
+                  : payment
+                    ? paymentTitle(
+                        payment.payment,
+                        payment.space.me,
+                        (id) => payment.space.names[id] ?? "Participante",
+                      )
+                    : panel.person.name
             }
+            subtitle={
+              panel.kind === "settled" && !payment ? "Están al día" : undefined
+            }
+            wide={panel.kind === "balance" || panel.kind === "settled"}
             onClose={() => {
+              // From a payment, back to the account it belongs to.
+              if (payment) return setPayment(null);
               setPanel(null);
               setError("");
             }}
@@ -896,7 +1065,7 @@ export default function SpacesHome() {
                 </Link>
               </>
             )}
-            {panel.kind === "balance" && (
+            {panel.kind === "balance" && !payment && (
               <>
                 {message && (
                   <p role="status" className={styles.notice}>
@@ -907,116 +1076,178 @@ export default function SpacesHome() {
                   <p role="status">Cargando desglose…</p>
                 )}
                 {currentReview && (
-                  <>
-                    <ul className={styles.detailList}>
-                      {currentReview.spaces.map((part) => (
-                        <li key={part.id}>
-                          <strong>{part.name}</strong> ·{" "}
-                          {part.amountMinor === "0"
-                            ? "Saldo neto cero"
-                            : detail(part.amountMinor, currentReview.currency)}
-                          {part.expenses?.length ? (
-                            <ul className={styles.origins}>
-                              {part.expenses.map((origin, index) => {
-                                const text = originText(
-                                  origin,
-                                  panel.person.name,
-                                );
-                                return (
-                                  <li key={index}>
-                                    <span>
-                                      {text.title}
-                                      {text.note ? (
-                                        <small>{text.note}</small>
-                                      ) : null}
-                                    </span>
-                                    <span>
-                                      {signed(
-                                        origin.amountMinor,
-                                        currentReview.currency,
-                                      )}
-                                    </span>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                    <p>
-                      <strong>
-                        {currentReview.netMinor === "0"
-                          ? "Sin deuda entre ustedes"
-                          : detail(
-                              currentReview.netMinor,
-                              currentReview.currency,
-                            )}
-                      </strong>
-                    </p>
-                    {owed.length > 0 && !pending && (
-                      <button
-                        type="button"
-                        className={`${styles.secondary} ${styles.full}`}
-                        disabled={busy}
-                        onClick={() => {
-                          setMessage("");
-                          setError("");
-                          setPanel({ ...panel, kind: "payFor" });
-                        }}
-                      >
-                        Pagar por otra persona
-                      </button>
-                    )}
-                    {currentReview.blocked ? (
-                      <p>
-                        Revisa los pagos pendientes o la configuración de los
-                        espacios antes de liquidar.
+                  <div className={styles.breakdown}>
+                    <div>
+                      <p className={styles.balanceNow}>
+                        <strong>
+                          {currentReview.netMinor === "0"
+                            ? "Sin deuda entre ustedes"
+                            : detail(
+                                currentReview.netMinor,
+                                currentReview.currency,
+                              )}
+                        </strong>
                       </p>
-                    ) : BigInt(currentReview.netMinor) > 0n ||
-                      pending ||
-                      panel.person.managed ? (
-                      <>
-                        <p>
-                          {BigInt(currentReview.netMinor) > 0n
-                            ? "Confirma cuando hayas recibido la transferencia fuera de la app."
-                            : "Esta persona no tiene acceso. Confirma en su nombre cuando haya recibido tu transferencia fuera de la app."}
-                        </p>
-                        <label className={styles.paidOn}>
-                          Fecha del pago (opcional)
-                          <input
-                            type="date"
-                            min="2000-01-01"
-                            max="2100-12-31"
-                            disabled={busy || !!pending}
-                            value={
-                              pending ? (pending.command.paidOn ?? "") : paidOn
-                            }
-                            onChange={(event) => setPaidOn(event.target.value)}
-                          />
-                          <small>
-                            Si la dejas vacía, se usará la fecha de hoy.
-                          </small>
-                        </label>
+                      {owed.length > 0 && !pending && (
                         <button
-                          className={styles.primary}
+                          type="button"
+                          className={`${styles.secondary} ${styles.full}`}
                           disabled={busy}
-                          onClick={() => void settle(currentReview)}
+                          onClick={() => {
+                            setMessage("");
+                            setError("");
+                            setPanel({ ...panel, kind: "payFor" });
+                          }}
                         >
-                          {pending
-                            ? "Reintentar liquidación"
-                            : "Confirmar recepción"}
+                          Pagar por otra persona
                         </button>
-                      </>
+                      )}
+                      {currentReview.blocked ? (
+                        <p>
+                          Revisa los pagos pendientes o la configuración de los
+                          espacios antes de liquidar.
+                        </p>
+                      ) : BigInt(currentReview.netMinor) > 0n ||
+                        pending ||
+                        panel.person.managed ? (
+                        <>
+                          <p>
+                            {BigInt(currentReview.netMinor) > 0n
+                              ? "Confirma cuando hayas recibido la transferencia fuera de la app."
+                              : "Esta persona no tiene acceso. Confirma en su nombre cuando haya recibido tu transferencia fuera de la app."}
+                          </p>
+                          <label className={styles.paidOn}>
+                            Fecha del pago (opcional)
+                            <input
+                              type="date"
+                              min="2000-01-01"
+                              max="2100-12-31"
+                              disabled={busy || !!pending}
+                              value={
+                                pending
+                                  ? (pending.command.paidOn ?? "")
+                                  : paidOn
+                              }
+                              onChange={(event) =>
+                                setPaidOn(event.target.value)
+                              }
+                            />
+                            <small>
+                              Si la dejas vacía, se usará la fecha de hoy.
+                            </small>
+                          </label>
+                          <button
+                            className={styles.primary}
+                            disabled={busy}
+                            onClick={() => void settle(currentReview)}
+                          >
+                            {pending
+                              ? "Reintentar liquidación"
+                              : "Confirmar recepción"}
+                          </button>
+                        </>
+                      ) : (
+                        <p>
+                          Quien reciba la transferencia confirmará la
+                          liquidación. Si no tiene acceso, la registra quien
+                          creó el espacio.
+                        </p>
+                      )}
+                    </div>
+                    {movements && !pending ? (
+                      <PersonStatements
+                        spaces={movements}
+                        person={panel.person.name}
+                        only={currentReview.currency}
+                        onOpen={setPayment}
+                      />
                     ) : (
-                      <p>
-                        Quien reciba la transferencia confirmará la liquidación.
-                        Si no tiene acceso, la registra quien creó el espacio.
-                      </p>
+                      <ul className={styles.detailList}>
+                        {currentReview.spaces.map((part) => (
+                          <li key={part.id}>
+                            <strong>{part.name}</strong> ·{" "}
+                            {part.amountMinor === "0"
+                              ? "Saldo neto cero"
+                              : detail(
+                                  part.amountMinor,
+                                  currentReview.currency,
+                                )}
+                            {part.expenses?.length ? (
+                              <ul className={styles.origins}>
+                                {part.expenses.map((origin, index) => {
+                                  const text = originText(
+                                    origin,
+                                    panel.person.name,
+                                  );
+                                  return (
+                                    <li key={index}>
+                                      <span>
+                                        {text.title}
+                                        {text.note ? (
+                                          <small>{text.note}</small>
+                                        ) : null}
+                                      </span>
+                                      <span>
+                                        {signed(
+                                          origin.amountMinor,
+                                          currentReview.currency,
+                                        )}
+                                      </span>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
                     )}
-                  </>
+                  </div>
                 )}
               </>
+            )}
+            {panel.kind === "settled" &&
+              !payment &&
+              (movements ? (
+                <PersonStatements
+                  spaces={movements}
+                  person={panel.person.name}
+                  onOpen={setPayment}
+                />
+              ) : error ? null : (
+                <p role="status">Cargando movimientos…</p>
+              ))}
+            {payment && (
+              <PaymentDetail
+                payment={payment.payment}
+                me={payment.space.me}
+                name={(id) => payment.space.names[id] ?? "Participante"}
+                place={
+                  payment.payment.source === "home"
+                    ? undefined
+                    : payment.space.name
+                }
+              >
+                {deniable(payment.payment, (id) =>
+                  payment.space.me.includes(id),
+                ) ? (
+                  <Link
+                    className="payment-detail-link"
+                    href={`/espacios/${payment.spaceId}/pagos?negar=${encodeURIComponent(payment.payment.key)}`}
+                  >
+                    {payment.payment.receiverId
+                      ? "Marcar como no recibido"
+                      : "Revertir consolidación"}
+                  </Link>
+                ) : null}
+                <button
+                  type="button"
+                  className={styles.link}
+                  onClick={() => setPayment(null)}
+                >
+                  Volver a los movimientos
+                </button>
+              </PaymentDetail>
             )}
           </SpaceModal>
         )}

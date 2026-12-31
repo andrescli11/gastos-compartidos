@@ -32,6 +32,8 @@ export type ExpenseRecord = {
   nameAuto?: boolean;
   /** Only whoever paid or recorded it receives it; without it, it stays. */
   bank?: BankNote | null;
+  /** When it was entered in the app. */
+  createdAt?: string;
   /** In Personal, where the balances of a shared expense are kept. */
   ledgerId?: string;
   /** Who pays the part of somebody else. */
@@ -313,6 +315,10 @@ function record(value: unknown): ExpenseRecord {
     ...(clean.place ? { place: clean.place } : {}),
     ...(clean.nameAuto ? { nameAuto: true } : {}),
     ...(clean.bank ? { bank: clean.bank } : {}),
+    ...(typeof clean.createdAt === "string" &&
+    Number.isFinite(Date.parse(clean.createdAt))
+      ? { createdAt: clean.createdAt }
+      : {}),
     ...(isUuid(clean.ledgerId) ? { ledgerId: clean.ledgerId } : {}),
     ...(clean.covers
       ? {
