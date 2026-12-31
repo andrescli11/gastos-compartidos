@@ -74,6 +74,7 @@ psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261231000007_share_expense.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261231000008_partial_settlements.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261231000009_expense_order.sql"
+psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/supabase/migrations/20261231000010_pin_link_week.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/spaces.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/guests.sql"
 psql -X --no-password -v ON_ERROR_STOP=1 -f "$repo_dir/db/tests/review-fixes.sql"

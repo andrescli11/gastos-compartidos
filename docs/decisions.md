@@ -388,7 +388,7 @@ Se llama «Organizador» para no confundirlo con la cuenta «Administrador», qu
 
 **Invitaciones:** un enlace personal, de un solo uso y con 7 días de vigencia, permite que el contacto cree su usuario o vincule el que ya tiene; conserva los espacios y saldos con los que ya figuraba. No hay registro público: sin enlace no se crea una cuenta. Esto precisa el límite de ADR033 y de `AGENTS.md`.
 
-**PIN:** al crear un usuario, el administrador da un PIN inicial con los 6 últimos dígitos del celular; vale 3 días y solo para el primer ingreso, donde se elige otro. No se aceptan secuencias, repeticiones ni el final del celular. Quien lo olvida recibe del administrador un enlace de 24 horas. Los PIN de 3 dígitos existentes sirven una vez, durante 30 días para participantes y sin plazo para el administrador, y obligan a registrar el celular y elegir uno nuevo.
+**PIN:** al crear un usuario, el administrador da un PIN inicial con los 6 últimos dígitos del celular; vale 3 días y solo para el primer ingreso, donde se elige otro. No se aceptan secuencias, repeticiones ni el final del celular. Quien lo olvida recibe del administrador un enlace de 7 días (ADR057). Los PIN de 3 dígitos existentes sirven una vez, durante 30 días para participantes y sin plazo para el administrador, y obligan a registrar el celular y elegir uno nuevo.
 
 **Intentos:** cinco fallos bloquean ese usuario 15 minutos. Un nombre inexistente responde y se bloquea igual, para no revelar quién tiene cuenta. Sustituye el ingreso sin límite de ADR026. En contra: alguien que conozca un nombre de usuario puede bloquearlo por 15 minutos.
 
@@ -626,3 +626,11 @@ Aplica a los gastos de un espacio, el detalle del mes, la pantalla inicial, los 
 **Límites:** los pagos consolidados ya registrados se recalculan en cada lectura con su orden interno, que no cambia para no mover saldos liquidados. Los gastos cargados juntos antes de este cambio tienen la misma hora de ingreso y conservan entre ellos un orden arbitrario; los nuevos guardan cada uno la suya.
 
 **Migración y rollback:** `20261231000009_expense_order.sql` agrega dos funciones, ajusta siete consultas y la hora con la que nace un gasto. No cambia datos. Se aplica antes de publicar la app y la versión anterior funciona con ella.
+
+## ADR057 — El enlace para elegir un PIN dura 7 días
+
+**Pedido del propietario (31 de diciembre de 2026):** los enlaces que se envían a los usuarios deben durar 7 días. La invitación de un contacto ya duraba 7; el enlace con el que el administrador permite elegir un PIN duraba 24 horas.
+
+**Decisión:** ambos duran 7 días. El enlace del PIN sigue siendo personal, sirve una vez y generar otro anula el anterior. En contra: si llega a otra persona, tiene más tiempo para usarlo; el administrador puede anularlo generando uno nuevo. No cambian el PIN inicial (3 días) ni el paso de elegir PIN al entrar (15 minutos).
+
+**Migración y rollback:** `20261231000010_pin_link_week.sql` cambia ese plazo en una función. Los enlaces ya creados conservan el suyo. Funciona con la versión anterior de la app.
