@@ -634,3 +634,11 @@ Aplica a los gastos de un espacio, el detalle del mes, la pantalla inicial, los 
 **Decisión:** ambos duran 7 días. El enlace del PIN sigue siendo personal, sirve una vez y generar otro anula el anterior. En contra: si llega a otra persona, tiene más tiempo para usarlo; el administrador puede anularlo generando uno nuevo. No cambian el PIN inicial (3 días) ni el paso de elegir PIN al entrar (15 minutos).
 
 **Migración y rollback:** `20261231000010_pin_link_week.sql` cambia ese plazo en una función. Los enlaces ya creados conservan el suyo. Funciona con la versión anterior de la app.
+
+## ADR058 — Fecha de la liquidación conjunta
+
+**Pedido del propietario (31 de diciembre de 2026):** al confirmar la recepción de un saldo desde la pantalla de inicio faltaba el campo de fecha que sí tienen los pagos de un espacio.
+
+**Decisión:** «Confirmar recepción» muestra «Fecha del pago (opcional)»; vacía, se usa la del registro. Esa fecha aparece en «Liquidaciones entre espacios» de cada espacio. No cambia montos ni el orden en que se aplican las liquidaciones. Un reintento conserva la fecha elegida.
+
+**Migración y rollback:** `20261231000011_settlement_date.sql` agrega una columna opcional y una variante de la función con la fecha. Las liquidaciones anteriores siguen mostrando su día de registro. La versión anterior de la app funciona con ella.

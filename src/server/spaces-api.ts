@@ -104,6 +104,8 @@ const command = z.discriminatedUnion("operation", [
     person: id,
     currency,
     review: z.record(z.string(), z.unknown()),
+    /** When the money was received; without it, today. */
+    paidOn: z.iso.date().optional(),
   }),
 ]);
 
@@ -382,8 +384,15 @@ export async function spacesApi(request: Request) {
       );
     return jsonResponse(
       await rpc(
-        "select app_api.cross_space_confirm($1,$2,$3,$4,$5) as result",
-        [hash, input.person, input.currency, key, JSON.stringify(input.review)],
+        "select app_api.cross_space_confirm($1,$2,$3,$4,$5,$6) as result",
+        [
+          hash,
+          input.person,
+          input.currency,
+          key,
+          JSON.stringify(input.review),
+          input.paidOn ?? null,
+        ],
       ),
     );
   } catch (error) {

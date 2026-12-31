@@ -153,6 +153,7 @@ type Settlement = {
   person: string;
   currency: Currency;
   review: Review;
+  paidOn?: string;
 };
 type Panel =
   | { kind: "create" }
@@ -451,6 +452,7 @@ export default function SpacesHome() {
   const [state, setState] = useState<State | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [review, setReview] = useState<Review | null>(null);
+  const [paidOn, setPaidOn] = useState("");
   const [owed, setOwed] = useState<OwedPart[]>([]);
   const [pending, setPending] = useState<PendingOperation<Settlement> | null>(
     null,
@@ -531,6 +533,7 @@ export default function SpacesHome() {
     open({ kind: "balance", person, currency });
     setMessage(notice);
     setReview(null);
+    setPaidOn("");
     setOwed([]);
     setBusy(true);
     try {
@@ -630,6 +633,7 @@ export default function SpacesHome() {
         person: plan!.otherId,
         currency: plan!.currency,
         review: plan!,
+        ...(paidOn ? { paidOn } : {}),
       },
     };
     setBusy(true);
@@ -978,6 +982,22 @@ export default function SpacesHome() {
                             ? "Confirma cuando hayas recibido la transferencia fuera de la app."
                             : "Esta persona no tiene acceso. Confirma en su nombre cuando haya recibido tu transferencia fuera de la app."}
                         </p>
+                        <label className={styles.paidOn}>
+                          Fecha del pago (opcional)
+                          <input
+                            type="date"
+                            min="2000-01-01"
+                            max="2100-12-31"
+                            disabled={busy || !!pending}
+                            value={
+                              pending ? (pending.command.paidOn ?? "") : paidOn
+                            }
+                            onChange={(event) => setPaidOn(event.target.value)}
+                          />
+                          <small>
+                            Si la dejas vacía, se usará la fecha de hoy.
+                          </small>
+                        </label>
                         <button
                           className={styles.primary}
                           disabled={busy}

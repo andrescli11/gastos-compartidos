@@ -1111,7 +1111,7 @@ export default function PaymentWorkspace({
               >
                 {name(movement.senderId)} → {name(movement.receiverId)} ·{" "}
                 {formatMoney(BigInt(movement.amountMinor), movement.currency)} ·{" "}
-                {movement.appliedOn}
+                {dateText(movement.appliedOn)}
               </li>
             ))}
           </ul>

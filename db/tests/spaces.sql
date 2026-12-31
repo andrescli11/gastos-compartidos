@@ -95,6 +95,10 @@ begin
   result:=app_api.cross_space_confirm(alice_hash,bob,'PEN',retry_key,plan);
   if result is distinct from app_api.cross_space_confirm(alice_hash,bob,'PEN',retry_key,plan)
     then raise exception 'retry generated another receipt'; end if;
+  begin
+    perform app_api.cross_space_confirm(alice_hash,bob,'PEN',retry_key,plan,'2026-12-05');
+    raise exception 'the retry changed the date';
+  exception when unique_violation then null; end;
   if (select count(*) from app_private.cross_space_effects where receipt_id=(result->>'id')::uuid)<>2
     then raise exception 'incorrect expense allocations'; end if;
   if app_api.space_dashboard(alice_hash,'2026-12-01')#>>'{balances,0,PEN}' is distinct from '0'
@@ -105,6 +109,7 @@ begin
   if has_table_privilege('cusco_bff','app_private.accounts','SELECT')
     or has_function_privilege('anon','app_api.space_dashboard(text,date)','EXECUTE')
     or has_function_privilege('authenticated','app_api.cross_space_confirm(text,uuid,text,uuid,jsonb)','EXECUTE')
+    or has_function_privilege('anon','app_api.cross_space_confirm(text,uuid,text,uuid,jsonb,date)','EXECUTE')
     then raise exception 'unsafe permissions'; end if;
   -- Actual confirmed money remains visible even if an older payment has no expense
   -- position. It settles like any other balance and cannot be discharged twice.
@@ -124,7 +129,15 @@ begin
     then raise exception 'pending payment no longer blocks'; end if;
   delete from app_private.payments where id=pending;
   plan:=app_api.cross_space_review(bob_hash,alice,'USD');
-  perform app_api.cross_space_confirm(bob_hash,alice,'USD',gen_random_uuid(),plan);
+  begin
+    perform app_api.cross_space_confirm(bob_hash,alice,'USD',gen_random_uuid(),plan,'1999-12-31');
+    raise exception 'accepted an impossible date';
+  exception when invalid_parameter_value then null; end;
+  result:=app_api.cross_space_confirm(bob_hash,alice,'USD',retry_key,plan,'2026-12-05');
+  if result is distinct from app_api.cross_space_confirm(bob_hash,alice,'USD',retry_key,plan,'2026-12-05') then raise exception 'the retry with a date is not the same'; end if;
+  if (select array_agg(distinct m->>'currency'||' '||(m->>'appliedOn') order by m->>'currency'||' '||(m->>'appliedOn')) from app_private.trip t
+      cross join lateral jsonb_array_elements(app_private.payment_ledger_json(t.id,false)->'crossSpaceMovements') m where t.id in(home,trip))
+    is distinct from array['PEN '||(clock_timestamp() at time zone 'America/Lima')::date,'USD 2026-12-05'] then raise exception 'the date received is not shown'; end if;
   plan:=app_api.cross_space_review(alice_hash,bob,'USD');
   if plan->>'netMinor' is distinct from '0' or plan->'spaces' is distinct from '[]'::jsonb
     then raise exception 'legacy overpayment discharged twice'; end if;

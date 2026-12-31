@@ -563,6 +563,19 @@ dl.amounts {
 .form input:not([type="checkbox"], [type="radio"]) {
   width: 100%;
 }
+.paidOn {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 18px;
+}
+.paidOn input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+.paidOn small {
+  font-weight: 400;
+}
 @media (min-width: 741px) {
   .monthLabel {
     justify-content: flex-start;

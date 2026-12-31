@@ -319,10 +319,19 @@ for (const managed of [false, true])
     await expect(page.getByRole("dialog")).toContainText(
       "Confirma en su nombre",
     );
+    const date = page.getByLabel("Fecha del pago (opcional)");
+    await expect(date).toHaveValue("");
+    await date.fill("2026-12-22");
     await confirm.click();
     await expect(page.getByText("Liquidación registrada.")).toBeVisible();
     expect(writes).toEqual([
-      { operation: "settle", person: balances[0].id, currency: "PEN", review },
+      {
+        operation: "settle",
+        person: balances[0].id,
+        currency: "PEN",
+        review,
+        paidOn: "2026-12-22",
+      },
     ]);
   });
 
