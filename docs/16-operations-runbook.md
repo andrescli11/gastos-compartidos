@@ -168,7 +168,7 @@ Los dumps creados durante un acceso de backup efímero incluyen sus políticas R
 
 ## Acceso por PIN
 
-Se entra con usuario o celular y un PIN de 6 dígitos (ADR042). En `/administrar` se crean usuarios, se corrige su nombre de usuario o celular, se genera un enlace para que elijan un PIN nuevo y se desactivan. El enlace vale 24 horas y una sola vez: enviarlo solo a su dueño. Nadie puede consultar el PIN de otra persona y ya no existe la descarga en Excel; `PIN_EXPORT_KEY` no se usa, pero se conserva en Vercel mientras la versión anterior sea el rollback.
+Se entra con usuario o celular y un PIN de 6 dígitos (ADR042). En `/administrar` se crean usuarios, se corrige su nombre de usuario o celular, se genera un enlace para que elijan un PIN nuevo y se desactivan. El enlace vale 7 días y una sola vez: enviarlo solo a su dueño. Nadie puede consultar el PIN de otra persona y ya no existe la descarga en Excel; `PIN_EXPORT_KEY` no se usa, pero se conserva en Vercel mientras la versión anterior sea el rollback.
 
 Cinco intentos fallidos bloquean ese usuario 15 minutos; elegir un PIN nuevo con un enlace levanta el bloqueo. Si el administrador pierde su acceso, no hay otro administrador que le genere un enlace: requiere una intervención autorizada en la base.
 

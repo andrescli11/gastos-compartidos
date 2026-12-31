@@ -123,25 +123,25 @@ test("Las URLs del viaje conservan la vista y el encabezado persiste", async ({
   await page.goto("/pagos");
   await expect(page).toHaveURL(/\/pagos$/);
   const nav = page.getByRole("navigation", { name: "Vistas del espacio" });
-  await expect(nav.getByRole("link")).toHaveText(["Saldos", "Gastos"]);
+  await expect(nav.getByRole("link")).toHaveText(["Saldos", "Movimientos"]);
   await expect(
     nav.getByRole("link", { name: "Saldos", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await page
     .locator(".trip-header")
     .evaluate((node) => node.setAttribute("data-persisted", "yes"));
-  await nav.getByRole("link", { name: "Gastos", exact: true }).click();
+  await nav.getByRole("link", { name: "Movimientos", exact: true }).click();
   await expect(page).toHaveURL(/\/gastos$/);
   await expect(page.locator(".trip-header")).toHaveAttribute(
     "data-persisted",
     "yes",
   );
   await expect(
-    page.getByRole("heading", { name: "Gastos registrados", exact: true }),
+    page.getByRole("heading", { name: "Movimientos", exact: true }),
   ).toBeVisible();
   await page.reload();
   await expect(
-    nav.getByRole("link", { name: "Gastos", exact: true }),
+    nav.getByRole("link", { name: "Movimientos", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   const geometry = await page.evaluate(() => {
     const logo = document.querySelector(".trip-logo")!;
@@ -360,7 +360,7 @@ test("una sesión vencida en el modal retira también el contenido subyacente", 
   await expect(page.locator(".trip-header")).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
-    page.getByRole("heading", { name: "Gastos registrados", exact: true }),
+    page.getByRole("heading", { name: "Movimientos", exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("heading", {

@@ -317,7 +317,7 @@ test("Consolidado conserva URL/moneda y explica ambos importes de cada persona p
     await expect(dialog).toContainText(
       kind === "cobrar" ? "Gasto tres" : "Gasto uno",
     );
-    await expect(dialog).toContainText(/30.+(?:oct|10).+2026/i);
+    await expect(dialog).toContainText("30/10/2026");
     await expect(dialog).toContainText(kind === "cobrar" ? "Carla" : "Bruno");
     await expect(dialog).toContainText(kind === "cobrar" ? "80.00" : "100.00");
     await page.keyboard.press("Escape");
@@ -638,14 +638,18 @@ for (const identity of ["a", "c", "admin"] as const)
     const detail = page.getByRole("dialog");
     await expect(
       detail.getByRole("heading", {
-        name: "Detalle del pago consolidado",
+        name: {
+          a: "Pagaste a Carla",
+          c: "Ana te pagó",
+          admin: "Ana pagó a Carla",
+        }[identity],
         exact: true,
       }),
     ).toBeVisible();
-    await expect(detail).toContainText(/30.+(?:oct|10).+2026/i);
-    await expect(detail).toContainText(/01.+(?:nov|11).+2026/i);
+    await expect(detail).toContainText("30/10/2026");
+    await expect(detail).toContainText("01/11/2026");
     const deny = detail.getByRole("button", {
-      name: "No recibí este pago",
+      name: "Marcar como no recibido",
       exact: true,
     });
     if (identity === "a") {
@@ -826,9 +830,12 @@ test("una consolidación sin efectivo se revierte por un implicado sin crear pag
     .getByRole("button", { name: "Ver pago consolidado", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("sin transferencia");
+  await expect(dialog).toContainText("Sin transferencia");
   await expect(
-    dialog.getByRole("button", { name: "No recibí este pago", exact: true }),
+    dialog.getByRole("button", {
+      name: "Marcar como no recibido",
+      exact: true,
+    }),
   ).toHaveCount(0);
   await dialog
     .getByRole("button", { name: "Revertir consolidación", exact: true })

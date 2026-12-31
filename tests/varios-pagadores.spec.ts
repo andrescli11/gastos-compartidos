@@ -174,7 +174,7 @@ test("la lista nombra a todos y la edición muestra quién le debe a quién", as
   await page.goto("/gastos");
   await expect(
     page
-      .getByText(/Pagaron Ana y Bruno|Ana y Bruno/)
+      .getByText(/tú y Bruno/i)
       .filter({ visible: true })
       .first(),
   ).toBeVisible();

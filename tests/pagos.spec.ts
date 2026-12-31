@@ -81,18 +81,18 @@ async function mock(
   await page.route("**/api/session", (route) => route.fulfill({ json: actor }));
   await page.route("**/api/payments", (route) => route.fulfill({ json: data }));
 }
+const pair = (page: Page, name = "Bruno") =>
+  page.getByRole("article", { name, exact: true });
+/** The account with one person, which starts closed when there are more. */
 async function openPair(page: Page, name = "Bruno") {
-  const card = page.locator("details.settlement-pair-card").filter({
-    has: page.locator(".settlement-pair-heading").filter({ hasText: name }),
+  const toggle = pair(page, name).getByRole("button", {
+    name: /^(?:Ver|Ocultar) movimientos/,
   });
-  if (!(await card.getAttribute("open"))) {
-    // An empty open attribute is still open; inspect the DOM boolean instead.
-    if (
-      !(await card.evaluate((element) => (element as HTMLDetailsElement).open))
-    )
-      await card.locator(".settlement-pair-heading").click();
-  }
+  if ((await toggle.getAttribute("aria-expanded")) === "false")
+    await toggle.click();
 }
+const lines = (page: Page, name = "Bruno") =>
+  pair(page, name).getByRole("listitem");
 async function openPayment(page: Page, label = "Registrar pago PEN") {
   await openPair(page);
   await page.getByRole("button", { name: label, exact: true }).click();
@@ -359,19 +359,22 @@ test("un saldo bilateral neto descuenta ambos sentidos y mantiene cada gasto con
     return route.fulfill({ json: {} });
   });
   await page.goto("/pagos");
-  await page
-    .locator(".settlement-pair-heading")
-    .filter({ hasText: "Bruno" })
-    .click();
+  await openPair(page, "Bruno");
   await expect(
     page.getByRole("button", { name: "Registrar cobro PEN", exact: true }),
   ).toHaveCount(1);
   await expect(
     page.getByRole("button", { name: "Registrar pago PEN", exact: true }),
   ).toHaveCount(0);
-  await expect(page.getByText(/Te debe.*40\.00/)).toBeVisible();
-  await expect(page.getByText(/\+.*100\.00/)).toBeVisible();
-  await expect(page.getByText(/[-−].*60\.00/)).toBeVisible();
+  await expect(pair(page).locator(".settlement-currency-total")).toContainText(
+    "Te debe S/ 40.00",
+  );
+  await expect(lines(page).filter({ hasText: "Cena" })).toContainText(
+    "+ S/ 100.00",
+  );
+  await expect(lines(page).filter({ hasText: "Taxi" })).toContainText(
+    "− S/ 60.00",
+  );
   await openPayment(page, "Registrar cobro PEN");
   expect(commands).toHaveLength(0);
   await page
@@ -496,7 +499,7 @@ test("los gastos del mismo día siguen el orden que envía el servidor", async (
   );
   await page.goto("/pagos");
   await openPair(page);
-  const rows = page.locator(".settlement-pair-card tbody tr");
+  const rows = lines(page);
   await expect(rows).toHaveCount(4);
   for (const [index, name] of [
     "Taxi",
@@ -520,10 +523,15 @@ test("un gasto pagado en parte muestra lo que falta", async ({ page }) => {
   );
   await page.goto("/pagos");
   await openPair(page);
-  const row = page.locator("tbody tr");
-  await expect(row).toContainText("Pagado en parte");
-  await expect(row).toContainText("+ S/ 70.00");
-  await expect(row).toContainText("de un total de S/ 100.00");
+  const rows = lines(page);
+  await expect(rows.filter({ hasText: "Cena" })).toContainText(
+    "Faltan S/\u00a070.00",
+  );
+  await expect(rows.filter({ hasText: "Cena" })).toContainText("+ S/ 100.00");
+  // Whatever no payment explains is one line, so the account still adds up.
+  await expect(rows.last()).toContainText("Ajuste por pagos anteriores");
+  await expect(rows.last()).toContainText("− S/ 30.00");
+  await expect(pair(page)).toContainText("Te debe S/ 70.00");
 });
 
 function settledEvent() {
@@ -605,49 +613,121 @@ function settledSnapshot(rejected = false) {
   };
 }
 
-test("pagados aparecen tachados fuera del total y el detalle conserva fecha del pago y registro", async ({
+test("lo pagado sigue en la cuenta y el detalle dice qué cubrió y cuándo se registró", async ({
   page,
 }) => {
   await mock(page, settledSnapshot());
   await page.goto("/pagos");
-  await page
-    .locator(".settlement-pair-heading")
-    .filter({ hasText: "Bruno" })
-    .click();
-  await expect(page.locator("s").filter({ hasText: "Cena" })).toBeVisible();
-  await expect(page.locator("s").filter({ hasText: "Taxi" })).toBeVisible();
+  await openPair(page, "Bruno");
+  const rows = lines(page);
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("Bruno te pagó");
+  await expect(rows.nth(0)).toContainText("− S/ 40.00");
+  await expect(rows.filter({ hasText: "Cena" })).toContainText("Pagado");
+  await expect(rows.filter({ hasText: "Cena" })).toContainText("+ S/ 100.00");
+  await expect(rows.filter({ hasText: "Taxi" })).toContainText(
+    "Pagó Bruno · Pagado",
+  );
+  await expect(pair(page).locator("s")).toHaveCount(0);
+  await expect(pair(page)).toContainText("Están al día");
+  await expect(pair(page)).toContainText("Saldo S/ 0.00");
   await expect(
     page.getByRole("button", { name: /Registrar (?:cobro|pago) PEN/ }),
   ).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "Ver pago", exact: true })
-    .first()
-    .click();
+  const open = rows.nth(0).getByRole("button");
+  await open.click();
   const modal = page.getByRole("dialog", {
-    name: "Detalle del pago",
+    name: "Bruno te pagó",
     exact: true,
   });
-  await expect(modal).toContainText("40.00");
-  await expect(modal).toContainText("60.00");
-  await expect(modal).toContainText(
-    new Intl.DateTimeFormat("es-PE", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      timeZone: "UTC",
-    }).format(new Date("2026-12-01T12:00:00Z")),
-  );
-  await expect(modal).toContainText(
-    new Intl.DateTimeFormat("es-PE", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      timeZone: "UTC",
-    }).format(new Date("2026-12-02T12:00:00Z")),
-  );
+  await expect(modal).toContainText("01/12/2026");
+  await expect(modal).toContainText("Cena");
+  await expect(modal).toContainText("Taxi, que pagó Bruno");
+  await expect(modal).toContainText("Se descontó");
+  await expect(modal).toContainText("− S/ 60.00");
+  await expect(modal).toContainText(/Dinero recibido\s*S\/ 40\.00/);
+  await expect(modal).toContainText("Se registró en la app el 02/12/2026.");
   await expect(
-    modal.getByRole("button", { name: "No recibí este pago", exact: true }),
+    modal.getByRole("button", { name: "Marcar como no recibido", exact: true }),
   ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+});
+
+test("la cuenta muestra los últimos movimientos y resume los anteriores", async ({
+  page,
+}) => {
+  const data = settledSnapshot();
+  const [event] = data.context.bilateralEvents;
+  await mock(page, {
+    ...data,
+    context: {
+      ...data.context,
+      bilateralEvents: [
+        event,
+        ...["02", "03", "04", "05"].map((day, index) => ({
+          ...event,
+          id: `event-${day}`,
+          paymentId: `payment-${day}`,
+          paidOn: `2026-12-${day}`,
+          amountMinor: `${index + 1}00`,
+          offsetMinor: "0",
+          state: day === "05" ? "rejected" : "confirmed",
+        })),
+      ],
+      crossSpaceMovements: [
+        ["b", "a", "900"],
+        ["a", "b", "200"],
+      ].map(([senderId, receiverId, amountMinor]) => ({
+        receiptId: "receipt",
+        senderId,
+        receiverId,
+        currency: "PEN",
+        amountMinor,
+        appliedOn: "2026-12-20",
+      })),
+    },
+  });
+  await page.goto("/pagos");
+  await openPair(page);
+  const rows = lines(page);
+  await expect(rows).toHaveCount(5);
+  await expect(rows.nth(0)).toContainText("Bruno te pagó");
+  await expect(rows.nth(0)).toContainText("Desde Inicio");
+  await expect(rows.nth(0)).toContainText("− S/ 7.00");
+  await expect(rows.nth(1)).toContainText("No recibido");
+  await expect(rows.nth(1).locator("s")).toHaveText("S/ 4.00");
+  const more = pair(page).getByRole("button", { name: "Ver 4 anteriores" });
+  // 40.00 paid, 100.00 and 60.00 spent, and what the mock leaves unexplained.
+  await expect(more.locator("..")).toContainText("+ S/ 13.00");
+  await more.click();
+  await expect(rows).toHaveCount(9);
+  await pair(page).getByRole("button", { name: "Ver menos" }).click();
+  await expect(rows).toHaveCount(5);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test("entre dos personas la cuenta ya está abierta y no repite los totales", async ({
+  page,
+}) => {
+  const data = settledSnapshot();
+  await mock(
+    page,
+    { ...data, context: { ...data.context, participants: ["a", "b"] } },
+    { ...session, participants: participants.slice(0, 2) },
+  );
+  await page.goto("/pagos");
+  await expect(lines(page)).toHaveCount(3);
+  await expect(
+    page.getByRole("button", { name: /^Ver movimientos/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Tus saldos por moneda" }),
+  ).toHaveCount(0);
 });
 
 test("solo receptor o administrador pueden negar un pago y el rechazo restituye el saldo con etiqueta", async ({
@@ -665,16 +745,10 @@ test("solo receptor o administrador pueden negar un pago y el rechazo restituye 
     return route.fulfill({ json: {} });
   });
   await page.goto("/pagos");
+  await openPair(page, "Bruno");
+  await lines(page).nth(0).getByRole("button").click();
   await page
-    .locator(".settlement-pair-heading")
-    .filter({ hasText: "Bruno" })
-    .click();
-  await page
-    .getByRole("button", { name: "Ver pago", exact: true })
-    .first()
-    .click();
-  await page
-    .getByRole("button", { name: "No recibí este pago", exact: true })
+    .getByRole("button", { name: "Marcar como no recibido", exact: true })
     .click();
   expect(commands).toHaveLength(0);
   await page
@@ -686,25 +760,18 @@ test("solo receptor o administrador pueden negar un pago y el rechazo restituye 
     operation: "deny",
     expectedLedgerVersion: 2,
   });
-  await expect(
-    page.getByText("Pago no recibido", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(lines(page).nth(0)).toContainText("No recibido");
   await expect(
     page.getByRole("button", { name: "Registrar cobro PEN", exact: true }),
   ).toBeVisible();
   actor = { ...session, participantId: "b" };
   rejected = false;
   await page.reload();
-  await page
-    .locator(".settlement-pair-heading")
-    .filter({ hasText: "Ana" })
-    .click();
-  await page
-    .getByRole("button", { name: "Ver pago", exact: true })
-    .first()
-    .click();
+  await openPair(page, "Ana");
+  await lines(page, "Ana").nth(0).getByRole("button").click();
+  await expect(page.getByRole("dialog")).toContainText("Dinero pagado");
   await expect(
-    page.getByRole("button", { name: "No recibí este pago", exact: true }),
+    page.getByRole("button", { name: "Marcar como no recibido", exact: true }),
   ).toHaveCount(0);
 });
 
@@ -813,8 +880,11 @@ test("pagos anteriores pendientes conservan revisión de advertencias y no se co
     });
   });
   await page.goto("/pagos");
-  await openPair(page, "Ana");
-  await page.getByRole("button", { name: "Ver pago", exact: true }).click();
+  // It is open already: somebody has to review it.
+  await lines(page, "Ana")
+    .filter({ hasText: "Por revisar" })
+    .getByRole("button")
+    .click();
   await page
     .getByRole("button", { name: "Cerrar pago anterior recibido", exact: true })
     .click();
@@ -859,7 +929,7 @@ test("sin elección administrativa se bloquea el registro y un participante no c
   ).toHaveCount(0);
 });
 
-test("una moneda pagada conserva sus gastos tachados pero no muestra saldo ni total cero", async ({
+test("una moneda pagada sigue en la cuenta pero no ofrece pagarla", async ({
   page,
 }) => {
   const paidUsd = {
@@ -869,18 +939,15 @@ test("una moneda pagada conserva sus gastos tachados pero no muestra saldo ni to
   };
   await mock(page, snapshot([position(), paidUsd]));
   await page.goto("/pagos");
-  const card = page.locator("details.settlement-pair-card").filter({
-    has: page.locator(".settlement-pair-heading").filter({ hasText: "Bruno" }),
-  });
-  await expect(card.locator("summary")).not.toContainText("USD");
+  await expect(
+    pair(page).locator(".settlement-currency-total"),
+  ).not.toContainText("US");
   await openPair(page);
+  await expect(lines(page).filter({ hasText: "US$ 15.00" })).toHaveCount(2);
+  await expect(pair(page)).toContainText("Le debes S/ 10.00");
+  await expect(pair(page)).toContainText("Saldo US$ 0.00");
   await expect(
-    card.locator("s").filter({ hasText: "US$ 15.00" }),
-  ).toBeVisible();
-  await expect(card.locator("tfoot")).toContainText("Saldo pendiente PEN");
-  await expect(card.locator("tfoot")).not.toContainText("USD");
-  await expect(
-    card.getByRole("button", { name: /Registrar (pago|cobro) USD/ }),
+    pair(page).getByRole("button", { name: /Registrar (pago|cobro) USD/ }),
   ).toHaveCount(0);
 });
 

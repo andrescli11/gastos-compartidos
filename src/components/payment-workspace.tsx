@@ -22,6 +22,21 @@ import type {
 import type { summarizePaymentLedger } from "../domain/payment-summary";
 import type { ConfirmationWarning } from "../domain/payments";
 import { bilateralCards } from "../domain/bilateral-settlement";
+import {
+  deniable,
+  paymentTitle,
+  spacePayments,
+  statement,
+  type PaymentMovement,
+  type StatementRow,
+} from "../domain/movements";
+import {
+  PaymentDetail,
+  Statement,
+  statementAction,
+  StatementGuide,
+  StatementTotal,
+} from "./movements";
 import { formatMoney, type Currency } from "../domain/money";
 import {
   rememberPending,
@@ -42,12 +57,24 @@ type Snapshot = {
   warnings: { paymentId: string; codes: ConfirmationWarning[] }[];
 };
 type Card = ReturnType<typeof bilateralCards>[number];
-type Event = Card["history"][number];
-type LegacyPayment = PaymentContext["payments"][number];
-type Detail =
-  | { event: Event; expenseId?: string }
-  | { legacy: LegacyPayment }
-  | { groupId: string; expenseId?: string };
+function denial(
+  context: PaymentContext,
+  { id, source }: PaymentMovement,
+): PaymentCommand {
+  const { version } = (
+    source === "group"
+      ? context.groupEvents
+      : source === "event"
+        ? context.bilateralEvents
+        : context.payments
+  )!.find((one) => one.id === id)!;
+  return {
+    operation: source === "group" ? "group-deny" : "deny",
+    id,
+    expectedPaymentVersion: version,
+    expectedLedgerVersion: context.ledgerVersion,
+  };
+}
 class ApiError extends Error {
   constructor(
     public status: number,
@@ -83,8 +110,6 @@ const warningText: Record<ConfirmationWarning, string> = {
 };
 const money = (value: bigint | string, currency: Currency) =>
   formatMoney(BigInt(value), currency);
-const signedMoney = (value: bigint, currency: Currency) =>
-  `${value > 0n ? "+ " : value < 0n ? "− " : ""}${money(value < 0n ? -value : value, currency)}`;
 const dateText = (value: string | null | undefined) =>
   value
     ? new Intl.DateTimeFormat("es-PE", {
@@ -151,10 +176,13 @@ export default function PaymentWorkspace({
     [uncertain, setUncertain] = useState(false),
     [saving, setSaving] = useState(false),
     [message, setMessage] = useState("");
-  const [detail, setDetail] = useState<Detail | null>(null),
+  /** The payment whose detail is open. */
+  const [detail, setDetail] = useState<string | null>(null),
     [ack, setAck] = useState(false);
   /** What was typed when it is not the whole balance. */
   const [part, setPart] = useState<string | null>(null);
+  /** The accounts somebody opened or closed. */
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
   const params = useSearchParams();
   // Between two people there is nobody else to net with: both views say the same.
   const canNet = !session || session.participants.length > 2;
@@ -302,6 +330,22 @@ export default function PaymentWorkspace({
     setRouteLock({ view, currency: groupCurrency });
     setReview({ key: crypto.randomUUID(), command });
   }
+  // Asked for from the detail of a payment in another view.
+  useEffect(() => {
+    if (loading || !session || !snapshot || blocked) return;
+    const url = new URL(window.location.href);
+    const asked = url.searchParams.get("negar");
+    if (!asked) return;
+    url.searchParams.delete("negar");
+    window.history.replaceState(null, "", url.pathname + url.search);
+    const payment = spacePayments(snapshot.context).find(
+      (one) => one.key === asked,
+    );
+    if (!payment || !deniable(payment, (id) => canActFor(session, id))) return;
+    void Promise.resolve().then(() =>
+      prepare(denial(snapshot.context, payment)),
+    );
+  });
   async function submit() {
     if (!session || !review || saving) return;
     const wasUncertain = uncertain;
@@ -437,12 +481,6 @@ export default function PaymentWorkspace({
       </main>
     );
   const { context, summary } = snapshot;
-  const crossSpaceHistory = (context.crossSpaceMovements ?? []).filter(
-    (movement) =>
-      canActFor(session, movement.senderId) ||
-      canActFor(session, movement.receiverId),
-  );
-
   const admin = session.role === "admin",
     involved = new Set([
       session.participantId,
@@ -464,6 +502,8 @@ export default function PaymentWorkspace({
       ? participant
       : (session.participantId ?? "");
   const cards = bilateralCards(context, currentParticipant);
+  const payments = spacePayments(context);
+  const people = cards.filter((card) => !hidden.includes(card.counterpartyId));
   const settle = review?.command.operation === "settle" ? review.command : null;
   const groupSettle =
     review?.command.operation === "group-settle" ? review.command : null;
@@ -476,19 +516,9 @@ export default function PaymentWorkspace({
       null)
     : null;
   const receivingGroup = groupSettle?.receiverId === session.participantId;
-  const detailGroup =
-    detail && "groupId" in detail
-      ? (context.groupEvents?.find((event) => event.id === detail.groupId) ??
-        null)
-      : null;
-  const groupCanDeny =
-    detailGroup?.state === "confirmed" &&
-    (admin ||
-      (BigInt(detailGroup.amountMinor) > 0n
-        ? canActFor(session, detailGroup.receiverId)
-        : detailGroup.involvedParticipants.some((id) =>
-            canActFor(session, id),
-          )));
+  const detailPayment =
+    payments.find((payment) => payment.key === detail) ?? null;
+  const ownAccount = currentParticipant === session.participantId;
   const reviewCard = settle
     ? cards.find((c) => c.counterpartyId === settle.counterpartyId)
     : null;
@@ -526,22 +556,11 @@ export default function PaymentWorkspace({
   const warnings = confirmId
     ? (snapshot.warnings.find((w) => w.paymentId === confirmId)?.codes ?? [])
     : [];
-  const detailEvent = detail && "event" in detail ? detail.event : null;
-  const detailLegacy = detail && "legacy" in detail ? detail.legacy : null;
-  const detailExpense =
-    detail && "event" in detail && detail.expenseId
-      ? (context.expenses.find((e) => e.id === detail.expenseId) ??
-        context.positions?.find((p) => p.expenseId === detail.expenseId))
-      : null;
-  const eventCanDeny =
-    detailEvent?.state === "confirmed" &&
-    (admin ||
-      (detailEvent.receiverId
-        ? canActFor(session, detailEvent.receiverId)
-        : canActFor(session, detailEvent.participantId) ||
-          canActFor(session, detailEvent.counterpartyId)));
+  const actsFor = (id: string) => canActFor(session, id);
+  /** An earlier payment waits for who received it to close or reject it. */
   const legacyCanReview =
-    !!detailLegacy && canActFor(session, detailLegacy.receiverId);
+    detailPayment?.state === "pending" && actsFor(detailPayment.receiverId!);
+  const deny = (payment: PaymentMovement) => prepare(denial(context, payment));
   function choose(card: Card, currency: Currency, expenseId?: string) {
     if (
       blocked ||
@@ -577,28 +596,33 @@ export default function PaymentWorkspace({
       expectedLedgerVersion: context.ledgerVersion,
     });
   }
-  /** Why an amount is not just the person's own part of that expense. */
-  function partNote(expenseId: string | null, counterpartyId: string) {
-    const position = context.positions?.find(
-      (one) =>
-        one.expenseId === expenseId &&
-        [one.senderId, one.receiverId].includes(currentParticipant) &&
-        [one.senderId, one.receiverId].includes(counterpartyId),
-    );
-    const text = position?.covers
-      ? `Incluye la parte de ${new Intl.ListFormat("es").format(
-          position.covers.map((cover) => name(cover.participantId)),
-        )}`
-      : position?.paidToId
-        ? `${name(position.receiverId)} paga esta parte a ${name(position.paidToId)}`
-        : "";
-    return text ? <small className="expense-part">{text}</small> : null;
-  }
-  function showDetail(value: Detail) {
+  function showDetail(value: string) {
     if (blocked) return;
     captureFocus();
     setError("");
     setDetail(value);
+  }
+  /** One expense of the account can also be settled by itself. */
+  function rowAction(card: Card, row: StatementRow, waiting: boolean) {
+    if (row.kind !== "expense" || row.remainingMinor === "0" || waiting)
+      return null;
+    if (
+      !summary.configurationChosen ||
+      card.reconciliationRequired[row.currency]
+    )
+      return null;
+    const verb = BigInt(row.amountMinor) > 0n ? "cobro" : "pago";
+    return (
+      <button
+        type="button"
+        className={statementAction}
+        disabled={blocked}
+        aria-label={`Registrar ${verb} de ${row.description}`}
+        onClick={() => choose(card, row.currency, row.expenseId)}
+      >
+        Registrar {verb}
+      </button>
+    );
   }
   return (
     <main className="payment-workspace">
@@ -695,7 +719,7 @@ export default function PaymentWorkspace({
               expectedLedgerVersion: context.ledgerVersion,
             })
           }
-          onViewEvent={(id) => showDetail({ groupId: id })}
+          onViewEvent={(id) => showDetail(`group:${id}`)}
         />
       ) : (
         <>
@@ -703,56 +727,64 @@ export default function PaymentWorkspace({
             className="settlement-pair-list"
             aria-label={`Liquidación de ${name(currentParticipant)}`}
           >
-            {cards.map((card) => {
-              const legacy = context.payments.filter(
-                (p) =>
-                  !p.groupEventId &&
-                  ((p.senderId === currentParticipant &&
-                    p.receiverId === card.counterpartyId) ||
-                    (p.receiverId === currentParticipant &&
-                      p.senderId === card.counterpartyId)) &&
-                  !(context.bilateralEvents ?? []).some(
-                    (event) => event.paymentId === p.id,
-                  ),
+            {people.map((card) => {
+              const other = name(card.counterpartyId);
+              const rows = statement(
+                context,
+                currentParticipant,
+                card,
+                payments,
               );
+              const waits = (currency: Currency) =>
+                rows.some(
+                  (row) =>
+                    row.kind === "payment" &&
+                    row.state === "pending" &&
+                    row.currency === currency,
+                );
+              const waiting = waits("PEN") || waits("USD");
+              // With nobody else there is nothing to choose: it is already open.
+              const only = people.length === 1;
+              const open = only || (opened[card.counterpartyId] ?? waiting);
+              const even =
+                card.totals.PEN === 0n &&
+                card.totals.USD === 0n &&
+                !card.rows.some((row) => row.remainingMinor !== 0n) &&
+                !card.reconciliationRequired.PEN &&
+                !card.reconciliationRequired.USD &&
+                !waiting;
+              const list = `movimientos-${card.counterpartyId}`;
               return (
-                <details
-                  className="settlement-pair-card"
+                <article
+                  className={`settlement-pair-card${only ? " settlement-pair-only" : ""}`}
                   key={card.counterpartyId}
+                  aria-label={other}
                 >
-                  <summary className="settlement-pair-summary">
-                    <span className="settlement-pair-heading">
-                      {name(card.counterpartyId)}
-                    </span>
-                    <span className="settlement-pair-totals">
-                      {card.totals.PEN === 0n &&
-                      card.totals.USD === 0n &&
-                      !card.rows.some((row) => row.remainingMinor !== 0n) &&
-                      !card.reconciliationRequired.PEN &&
-                      !card.reconciliationRequired.USD &&
-                      !legacy.some((payment) => payment.state === "pending") ? (
+                  <div className="settlement-pair-summary">
+                    <h3 className="settlement-pair-heading">{other}</h3>
+                    <div className="settlement-pair-totals">
+                      {even ? (
                         <span className="settlement-pair-cleared">
-                          Sin saldo pendiente
+                          {rows.length
+                            ? "Están al día"
+                            : "Sin movimientos entre ustedes"}
                         </span>
                       ) : null}
                       {(["PEN", "USD"] as const).map((currency) => {
                         const net = card.totals[currency],
-                          rows = card.rows.filter(
+                          open = card.rows.filter(
                             (r) =>
                               r.currency === currency &&
                               r.remainingMinor !== 0n,
                           ),
                           reciprocal =
                             net === 0n &&
-                            rows.some((r) => r.remainingMinor > 0n) &&
-                            rows.some((r) => r.remainingMinor < 0n);
+                            open.some((r) => r.remainingMinor > 0n) &&
+                            open.some((r) => r.remainingMinor < 0n);
                         if (net === 0n && !reciprocal) return null;
                         const reconciling =
                           card.reconciliationRequired[currency];
-                        const pendingLegacy = legacy.some(
-                          (p) =>
-                            p.currency === currency && p.state === "pending",
-                        );
+                        const pendingLegacy = waits(currency);
                         return (
                           <span
                             className="settlement-currency-total"
@@ -784,11 +816,7 @@ export default function PaymentWorkspace({
                                 pendingLegacy
                               }
                               type="button"
-                              onClick={(event) => {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                choose(card, currency);
-                              }}
+                              onClick={() => choose(card, currency)}
                             >
                               {reciprocal
                                 ? `Consolidar gastos ${currency}`
@@ -806,323 +834,124 @@ export default function PaymentWorkspace({
                             ) : null}
                             {pendingLegacy ? (
                               <span className="settlement-reconciliation">
-                                Hay un pago anterior pendiente en {currency}.
-                                Abre el historial para cerrarlo o rechazarlo
-                                explícitamente.
+                                Hay un pago anterior por revisar en {currency}.
+                                Ábrelo en los movimientos para cerrarlo o
+                                rechazarlo.
                               </span>
                             ) : null}
                           </span>
                         );
                       })}
-                    </span>
-                    <span className="settlement-expand-label">
-                      <CaretRightIcon size={16} aria-hidden="true" /> Ver gastos
-                    </span>
-                  </summary>
-                  <div className="settlement-pair-body">
-                    {card.rows.length ? (
-                      <div className="settlement-table-wrap">
-                        <table className="settlement-history-table">
-                          <caption className="sr-only">
-                            Gastos con {name(card.counterpartyId)}
-                          </caption>
-                          <thead>
-                            <tr>
-                              <th scope="col">Gasto</th>
-                              <th scope="col">Fecha del gasto</th>
-                              <th scope="col">Tu importe</th>
-                              <th scope="col">Estado</th>
-                              <th scope="col">Acción</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {card.rows.map((row) => {
-                              const inPart =
-                                row.kind === "expense" &&
-                                row.remainingMinor !== 0n &&
-                                row.remainingMinor !== row.amountMinor;
-                              const paid = row.state === "paid",
-                                event = row.eventId
-                                  ? card.history.find(
-                                      (e) => e.id === row.eventId,
-                                    )
-                                  : null;
-                              const pendingLegacy = legacy.some(
-                                (p) =>
-                                  p.state === "pending" &&
-                                  p.currency === row.currency &&
-                                  (!p.expenseAllocations?.length ||
-                                    p.expenseAllocations.some(
-                                      (a) => a.expenseId === row.expenseId,
-                                    )),
-                              );
+                    </div>
+                  </div>
+                  {rows.length ? (
+                    <div className="settlement-pair-body">
+                      {only ? (
+                        <h4>Movimientos</h4>
+                      ) : (
+                        <button
+                          type="button"
+                          className="settlement-expand-label"
+                          aria-expanded={open}
+                          aria-controls={list}
+                          onClick={() =>
+                            setOpened({
+                              ...opened,
+                              [card.counterpartyId]: !open,
+                            })
+                          }
+                        >
+                          <CaretRightIcon size={16} aria-hidden="true" />{" "}
+                          {open
+                            ? "Ocultar movimientos"
+                            : `Ver movimientos (${rows.length})`}
+                        </button>
+                      )}
+                      <div id={list} hidden={!open}>
+                        <StatementGuide
+                          person={
+                            ownAccount ? undefined : name(currentParticipant)
+                          }
+                          other={other}
+                        />
+                        <Statement
+                          rows={rows}
+                          me={[session.participantId]}
+                          person={
+                            ownAccount ? undefined : name(currentParticipant)
+                          }
+                          other={other}
+                          name={name}
+                          disabled={blocked}
+                          onOpen={(payment) => showDetail(payment.key)}
+                          action={(row) =>
+                            rowAction(card, row, waits(row.currency))
+                          }
+                        >
+                          {(["PEN", "USD"] as const)
+                            .filter((currency) =>
+                              rows.some((row) => row.currency === currency),
+                            )
+                            .map((currency) => {
+                              const net = card.totals[currency];
                               return (
-                                <tr
-                                  key={row.id}
-                                  className={paid ? "settlement-row-paid" : ""}
-                                >
-                                  <td data-label="Gasto">
-                                    {paid ? (
-                                      <s>{row.description}</s>
-                                    ) : (
-                                      row.description
-                                    )}
-                                    {partNote(
-                                      row.expenseId,
-                                      card.counterpartyId,
-                                    )}
-                                  </td>
-                                  <td data-label="Fecha del gasto">
-                                    {dateText(row.spentOn)}
-                                  </td>
-                                  <td data-label="Tu importe">
-                                    {paid ? (
-                                      <s>
-                                        {signedMoney(
-                                          row.amountMinor,
-                                          row.currency,
-                                        )}
-                                      </s>
-                                    ) : (
-                                      signedMoney(
-                                        row.remainingMinor,
-                                        row.currency,
-                                      )
-                                    )}
-                                    {inPart ? (
-                                      <small className="expense-part">
-                                        de un total de{" "}
-                                        {money(
-                                          row.amountMinor < 0n
-                                            ? -row.amountMinor
-                                            : row.amountMinor,
-                                          row.currency,
-                                        )}
-                                      </small>
-                                    ) : null}
-                                  </td>
-                                  <td data-label="Estado">
-                                    <span
-                                      className={`settlement-status-badge${row.rejected ? " settlement-status-rejected" : ""}`}
-                                    >
-                                      {row.rejected
-                                        ? "Pago no recibido"
-                                        : row.kind === "group-credit" &&
-                                            row.groupEventId
-                                          ? "Crédito por pago consolidado"
-                                          : paid
-                                            ? "Pagado"
-                                            : pendingLegacy
-                                              ? "Pago anterior pendiente"
-                                              : inPart
-                                                ? "Pagado en parte"
-                                                : "Pendiente"}
-                                    </span>
-                                  </td>
-                                  <td data-label="Acción">
-                                    {row.kind === "reconciliation" ? (
-                                      <span>Conciliación administrativa</span>
-                                    ) : row.kind === "group-credit" &&
-                                      !row.groupEventId ? (
-                                      <span>Se incluye al liquidar</span>
-                                    ) : row.groupEventId ? (
-                                      <button
-                                        disabled={blocked}
-                                        onClick={() =>
-                                          showDetail({
-                                            groupId: row.groupEventId!,
-                                            ...(row.expenseId
-                                              ? { expenseId: row.expenseId }
-                                              : {}),
-                                          })
-                                        }
-                                      >
-                                        Ver pago consolidado
-                                      </button>
-                                    ) : paid && event ? (
-                                      <button
-                                        onClick={() =>
-                                          showDetail({
-                                            event,
-                                            ...(row.expenseId
-                                              ? { expenseId: row.expenseId }
-                                              : {}),
-                                          })
-                                        }
-                                        disabled={blocked}
-                                      >
-                                        Ver pago
-                                      </button>
-                                    ) : paid ? (
-                                      <span>Pago anterior registrado</span>
-                                    ) : (
-                                      <button
-                                        disabled={
-                                          blocked ||
-                                          pendingLegacy ||
-                                          !summary.configurationChosen ||
-                                          card.reconciliationRequired[
-                                            row.currency
-                                          ]
-                                        }
-                                        onClick={() =>
-                                          choose(
-                                            card,
-                                            row.currency,
-                                            row.expenseId ?? undefined,
-                                          )
-                                        }
-                                      >
-                                        Registrar{" "}
-                                        {row.remainingMinor > 0n
-                                          ? "cobro"
-                                          : "pago"}
-                                      </button>
-                                    )}
-                                  </td>
-                                </tr>
+                                <StatementTotal
+                                  key={currency}
+                                  label={
+                                    net > 0n
+                                      ? "Te debe"
+                                      : net < 0n
+                                        ? "Le debes"
+                                        : "Saldo"
+                                  }
+                                  amount={money(
+                                    net < 0n ? -net : net,
+                                    currency,
+                                  )}
+                                />
                               );
                             })}
-                          </tbody>
-                          <tfoot>
-                            {(["PEN", "USD"] as const).map((currency) =>
-                              card.totals[currency] !== 0n ? (
-                                <tr
-                                  className="settlement-currency-footer"
-                                  key={currency}
-                                >
-                                  <th scope="row" colSpan={2}>
-                                    Saldo pendiente {currency}
-                                  </th>
-                                  <td colSpan={3}>
-                                    {signedMoney(
-                                      card.totals[currency],
-                                      currency,
-                                    )}
-                                  </td>
-                                </tr>
-                              ) : null,
-                            )}
-                          </tfoot>
-                        </table>
+                        </Statement>
                       </div>
-                    ) : (
-                      <p className="settlement-empty">
-                        No hay gastos entre ustedes.
-                      </p>
-                    )}
-                    {card.history.length || legacy.length ? (
-                      <details
-                        className="settlement-event-history"
-                        open={legacy.some(
-                          (payment) => payment.state === "pending",
-                        )}
-                      >
-                        <summary>Historial de pagos</summary>
-                        <section
-                          className="settlement-event-list"
-                          aria-label={`Historial de pagos con ${name(card.counterpartyId)}`}
-                        >
-                          {card.history
-                            .filter((event) => event.source === "bilateral")
-                            .map((event) => (
-                              <div key={event.id}>
-                                <span>
-                                  {dateText(event.paidOn)} ·{" "}
-                                  {BigInt(event.amountMinor) === 0n
-                                    ? "Consolidación de gastos"
-                                    : money(
-                                        event.amountMinor,
-                                        event.currency,
-                                      )}{" "}
-                                  ·{" "}
-                                  {event.state === "rejected"
-                                    ? "Pago no recibido"
-                                    : "Registrado"}
-                                </span>
-                                <button
-                                  disabled={blocked}
-                                  onClick={() => showDetail({ event })}
-                                >
-                                  Ver pago
-                                </button>
-                              </div>
-                            ))}
-                          {legacy.map((payment) => (
-                            <div key={payment.id}>
-                              <span>
-                                {money(payment.amountMinor, payment.currency)} ·{" "}
-                                {payment.state === "pending"
-                                  ? "Pago anterior pendiente"
-                                  : payment.state === "rejected"
-                                    ? "Pago no recibido"
-                                    : payment.state === "voided"
-                                      ? "Anulado"
-                                      : "Pagado"}
-                              </span>
-                              <button
-                                disabled={blocked}
-                                onClick={() => showDetail({ legacy: payment })}
-                              >
-                                Ver pago
-                              </button>
-                            </div>
-                          ))}
-                        </section>
-                      </details>
-                    ) : null}
+                    </div>
+                  ) : null}
+                </article>
+              );
+            })}
+          </section>
+          {people.length > 1 ? (
+            <section
+              className="personal-balance-totals"
+              aria-label="Tus saldos por moneda"
+            >
+              {(["PEN", "USD"] as const).map((currency) => {
+                const amount = BigInt(
+                  summary.books[currency].balances.find(
+                    (row) => row.participantId === currentParticipant,
+                  )?.amountMinor ?? "0",
+                );
+                if (amount === 0n) return null;
+                return (
+                  <div className="personal-balance-total" key={currency}>
+                    <p>
+                      {currency} · {amount > 0n ? "Te deben" : "Debes"}
+                    </p>
+                    <strong>
+                      {money(amount < 0n ? -amount : amount, currency)}
+                    </strong>
                   </div>
-                </details>
-              );
-            })}
-          </section>
-          <section
-            className="personal-balance-totals"
-            aria-label="Tus saldos por moneda"
-          >
-            {(["PEN", "USD"] as const).map((currency) => {
-              const amount = BigInt(
-                summary.books[currency].balances.find(
-                  (row) => row.participantId === currentParticipant,
-                )?.amountMinor ?? "0",
-              );
-              if (amount === 0n) return null;
-              return (
-                <div className="personal-balance-total" key={currency}>
-                  <p>
-                    {currency} · {amount > 0n ? "Te deben" : "Debes"}
-                  </p>
-                  <strong>
-                    {money(amount < 0n ? -amount : amount, currency)}
-                  </strong>
-                </div>
-              );
-            })}
-          </section>
+                );
+              })}
+            </section>
+          ) : null}
         </>
       )}
-      {crossSpaceHistory.length > 0 && (
-        <section className="settlement">
-          <h2>Liquidaciones entre espacios</h2>
-          <ul>
-            {crossSpaceHistory.map((movement) => (
-              <li
-                key={`${movement.receiptId}:${movement.senderId}:${movement.currency}`}
-              >
-                {name(movement.senderId)} → {name(movement.receiverId)} ·{" "}
-                {formatMoney(BigInt(movement.amountMinor), movement.currency)} ·{" "}
-                {movement.appliedOn}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
       <PaymentModal
-        open={!!review || !!detail}
+        open={!!review || !!detailPayment}
         locked={saving || uncertain}
         returnFocusRef={modalReturnFocus}
         step={
-          detail
+          detailPayment
             ? "detail"
             : uncertain
               ? "uncertain"
@@ -1136,270 +965,33 @@ export default function PaymentWorkspace({
           setError("");
         }}
       >
-        {detail ? (
+        {detailPayment ? (
           <section className="settlement-payment-detail">
             <h2 id="payment-modal-title" tabIndex={-1}>
-              {detailGroup
-                ? "Detalle del pago consolidado"
-                : "Detalle del pago"}
+              {paymentTitle(detailPayment, [session.participantId], name)}
             </h2>
-            {detailGroup ? (
-              <>
-                <dl className="settlement-detail-list">
-                  <div>
-                    <dt>Fecha del pago</dt>
-                    <dd>{dateText(detailGroup.paidOn)}</dd>
-                  </div>
-                  <div>
-                    <dt>Fecha de registro</dt>
-                    <dd>{dateText(detailGroup.createdAt)}</dd>
-                  </div>
-                  {BigInt(detailGroup.amountMinor) > 0n ? (
-                    <>
-                      <div>
-                        <dt>Pagó</dt>
-                        <dd>{name(detailGroup.senderId)}</dd>
-                      </div>
-                      <div>
-                        <dt>Recibió</dt>
-                        <dd>{name(detailGroup.receiverId)}</dd>
-                      </div>
-                      <div>
-                        <dt>Importe real transferido</dt>
-                        <dd>
-                          {money(detailGroup.amountMinor, detailGroup.currency)}
-                        </dd>
-                      </div>
-                    </>
-                  ) : (
-                    <div>
-                      <dt>Operación</dt>
-                      <dd>Consolidación sin transferencia de dinero</dd>
-                    </div>
-                  )}
-                  <div>
-                    <dt>Estado</dt>
-                    <dd>
-                      {detailGroup.state === "rejected"
-                        ? BigInt(detailGroup.amountMinor) === 0n
-                          ? "Consolidación revertida"
-                          : "Pago no recibido"
-                        : "Registrado"}
-                    </dd>
-                  </div>
-                </dl>
-                <h3>Gastos revisados</h3>
-                <ul className="group-event-sources">
-                  {detailGroup.sources.map((source) => (
-                    <li key={`${source.expenseId}:${source.version}`}>
-                      <span>{source.description}</span>
-                      <span>Fecha del gasto: {dateText(source.spentOn)}</span>
-                    </li>
-                  ))}
-                </ul>
-                {detailGroup.allocations.length ? (
-                  <>
-                    <h3>Aplicación registrada por gasto</h3>
-                    <ul>
-                      {detailGroup.allocations.map((allocation, index) => (
-                        <li
-                          key={`${allocation.expenseId}:${allocation.senderId}:${index}`}
-                        >
-                          {detailGroup.sources.find(
-                            (source) =>
-                              source.expenseId === allocation.expenseId,
-                          )?.description ?? "Gasto registrado"}{" "}
-                          · {name(allocation.senderId)} →{" "}
-                          {name(allocation.receiverId)} ·{" "}
-                          {money(allocation.amountMinor, allocation.currency)}
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                ) : null}
-                {(context.groupCredits ?? []).some(
-                  (credit) => credit.eventId === detailGroup.id,
-                ) ? (
-                  <>
-                    <h3>Crédito pendiente de aplicar</h3>
-                    <ul>
-                      {(context.groupCredits ?? [])
-                        .filter((credit) => credit.eventId === detailGroup.id)
-                        .map((credit, index) => (
-                          <li key={index}>
-                            {name(credit.senderId)} → {name(credit.receiverId)}{" "}
-                            · {money(credit.amountMinor, credit.currency)}
-                          </li>
-                        ))}
-                    </ul>
-                  </>
-                ) : null}
-                {groupCanDeny ? (
-                  <button
-                    className="danger-action"
-                    disabled={blocked}
-                    onClick={() =>
-                      prepare({
-                        operation: "group-deny",
-                        id: detailGroup.id,
-                        expectedPaymentVersion: detailGroup.version,
-                        expectedLedgerVersion: context.ledgerVersion,
-                      })
-                    }
-                  >
-                    {BigInt(detailGroup.amountMinor) === 0n
-                      ? "Revertir consolidación"
-                      : "No recibí este pago"}
-                  </button>
-                ) : null}
-              </>
-            ) : null}
-            {detailEvent ? (
-              <>
-                <dl className="settlement-detail-list">
-                  {detailExpense ? (
-                    <>
-                      <div>
-                        <dt>Gasto</dt>
-                        <dd>{detailExpense.description}</dd>
-                      </div>
-                      <div>
-                        <dt>Fecha del gasto</dt>
-                        <dd>{dateText(detailExpense.spentOn)}</dd>
-                      </div>
-                    </>
-                  ) : null}
-                  <div>
-                    <dt>Fecha del pago</dt>
-                    <dd>{dateText(detailEvent.paidOn)}</dd>
-                  </div>
-                  <div>
-                    <dt>Fecha de registro</dt>
-                    <dd>{dateText(detailEvent.createdAt)}</dd>
-                  </div>
-                  <div>
-                    <dt>Pagó</dt>
-                    <dd>{name(detailEvent.senderId)}</dd>
-                  </div>
-                  <div>
-                    <dt>Recibió</dt>
-                    <dd>{name(detailEvent.receiverId)}</dd>
-                  </div>
-                  <div>
-                    <dt>Importe real transferido</dt>
-                    <dd>
-                      {money(detailEvent.amountMinor, detailEvent.currency)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Descontado entre ustedes</dt>
-                    <dd>
-                      {money(detailEvent.offsetMinor, detailEvent.currency)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Estado</dt>
-                    <dd>
-                      {detailEvent.state === "rejected"
-                        ? "Pago no recibido"
-                        : "Registrado"}
-                    </dd>
-                  </div>
-                </dl>
-                <h3>Gastos incluidos</h3>
-                <ul>
-                  {detailEvent.allocations.map((allocation) => (
-                    <li key={`${allocation.expenseId}:${allocation.senderId}`}>
-                      {context.expenses.find(
-                        (e) => e.id === allocation.expenseId,
-                      )?.description ?? "Gasto registrado"}{" "}
-                      ·{" "}
-                      {dateText(
-                        context.expenses.find(
-                          (e) => e.id === allocation.expenseId,
-                        )?.spentOn,
-                      )}{" "}
-                      · {name(allocation.senderId)} →{" "}
-                      {name(allocation.receiverId)} ·{" "}
-                      {money(allocation.amountMinor, detailEvent.currency)}
-                    </li>
-                  ))}
-                </ul>
-                {eventCanDeny ? (
-                  <button
-                    className="danger-action"
-                    disabled={blocked}
-                    onClick={() =>
-                      prepare({
-                        operation: "deny",
-                        id: detailEvent.id,
-                        expectedPaymentVersion: detailEvent.version,
-                        expectedLedgerVersion: context.ledgerVersion,
-                      })
-                    }
-                  >
-                    {BigInt(detailEvent.amountMinor) === 0n
-                      ? "Revertir consolidación"
-                      : "No recibí este pago"}
-                  </button>
-                ) : null}
-              </>
-            ) : null}
-            {detailLegacy ? (
-              <>
-                <p>Registro de pago anterior</p>
-                <dl className="settlement-detail-list">
-                  <div>
-                    <dt>Pagó</dt>
-                    <dd>{name(detailLegacy.senderId)}</dd>
-                  </div>
-                  <div>
-                    <dt>Recibió</dt>
-                    <dd>{name(detailLegacy.receiverId)}</dd>
-                  </div>
-                  <div>
-                    <dt>Importe real</dt>
-                    <dd>
-                      {money(detailLegacy.amountMinor, detailLegacy.currency)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Fecha del pago</dt>
-                    <dd>{dateText(detailLegacy.paidOn)}</dd>
-                  </div>
-                  <div>
-                    <dt>Fecha de registro</dt>
-                    <dd>{dateText(detailLegacy.createdAt)}</dd>
-                  </div>
-                  <div>
-                    <dt>Estado</dt>
-                    <dd>
-                      {detailLegacy.state === "pending"
-                        ? "Pago anterior pendiente"
-                        : detailLegacy.state === "rejected"
-                          ? "Pago no recibido"
-                          : detailLegacy.state === "voided"
-                            ? "Anulado"
-                            : "Pagado"}
-                    </dd>
-                  </div>
-                </dl>
-                {detailLegacy.state === "pending" ? (
+            <PaymentDetail
+              key={detailPayment.key}
+              payment={detailPayment}
+              me={[session.participantId]}
+              name={name}
+            >
+              {legacyCanReview ? (
+                <>
                   <p>
-                    Este pago conserva su estado anterior. El receptor puede
-                    cerrar explícitamente el registro si recibió el dinero o
-                    rechazarlo.
+                    Este pago conserva su estado anterior. Ciérralo si recibiste
+                    el dinero o recházalo.
                   </p>
-                ) : null}
-                {legacyCanReview && detailLegacy.state === "pending" ? (
                   <div className="actions">
                     <button
                       disabled={blocked || !summary.configurationChosen}
                       onClick={() =>
                         prepare({
                           operation: "confirm",
-                          id: detailLegacy.id,
-                          expectedPaymentVersion: detailLegacy.version,
+                          id: detailPayment.id,
+                          expectedPaymentVersion: context.payments.find(
+                            (one) => one.id === detailPayment.id,
+                          )!.version,
                           expectedLedgerVersion: context.ledgerVersion,
                           reviewedLedgerVersion: context.ledgerVersion,
                         })
@@ -1408,40 +1000,28 @@ export default function PaymentWorkspace({
                       Cerrar pago anterior recibido
                     </button>
                     <button
+                      className="payment-cancel"
                       disabled={blocked}
-                      onClick={() =>
-                        prepare({
-                          operation: "deny",
-                          id: detailLegacy.id,
-                          expectedPaymentVersion: detailLegacy.version,
-                          expectedLedgerVersion: context.ledgerVersion,
-                        })
-                      }
+                      onClick={() => deny(detailPayment)}
                     >
-                      No recibí este pago
+                      Marcar como no recibido
                     </button>
                   </div>
-                ) : null}
-                {legacyCanReview && detailLegacy.state === "confirmed" ? (
+                </>
+              ) : deniable(detailPayment, actsFor) ? (
+                <div className="actions">
                   <button
+                    className="payment-cancel"
                     disabled={blocked}
-                    onClick={() =>
-                      prepare({
-                        operation: "deny",
-                        id: detailLegacy.id,
-                        expectedPaymentVersion: detailLegacy.version,
-                        expectedLedgerVersion: context.ledgerVersion,
-                      })
-                    }
+                    onClick={() => deny(detailPayment)}
                   >
-                    No recibí este pago
+                    {detailPayment.receiverId
+                      ? "Marcar como no recibido"
+                      : "Revertir consolidación"}
                   </button>
-                ) : null}
-              </>
-            ) : null}
-            <div className="actions">
-              <button onClick={() => setDetail(null)}>Cerrar</button>
-            </div>
+                </div>
+              ) : null}
+            </PaymentDetail>
           </section>
         ) : null}
         {review ? (

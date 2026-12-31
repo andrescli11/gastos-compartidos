@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { accessRepository, paymentRepository, sqlExecutor } from "./database";
 import { groupBalances } from "./group-balances";
+import { personMovements, type SharedSpace } from "./person-movements";
 import { movedBalances } from "./move-preview";
 import { PersistenceError } from "./expense-repository";
 import {
@@ -104,6 +105,8 @@ const command = z.discriminatedUnion("operation", [
     person: id,
     currency,
     review: z.record(z.string(), z.unknown()),
+    /** When the money was received; without it, today. */
+    paidOn: z.iso.date().optional(),
   }),
 ]);
 
@@ -261,6 +264,33 @@ export async function spacesApi(request: Request) {
           ),
         });
       }
+      if (query.has("receipt"))
+        return jsonResponse({
+          receipt: await rpc(
+            "select app_api.cross_space_receipt($1,$2) as result",
+            [hash, id.parse(query.get("receipt"))],
+          ),
+        });
+      // Everything two people spent and paid, space by space.
+      if (query.has("movements")) {
+        const shared = (await rpc(
+          "select app_api.person_spaces($1,$2) as result",
+          [hash, id.parse(query.get("movements"))],
+        )) as SharedSpace[];
+        return jsonResponse({
+          movements: personMovements(
+            await Promise.all(
+              shared.map(async (space) => {
+                const [context, { participants }] = await Promise.all([
+                  paymentRepository(space.id).context(session),
+                  accessRepository(space.id).context(session),
+                ]);
+                return { space, context, participants };
+              }),
+            ),
+          ),
+        });
+      }
       if (query.has("person"))
         return jsonResponse({
           review: await rpc(
@@ -382,8 +412,15 @@ export async function spacesApi(request: Request) {
       );
     return jsonResponse(
       await rpc(
-        "select app_api.cross_space_confirm($1,$2,$3,$4,$5) as result",
-        [hash, input.person, input.currency, key, JSON.stringify(input.review)],
+        "select app_api.cross_space_confirm($1,$2,$3,$4,$5,$6) as result",
+        [
+          hash,
+          input.person,
+          input.currency,
+          key,
+          JSON.stringify(input.review),
+          input.paidOn ?? null,
+        ],
       ),
     );
   } catch (error) {

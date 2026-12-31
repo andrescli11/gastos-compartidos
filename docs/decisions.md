@@ -388,7 +388,7 @@ Se llama «Organizador» para no confundirlo con la cuenta «Administrador», qu
 
 **Invitaciones:** un enlace personal, de un solo uso y con 7 días de vigencia, permite que el contacto cree su usuario o vincule el que ya tiene; conserva los espacios y saldos con los que ya figuraba. No hay registro público: sin enlace no se crea una cuenta. Esto precisa el límite de ADR033 y de `AGENTS.md`.
 
-**PIN:** al crear un usuario, el administrador da un PIN inicial con los 6 últimos dígitos del celular; vale 3 días y solo para el primer ingreso, donde se elige otro. No se aceptan secuencias, repeticiones ni el final del celular. Quien lo olvida recibe del administrador un enlace de 24 horas. Los PIN de 3 dígitos existentes sirven una vez, durante 30 días para participantes y sin plazo para el administrador, y obligan a registrar el celular y elegir uno nuevo.
+**PIN:** al crear un usuario, el administrador da un PIN inicial con los 6 últimos dígitos del celular; vale 3 días y solo para el primer ingreso, donde se elige otro. No se aceptan secuencias, repeticiones ni el final del celular. Quien lo olvida recibe del administrador un enlace de 7 días (ADR057). Los PIN de 3 dígitos existentes sirven una vez, durante 30 días para participantes y sin plazo para el administrador, y obligan a registrar el celular y elegir uno nuevo.
 
 **Intentos:** cinco fallos bloquean ese usuario 15 minutos. Un nombre inexistente responde y se bloquea igual, para no revelar quién tiene cuenta. Sustituye el ingreso sin límite de ADR026. En contra: alguien que conozca un nombre de usuario puede bloquearlo por 15 minutos.
 
@@ -626,3 +626,36 @@ Aplica a los gastos de un espacio, el detalle del mes, la pantalla inicial, los 
 **Límites:** los pagos consolidados ya registrados se recalculan en cada lectura con su orden interno, que no cambia para no mover saldos liquidados. Los gastos cargados juntos antes de este cambio tienen la misma hora de ingreso y conservan entre ellos un orden arbitrario; los nuevos guardan cada uno la suya.
 
 **Migración y rollback:** `20261231000009_expense_order.sql` agrega dos funciones, ajusta siete consultas y la hora con la que nace un gasto. No cambia datos. Se aplica antes de publicar la app y la versión anterior funciona con ella.
+
+## ADR057 — El enlace para elegir un PIN dura 7 días
+
+**Pedido del propietario (31 de diciembre de 2026):** los enlaces que se envían a los usuarios deben durar 7 días. La invitación de un contacto ya duraba 7; el enlace con el que el administrador permite elegir un PIN duraba 24 horas.
+
+**Decisión:** ambos duran 7 días. El enlace del PIN sigue siendo personal, sirve una vez y generar otro anula el anterior. En contra: si llega a otra persona, tiene más tiempo para usarlo; el administrador puede anularlo generando uno nuevo. No cambian el PIN inicial (3 días) ni el paso de elegir PIN al entrar (15 minutos).
+
+**Migración y rollback:** `20261231000010_pin_link_week.sql` cambia ese plazo en una función. Los enlaces ya creados conservan el suyo. Funciona con la versión anterior de la app.
+
+## ADR058 — Fecha de la liquidación conjunta
+
+**Pedido del propietario (31 de diciembre de 2026):** al confirmar la recepción de un saldo desde la pantalla de inicio faltaba el campo de fecha que sí tienen los pagos de un espacio.
+
+**Decisión:** «Confirmar recepción» muestra «Fecha del pago (opcional)»; vacía, se usa la del registro. Esa fecha aparece en el pago dentro de cada espacio (ADR059). No cambia montos ni el orden en que se aplican las liquidaciones. Un reintento conserva la fecha elegida.
+
+**Migración y rollback:** `20261231000011_settlement_date.sql` agrega una columna opcional y una variante de la función con la fecha. Las liquidaciones anteriores siguen mostrando su día de registro. La versión anterior de la app funciona con ella.
+
+## ADR059 — Movimientos: gastos y pagos en una misma lista
+
+**Pedido del propietario (31 de diciembre de 2026):** los pagos registrados no se veían en los espacios de dos personas ni en el desglose del inicio. La pestaña «Gastos» pasa a ser «Movimientos» y «Saldos» agrupa gastos y pagos. «Ingresar gasto» no cambia. Diseño aprobado antes de construirlo.
+
+**Decisión:**
+
+- **Movimientos** muestra gastos y pagos con un filtro «Todos / Gastos / Pagos». El orden es la fecha del gasto o del pago y luego la fecha y hora de ingreso a la app. «Total de gastos del espacio» solo suma gastos. El inicio, el detalle del mes y Personal siguen llamándose «Gastos».
+- Cada persona ve en la lista sus propios pagos; los de todos, solo donde el saldo es consolidado. Es un criterio de presentación: el libro del espacio ya era legible por sus participantes.
+- **Saldos** es un estado de cuenta con cada persona: la suma de sus líneas es exactamente el saldo por moneda. Lo pagado ya no se tacha (sustituye a ADR029 en ese punto); un pago no recibido se tacha y no suma. Lo que ningún pago entre las dos personas explica, como una compensación con terceros, queda en una línea aparte.
+- Entre dos personas la cuenta está abierta; con más, cada una se despliega. Se ven los cinco últimos movimientos y el resto se resume con su neto.
+- El desglose del inicio y «Ver saldados» muestran la misma cuenta por espacio. «Liquidaciones entre espacios» desaparece: esos pagos son una línea «Desde Inicio» y su detalle indica en qué espacios se aplicaron.
+- «Marcar como no recibido» sigue en el detalle, con confirmación y con las mismas reglas del servidor.
+
+**Autorización:** el servidor solo entrega la cuenta de quien consulta, en los espacios que comparte con la otra persona, y el detalle de un pago del inicio solo a quien pagó, recibió o lo confirmó.
+
+**Migración y rollback:** `20261231000012_movements.sql` solo agrega lecturas (hora de registro, personas al día y las dos consultas anteriores); no modifica gastos, pagos ni saldos. La versión anterior de la app funciona con ella: basta volver a publicarla.

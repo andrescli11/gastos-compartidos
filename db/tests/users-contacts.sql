@@ -92,6 +92,7 @@ begin
 
   -- Somebody who already had a user takes the place of the contact.
   perform app_api.user_pin_link(admin_hash,beto,t[14]);
+  if not exists(select 1 from app_private.invitations where token_hash=t[14] and kind='pin' and expires_at-created_at between interval '6 days 23 hours' and interval '7 days') then raise exception 'the link does not last 7 days'; end if;
   if app_api.pin_choose(t[14],beto,null,v2,t[15])->>'username'<>'beto_sol' then raise exception 'the link did not give the access back'; end if;
   perform app_api.contact_invite(t[5],inigo,t[16]);
   if app_api.invitation_link(t[5],t[16])->>'own'<>'true' then raise exception 'accepted by who invites'; end if;

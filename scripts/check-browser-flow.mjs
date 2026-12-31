@@ -48,6 +48,16 @@ try {
   browser = await chromium.launch({ headless: true });
   const base = env.APP_URL;
 
+  /** The whole account with one person, in the balances of a space. */
+  async function openPair(page, name) {
+    const pair = page.getByRole("article", { name, exact: true });
+    await pair.waitFor();
+    for (const label of [/^Ver movimientos/, /^Ver \d+ anteriores/]) {
+      const button = pair.getByRole("button", { name: label });
+      if (await button.count()) await button.click();
+    }
+    return pair;
+  }
   async function command(page, path, click) {
     const label = stage;
     let timeout;
@@ -472,17 +482,10 @@ try {
       })
       .waitFor();
     const bilateralUi =
-      (await bBrowser.page.locator("details.settlement-pair-card").count()) > 0;
+      (await bBrowser.page.locator("article.settlement-pair-card").count()) > 0;
     if (bilateralUi) {
       stage = "bilateral payment registration";
-      const pair = bBrowser.page
-        .locator("details.settlement-pair-card")
-        .filter({
-          has: bBrowser.page
-            .locator(".settlement-pair-heading")
-            .filter({ hasText: a.name }),
-        });
-      await pair.locator(".settlement-pair-heading").click();
+      const pair = await openPair(bBrowser.page, a.name);
       await pair
         .getByRole("button", { name: "Registrar pago PEN", exact: true })
         .click();
@@ -725,19 +728,15 @@ sys.stdout.buffer.write(out.getvalue())
       BigInt(receiptPosition.pendingMinor);
     assert(receiptAvailable > 0n);
     if (bilateralUi) {
-      const pair = aBrowser.page
-        .locator("details.settlement-pair-card")
-        .filter({
-          has: aBrowser.page
-            .locator(".settlement-pair-heading")
-            .filter({ hasText: b.name }),
-        });
-      await pair.locator(".settlement-pair-heading").click();
+      const pair = await openPair(aBrowser.page, b.name);
       const row = pair
-        .getByRole("row")
+        .getByRole("listitem")
         .filter({ hasText: importedDescription });
       await row
-        .getByRole("button", { name: "Registrar cobro", exact: true })
+        .getByRole("button", {
+          name: `Registrar cobro de ${importedDescription}`,
+          exact: true,
+        })
         .click();
       assert.equal(
         (await browserJson(aBrowser.page, "/api/payments")).context.payments
@@ -960,11 +959,10 @@ sys.stdout.buffer.write(out.getvalue())
       .getByRole("button", { name: "Ver pago consolidado", exact: true })
       .click();
     const groupDetail = adminBrowser.page.getByRole("dialog", {
-      name: "Detalle del pago consolidado",
-      exact: true,
+      name: /pagó a/,
     });
     await groupDetail
-      .getByRole("button", { name: "No recibí este pago", exact: true })
+      .getByRole("button", { name: "Marcar como no recibido", exact: true })
       .click();
     const groupDeny = adminBrowser.page.getByRole("dialog", {
       name: "Revisar pago no recibido",

@@ -68,7 +68,7 @@ export function PersonalLink({
       <p>
         {kind === "contact"
           ? `Envía este enlace solo a ${name}: es personal, sirve una vez y vence en 7 días.`
-          : `Envía este enlace solo a ${name}: con él elige un PIN nuevo. Sirve una vez y vence en 24 horas.`}
+          : `Envía este enlace solo a ${name}: con él elige un PIN nuevo. Sirve una vez y vence en 7 días.`}
       </p>
       <input
         readOnly

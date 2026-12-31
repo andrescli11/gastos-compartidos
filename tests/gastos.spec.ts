@@ -136,14 +136,14 @@ test("los filtros del home usan un rango de fechas y permiten restaurar todos lo
     "placeholder",
     "Buscar por nombre o lugar",
   );
-  await expect(page.getByLabel("Pagador", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Quién pagó", { exact: true })).toBeVisible();
   const date = page.getByLabel("Desde", { exact: true });
   const until = page.getByLabel("Hasta", { exact: true });
   await expect(date).toBeVisible();
   const money = page.getByLabel("Moneda", { exact: true });
   await money.selectOption("USD");
   await expect(
-    page.getByText("No hay gastos con estos filtros."),
+    page.getByText("No hay movimientos con estos filtros."),
   ).toBeVisible();
   await expect(filterToggle).toContainText("1");
   await money.selectOption("PEN");
@@ -190,7 +190,7 @@ test("los filtros del home usan un rango de fechas y permiten restaurar todos lo
   await until.fill("");
   await date.fill("2026-01-03");
   await expect(
-    page.getByText("No hay gastos con estos filtros.", { exact: true }),
+    page.getByText("No hay movimientos con estos filtros.", { exact: true }),
   ).toBeVisible();
   await date.fill("");
   await expect(
@@ -270,7 +270,7 @@ test("edición revisada, guardado explícito y búsqueda", async ({ page }) => {
   await page.getByLabel("Buscar y filtrar", { exact: true }).click();
   await page.getByLabel("Buscar", { exact: true }).fill("sin coincidencia");
   await expect(
-    page.getByText("No hay gastos con estos filtros."),
+    page.getByText("No hay movimientos con estos filtros."),
   ).toBeVisible();
   expect(
     await page.evaluate(
@@ -421,7 +421,7 @@ test("home lleva directamente al gasto inicial y no muestra la lista total en el
   });
   await expect(
     entryModal.getByRole("heading", {
-      name: "Gastos registrados",
+      name: "Movimientos",
       exact: true,
     }),
   ).toHaveCount(0);
@@ -550,9 +550,10 @@ test("tabla en escritorio y tarjetas en móvil conservan reparto y acciones", as
     await expect(cards).not.toBeVisible();
     await expect(table.getByRole("columnheader")).toHaveText([
       "Reparto",
-      "Nombre",
+      "Movimiento",
       "Fecha",
-      "Pagado por",
+      "Pagó",
+      "Tu parte",
       "Importe",
       "Acciones",
     ]);
@@ -831,7 +832,7 @@ test("los totales del viaje quedan debajo de movimientos y no cambian al filtrar
   );
   await page.goto("/gastos");
   const movements = page.getByRole("region", {
-    name: "Gastos registrados",
+    name: "Movimientos",
     exact: true,
   });
   const totals = page.getByRole("region", {
@@ -854,7 +855,7 @@ test("los totales del viaje quedan debajo de movimientos y no cambian al filtrar
   await page.getByLabel("Buscar y filtrar", { exact: true }).click();
   await page.getByLabel("Buscar", { exact: true }).fill("sin coincidencia");
   await expect(
-    page.getByText("No hay gastos con estos filtros.", { exact: true }),
+    page.getByText("No hay movimientos con estos filtros.", { exact: true }),
   ).toBeVisible();
   await expect(totals).toContainText("S/ 270.00");
   await expect(totals).toContainText("US$ 661.00");
@@ -1146,7 +1147,7 @@ test("un gasto individual no muestra reparto en la lista del espacio", async ({
   await expect(toggles).toHaveCount(1);
   expenses = [own];
   await page.reload();
-  await expect(page.getByText("1 gasto", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 movimiento", { exact: true })).toBeVisible();
   await expect(toggles).toHaveCount(0);
   await expect(page.getByRole("button", { name: /repartos/ })).toHaveCount(0);
   await expect(

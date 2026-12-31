@@ -280,7 +280,7 @@ test("mover varios: se eligen, y quien falta se agrega o su gasto se queda", asy
     page.getByRole("status").filter({ hasText: "Taxi se movió a Viaje" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Gastos registrados" }),
+    page.getByRole("heading", { name: "Movimientos" }),
   ).toBeFocused();
   // With somebody missing, one expense can also have its split changed.
   await row(page, "Cena").getByRole("button", { name: "Mover" }).click();

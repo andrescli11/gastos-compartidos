@@ -47,6 +47,8 @@ export default function TripShell({
   }) => ReactNode;
 }) {
   const pathname = usePathname();
+  /** Personal has no payments. */
+  const listName = personal ? "Gastos" : "Movimientos";
   const title = spaceName ?? "Adiós Yacolino";
   const expensesPath = spaceId ? `/espacios/${spaceId}` : "/gastos";
   const paymentsPath = spaceId ? `/espacios/${spaceId}/pagos` : "/pagos";
@@ -208,7 +210,7 @@ export default function TripShell({
                 ) : null}
                 <li className="trip-trail-space">{title}</li>
                 <li aria-current="page">
-                  {pathname === paymentsPath ? "Saldos" : "Gastos"}
+                  {pathname === paymentsPath ? "Saldos" : listName}
                 </li>
               </ol>
             </nav>
@@ -269,7 +271,7 @@ export default function TripShell({
                       if (!canLeave()) event.preventDefault();
                     }}
                   >
-                    Gastos
+                    {listName}
                   </Link>
                 </nav>
                 <button

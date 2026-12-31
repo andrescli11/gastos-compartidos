@@ -926,13 +926,9 @@ fieldset {
   flex-wrap: wrap;
   gap: 16px 24px;
   padding: 22px 24px;
-  cursor: pointer;
-  list-style: none;
-}
-.settlement-pair-summary::-webkit-details-marker {
-  display: none;
 }
 .settlement-pair-heading {
+  margin: 0;
   font-size: 26px;
   font-weight: 700;
   overflow-wrap: anywhere;
@@ -982,91 +978,12 @@ fieldset {
 .settlement-pair-body {
   padding: 0 24px 24px;
 }
-.settlement-table-wrap {
-  overflow-x: auto;
-}
-.settlement-history-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-}
-.settlement-history-table th,
-.settlement-history-table td {
-  padding: 14px 12px;
-  text-align: left;
-  border-bottom: 1px solid #d4dbd1;
-  vertical-align: middle;
-}
-.settlement-history-table th {
-  background: #edf0e7;
-}
-.settlement-history-table td small {
-  display: block;
-  margin-top: 5px;
-}
-.settlement-history-table td button {
-  padding: 9px 12px;
-  min-height: 44px;
-  white-space: nowrap;
-}
-.settlement-history-table td .actions {
-  gap: 8px;
-}
-.settlement-history-table s {
-  text-decoration-thickness: 1.5px;
-}
-.settlement-row-paid {
-  background: #f1f5ed;
-  color: #56635c;
-}
-.settlement-row-paid .settlement-balance-positive,
-.settlement-row-paid .settlement-balance-negative {
-  color: inherit;
-}
-.settlement-status-badge {
-  display: inline-block;
-  padding: 5px 9px;
-  border-radius: 7px;
-  background: #f5e7c9;
-  color: #68470c;
-  font-size: 12px;
-  font-weight: 600;
-}
-.settlement-row-paid .settlement-status-badge {
-  background: #e1ecd9;
-  color: #295138;
-}
-.settlement-status-rejected {
-  background: #fce6e5;
-  color: #902e36;
-}
-.settlement-currency-footer {
-  border-top: 1px solid #8f9d8f;
-  font-weight: 700;
-  font-size: 16px;
-}
-.settlement-currency-footer td {
-  background: #f5f7f2;
-}
-.settlement-empty {
-  margin: 0;
-  color: #526257;
-}
 .settlement-reconciliation {
   padding: 14px 16px;
   margin: 12px 0;
   border-radius: 8px;
   background: #f8ecdb;
   color: #624b23;
-}
-.settlement-event-list {
-  display: grid;
-  gap: 10px;
-  margin-top: 20px;
-}
-.settlement-event-list > li {
-  display: block;
-  padding: 12px 0;
 }
 .settlement-payment-detail {
   width: 100%;
@@ -1159,10 +1076,6 @@ fieldset {
   background: #9b343e;
   border-color: #9b343e;
 }
-.settlement-pair-summary:focus-visible {
-  outline: 3px solid #345c46;
-  outline-offset: -4px;
-}
 @media (max-width: 700px) {
   .settlement-pair-summary {
     padding: 18px 16px;
@@ -1185,59 +1098,6 @@ fieldset {
   }
   .settlement-pair-body {
     padding: 0 16px 18px;
-  }
-  .settlement-table-wrap {
-    overflow: visible;
-  }
-  .settlement-history-table,
-  .settlement-history-table tbody,
-  .settlement-history-table tfoot {
-    display: block;
-  }
-  .settlement-history-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
-    overflow: hidden;
-    white-space: nowrap;
-  }
-  .settlement-history-table tr {
-    display: block;
-    border: 1px solid #d4dbd1;
-    border-radius: 10px;
-    margin-bottom: 12px;
-    overflow: hidden;
-  }
-  .settlement-history-table td {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 10px;
-    padding: 10px 12px;
-    overflow-wrap: anywhere;
-  }
-  .settlement-history-table td[data-label]::before {
-    content: attr(data-label);
-    flex-shrink: 0;
-    font-weight: 600;
-    font-size: 12px;
-  }
-  .settlement-history-table td:last-child {
-    border-bottom: 0;
-  }
-  .settlement-history-table td button {
-    white-space: normal;
-  }
-  .settlement-history-table td .actions {
-    justify-content: flex-end;
-  }
-  .settlement-currency-footer {
-    display: flex !important;
-    justify-content: space-between;
-  }
-  .settlement-currency-footer td {
-    border: 0;
   }
   .settlement-detail-list > div {
     grid-template-columns: 1fr;
@@ -1564,10 +1424,13 @@ header + .expense-list-page {
   .trip-brand h1 {
     font-size: clamp(25px, 6.7vw, 32px);
   }
+  /* The entry button takes its own line when both do not fit. */
   .trip-actions {
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px 12px;
   }
+
   .trip-actions::before {
     display: none;
   }
@@ -2246,23 +2109,6 @@ header + .expense-list-page {
   padding-top: 10px;
   font-weight: 400;
 }
-.payment-workspace .settlement-history-table :is(th, td) {
-  padding: 0 10px;
-  font-weight: 400;
-}
-.payment-workspace .settlement-history-table th,
-.payment-workspace .settlement-currency-footer {
-  font-weight: 500;
-}
-.payment-workspace .settlement-history-table td button,
-.payment-workspace .settlement-event-list button {
-  background: transparent;
-  color: #345c46;
-  border: 0;
-  font-weight: 400;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 .personal-balance-totals {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2596,27 +2442,161 @@ header + .expense-list-page {
   display: flex;
   align-items: center;
   gap: 7px;
+  width: 100%;
+  min-height: 46px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid #d4dbd1;
+  border-radius: 0;
+  background: transparent;
+  color: #243d35;
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
 }
-.payment-workspace .settlement-expand-label::before {
-  content: none;
+.payment-workspace .settlement-pair-body {
+  padding: 0 18px 14px;
 }
-.payment-workspace .settlement-pair-card[open] .settlement-expand-label svg {
+.payment-workspace .settlement-pair-body h4 {
+  margin: 0 0 4px;
+  padding-top: 12px;
+  border-top: 1px solid #d4dbd1;
+  font-size: 15px;
+}
+@media (min-width: 900px) {
+  /* With one person, the balance and its account sit side by side. */
+  .payment-workspace .settlement-pair-only {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+    gap: 24px;
+    padding: 10px 6px;
+  }
+  .payment-workspace .settlement-pair-only > .settlement-pair-summary {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    align-self: start;
+  }
+  .payment-workspace
+    .settlement-pair-only
+    > .settlement-pair-summary
+    > :is(h3, div) {
+    flex: none;
+  }
+  .payment-workspace .settlement-pair-only h4 {
+    padding-top: 14px;
+    border: 0;
+  }
+}
+/* On a phone each expense takes two lines: what and how much, when and one's part. */
+@media (max-width: 899px) {
+  .expense-list-page .expense-card:not(.expense-choice, .expense-payment) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 14px;
+  }
+  .expense-card:not(.expense-choice, .expense-payment) > div:first-child {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+    flex: 1 0 100%;
+  }
+  .expense-card:not(.expense-choice, .expense-payment)
+    > div:first-child
+    > :not(h3, strong, .expense-when, .expense-own-part) {
+    grid-column: 1 / -1;
+  }
+  .expense-card:not(.expense-choice, .expense-payment)
+    > div:first-child
+    > :is(h3, strong) {
+    grid-row: 1;
+  }
+  .expense-card:not(.expense-choice, .expense-payment)
+    > div:first-child
+    > :is(strong, .expense-own-part) {
+    text-align: right;
+  }
+  .expense-card:not(.expense-choice, .expense-payment)
+    > div:first-child
+    > :is(.expense-when, .expense-own-part) {
+    grid-row: 2;
+    margin: 0;
+  }
+  .expense-list-page .expense-card > .expense-reparto-mobile {
+    order: 1;
+    flex: 1 0 100%;
+  }
+  .expense-list-page
+    .expense-card:not(.expense-choice)
+    > .expense-reparto-toggle {
+    padding-left: 0;
+  }
+  .expense-list-page .expense-card:not(.expense-choice) > .actions {
+    margin: 0;
+  }
+}
+/* Payments among the expenses of a space. */
+.expense-list-page .home-movements .expense-payment {
+  padding: 0;
+}
+.expense-list-page [data-movement="payment"] :is(h3, strong) {
+  font-weight: 700;
+}
+.expense-list-page .expense-table [data-movement="payment"] small {
+  color: #526257;
+  font-size: 14px;
+}
+.expense-list-page .expense-card .expense-own-part {
+  margin: 0;
+  color: #526257;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.expense-list-page .home-filter-panel > fieldset {
+  max-width: 460px;
+  margin-bottom: 14px;
+}
+.expense-list-page .home-trip-totals {
+  flex-wrap: wrap;
+}
+.expense-list-page .home-trip-totals .home-trip-note {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: #526257;
+  font-size: 14px;
+}
+.settlement-payment-detail > h2 {
+  margin: 0 40px 6px 0;
+}
+.payment-detail-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid #839580;
+  border-radius: 8px;
+  color: #234b35;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+@media (max-width: 345px) {
+  .trip-add-expense {
+    flex: 1 0 100%;
+  }
+}
+.payment-workspace .settlement-expand-label[aria-expanded="true"] svg {
   transform: rotate(90deg);
 }
 .payment-workspace .settlement-pair-cleared {
   color: #526257;
   font-size: 14px;
   font-weight: 400;
-}
-.payment-workspace .settlement-event-history > summary {
-  min-height: 44px;
-  padding: 12px 0;
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 400;
-}
-.payment-workspace .settlement-event-history .settlement-event-list {
-  margin-top: 0;
 }
 
 .space-navigation {

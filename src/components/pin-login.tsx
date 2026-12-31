@@ -143,7 +143,7 @@ export function LoginForm({ onDone }: { onDone: () => void }) {
       <summary>Olvidé mi PIN</summary>
       <p>
         Pide al administrador un enlace para crear uno nuevo. Te lo puede enviar
-        por WhatsApp y vale 24 horas.
+        por WhatsApp y vale 7 días.
       </p>
     </details>
   );

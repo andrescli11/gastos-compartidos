@@ -555,6 +555,36 @@ dl.amounts {
 .origins small {
   display: block;
 }
+.settledToggle {
+  margin-top: 6px;
+}
+.balances[hidden] {
+  display: none;
+}
+.balanceNow {
+  margin: 14px 0 0;
+  font-size: 20px;
+}
+.breakdown {
+  display: grid;
+  gap: 18px;
+}
+.breakdown > div {
+  min-width: 0;
+}
+.statements {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  margin-top: 14px;
+}
+.statements h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.statements h3 span {
+  font-weight: 400;
+}
 .form {
   display: grid;
   gap: 12px;
@@ -562,6 +592,29 @@ dl.amounts {
 }
 .form input:not([type="checkbox"], [type="radio"]) {
   width: 100%;
+}
+.paidOn {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 18px;
+}
+.paidOn input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+.paidOn small {
+  font-weight: 400;
+}
+@media (min-width: 900px) {
+  .modal.wide:has(.breakdown) {
+    width: min(1000px, calc(100% - 64px));
+    padding: 28px 32px;
+  }
+  .breakdown {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: 44px;
+  }
 }
 @media (min-width: 741px) {
   .monthLabel {

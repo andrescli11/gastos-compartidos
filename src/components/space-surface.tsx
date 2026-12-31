@@ -169,6 +169,7 @@ export default function SpaceSurface({ id, mode }: { id: string; mode: Mode }) {
             spaceName={space.name}
             personal={space.kind === "personal"}
             canAdd={space.role !== "participant"}
+            balanceType={space.balanceType}
           />
         </>
       )}
